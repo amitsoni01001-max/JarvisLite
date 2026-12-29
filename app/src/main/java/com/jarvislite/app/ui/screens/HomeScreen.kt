@@ -172,29 +172,11 @@ fun HomeScreen(
                         Text(
                             text = "JarvisLite",
                             style = MaterialTheme.typography.titleLarge,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                             color = TextPrimary
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = if (uiState.fastLocalMode) StatusActiveGreenBg else PrimaryCobaltContainer,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                (if (uiState.fastLocalMode) StatusActiveGreen else PrimaryCobalt).copy(alpha = 0.28f)
-                            )
-                        ) {
-                            Text(
-                                text = "v4.0",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (uiState.fastLocalMode) StatusActiveGreen else PrimaryCobalt,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
                     }
                 },
                 actions = {

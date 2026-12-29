@@ -23,7 +23,8 @@ sealed class GeminiCallResult {
         val latencyMs: Long,
         val rawModelText: String,
         val usedModel: String = "",
-        val autoMigratedFrom: String? = null
+        val autoMigratedFrom: String? = null,
+        val fallbackReason: String? = null
     ) : GeminiCallResult()
 
     data class Error(
@@ -38,14 +39,14 @@ sealed class GeminiCallResult {
  * Fast OkHttp client for the Gemini REST API generateContent endpoint.
  * - Supports BOTH text commands AND direct multimodal WAV audio commands (`inline_data`).
  * - Uses x-goog-api-key header (never logs key or appends to URL).
- * - Configures thinkingLevel safely for Gemini 3.x models and auto-heals retired 404 model IDs.
+ * - Configures thinkingLevel safely for Gemini 3.x models and auto-fails over on 404/503/429/5xx.
  */
 class GeminiApiClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
     fun cancelAll() {
@@ -77,7 +78,7 @@ class GeminiApiClient {
             append("User command: $userCommand")
         }
         val userParts = JSONArray().put(JSONObject().put("text", contextLine))
-        executeWithAutoFallback(apiKey, cleanModel) { candidateModel ->
+        executeWithAutoFallback(apiKey, cleanModel, isAudio = false) { candidateModel ->
             buildRequestPayload(candidateModel, userParts, recentHistory, requireTranscript = false)
         }
     }
@@ -108,7 +109,8 @@ class GeminiApiClient {
             }
             append("1. Transcribe the user's speech verbatim into 'transcript'.\n")
             append("2. Select the matching 'action' and English/Latin 'target'.\n")
-            append("3. Write a very short friendly 'spoken_reply' matching the user's language.")
+            append("3. Write a very short friendly 'spoken_reply' matching the user's language.\n")
+            append("4. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"action\":\"none\",\"spoken_reply\":\"\"}.")
         }
         val userParts = JSONArray()
             .put(JSONObject().put("text", prompt))
@@ -120,7 +122,7 @@ class GeminiApiClient {
                         .put("data", base64Audio)
                 )
             )
-        executeWithAutoFallback(apiKey, cleanModel) { candidateModel ->
+        executeWithAutoFallback(apiKey, cleanModel, isAudio = true) { candidateModel ->
             buildRequestPayload(candidateModel, userParts, recentHistory, requireTranscript = true)
         }
     }
@@ -128,6 +130,7 @@ class GeminiApiClient {
     private fun executeWithAutoFallback(
         apiKey: String,
         initialModel: String,
+        isAudio: Boolean,
         payloadBuilder: (String) -> JSONObject
     ): GeminiCallResult {
         val firstResult = executePayload(apiKey, initialModel, payloadBuilder(initialModel))
@@ -136,35 +139,43 @@ class GeminiApiClient {
         }
 
         val firstErr = firstResult as GeminiCallResult.Error
-        val looksRetired = firstErr.httpCode == 404 ||
-            firstErr.errorMessage.contains("no longer available", ignoreCase = true) ||
-            firstErr.errorMessage.contains("not found", ignoreCase = true)
+        val isRetired = ActionParser.isRetiredModelError(firstErr.httpCode, firstErr.errorMessage)
+        val isOverloaded = ActionParser.isTransientOverloadError(firstErr.httpCode, firstErr.errorMessage)
 
-        if (!looksRetired) {
+        if (!isRetired && !isOverloaded) {
             return firstErr
         }
 
-        val candidates = listOfNotNull(
-            ActionParser.extractSuggestedModelFromError(firstErr.errorMessage),
-            "gemini-3.5-flash-lite",
-            "gemini-3.8-flash",
-            "gemini-2.5-flash"
-        ).distinct().filter { !it.equals(initialModel, ignoreCase = true) }
+        val candidates = ActionParser.buildFailoverCandidates(
+            initialModel = initialModel,
+            errorMessage = firstErr.errorMessage,
+            isAudio = isAudio,
+            isRetired = isRetired
+        )
 
         var lastError: GeminiCallResult.Error = firstErr
         for (candidate in candidates) {
             val retryResult = executePayload(apiKey, candidate, payloadBuilder(candidate))
             if (retryResult is GeminiCallResult.Success) {
-                return retryResult.copy(
-                    usedModel = candidate,
-                    autoMigratedFrom = initialModel
-                )
+                return if (isRetired) {
+                    retryResult.copy(
+                        usedModel = candidate,
+                        autoMigratedFrom = initialModel,
+                        fallbackReason = "HTTP ${firstErr.httpCode} retired"
+                    )
+                } else {
+                    retryResult.copy(
+                        usedModel = candidate,
+                        autoMigratedFrom = null,
+                        fallbackReason = "HTTP ${firstErr.httpCode} busy on $initialModel"
+                    )
+                }
             }
             if (retryResult is GeminiCallResult.Error) {
                 lastError = retryResult
-                val candidateRetired = retryResult.httpCode == 404 ||
-                    retryResult.errorMessage.contains("no longer available", ignoreCase = true)
-                if (!candidateRetired) {
+                val retryRetired = ActionParser.isRetiredModelError(retryResult.httpCode, retryResult.errorMessage)
+                val retryOverloaded = ActionParser.isTransientOverloadError(retryResult.httpCode, retryResult.errorMessage)
+                if (!retryRetired && !retryOverloaded) {
                     return retryResult
                 }
             }
@@ -370,19 +381,19 @@ class GeminiApiClient {
             generationConfig.put("temperature", 0.1)
         }
 
-        // Safe thinkingLevel configuration per model family (never send "minimal" to 3.8/3.6 Flash).
+        // Safe thinkingLevel configuration per model family (never send "minimal" to 3.8 Flash).
         val modelLower = cleanModel.lowercase()
         when {
             modelLower.startsWith("gemini-3.5-flash-lite") ||
-                modelLower.startsWith("gemini-3.1-flash-lite") -> {
+                modelLower.startsWith("gemini-3.1-flash-lite") ||
+                modelLower.startsWith("gemini-3.6-flash") -> {
                 generationConfig.put(
                     "thinkingConfig",
                     JSONObject().put("thinkingLevel", "minimal")
                 )
             }
             modelLower.startsWith("gemini-3.8-flash") ||
-                modelLower.startsWith("gemini-3.7-flash") ||
-                modelLower.startsWith("gemini-3.6-flash") -> {
+                modelLower.startsWith("gemini-3.7-flash") -> {
                 generationConfig.put(
                     "thinkingConfig",
                     JSONObject().put("thinkingLevel", "low")

@@ -106,7 +106,9 @@ fun SettingsScreen(
     var savedToastVisible by remember { mutableStateOf(false) }
     var showBlocklist by remember { mutableStateOf(false) }
 
-    val modelPresets = remember { listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash") }
+    val modelPresets = remember {
+        listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
+    }
     val blockedApps = remember { SensitiveAppBlocklist.displayList() }
 
     Scaffold(
@@ -131,7 +133,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings",
+                        text = "Settings · v4.1",
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary
                     )
@@ -450,7 +452,7 @@ fun SettingsScreen(
                         singleLine = true,
                         supportingText = {
                             Text(
-                                text = "Update anytime without rebuilding APK. Auto-heals retired 404 models & sets fast thinkingLevel for Gemini 3.x.",
+                                text = "Update anytime. Auto-fails over across Flash-Lite & Flash models on 503/429 busy or 404 retired errors.",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )

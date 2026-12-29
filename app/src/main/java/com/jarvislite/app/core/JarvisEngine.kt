@@ -137,6 +137,9 @@ class JarvisEngine private constructor(context: Context) {
     @Volatile
     private var triedAndroidFallbackForCurrentTap: Boolean = false
 
+    @Volatile
+    private var sessionHealthyModel: String? = null
+
     private val _state = MutableStateFlow(
         AssistantUiState(
             selectedLocale = SpeechLocaleOption.fromTag(prefs.getSpeechLocale()),
@@ -662,7 +665,7 @@ class JarvisEngine private constructor(context: Context) {
     private fun processCapturedAudio(wavBytes: ByteArray, durationMs: Long) {
         activeCommandJob?.cancel()
         val apiKey = prefs.getApiKey()
-        val model = prefs.getModelName()
+        val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
         val history = _state.value.chatHistory
@@ -735,12 +738,46 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    speakReply("Audio command process nahi ho paya. Debug console check kijiye.", autoFollowUp = false)
+                    val spokenError = if (result.httpCode == 503 || result.httpCode == 429) {
+                        "Gemini server abhi busy hai. 2 second baad dobara bolein."
+                    } else {
+                        "Audio command process nahi ho paya. Debug console check kijiye."
+                    }
+                    speakReply(spokenError, autoFollowUp = false)
                 }
 
                 is GeminiCallResult.Success -> {
-                    applyAutoMigratedModelIfNeeded(result.usedModel, result.autoMigratedFrom)
+                    applyModelOutcome(result.usedModel, result.autoMigratedFrom, result.fallbackReason)
                     var action = result.action
+
+                    // Filter silence / fan-noise-only audio without polluting chat with "(Voice command)".
+                    if (action.transcript.isBlank() &&
+                        action.action == ActionType.NONE &&
+                        action.spokenReply.isBlank()
+                    ) {
+                        releaseWakeLock()
+                        appendLog(LogLevel.SPEECH, "Audio had only background noise / no clear speech.")
+                        _state.update { s -> s.copy(isProcessing = false, partialTranscript = "") }
+                        if (!handleQuietAutoListenRetry("No voice detected", sourceLabel = "Gemini Audio")) {
+                            _state.update { s ->
+                                s.copy(
+                                    lastOverlayError = "Aawaz saaf nahi aayi — mic ke paas bolein.",
+                                    pipeline = s.pipeline.copy(
+                                        recognizedSpeech = "No clear speech heard",
+                                        speechStatus = PipelineStageStatus.WARNING,
+                                        apiStatus = "HTTP ${result.httpCode} OK (${result.usedModel.ifBlank { model }})",
+                                        apiStageStatus = PipelineStageStatus.SUCCESS,
+                                        parsedJson = action.rawJson,
+                                        jsonStatus = PipelineStageStatus.WARNING,
+                                        executionResult = "Ignored silence / noise",
+                                        executionStatus = PipelineStageStatus.IDLE
+                                    )
+                                )
+                            }
+                        }
+                        return@launch
+                    }
+
                     val heardText = action.transcript.ifBlank { "(Voice command)" }
 
                     // Smart local backup if Gemini returned NONE for a clear on-device command.
@@ -892,9 +929,9 @@ class JarvisEngine private constructor(context: Context) {
             }
         }
 
-        // 2. Online Gemini REST API (with 404 model auto-healing + recent chat history)
+        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + recent chat history)
         val apiKey = prefs.getApiKey()
-        val model = prefs.getModelName()
+        val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
         val history = _state.value.chatHistory
@@ -1004,11 +1041,16 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    speakReply("API error aaya hai. Debug console check kijiye.", autoFollowUp = false)
+                    val spokenError = if (result.httpCode == 503 || result.httpCode == 429) {
+                        "Gemini server abhi busy hai. 2 second baad dobara bolein."
+                    } else {
+                        "API error aaya hai. Debug console check kijiye."
+                    }
+                    speakReply(spokenError, autoFollowUp = false)
                 }
 
                 is GeminiCallResult.Success -> {
-                    applyAutoMigratedModelIfNeeded(result.usedModel, result.autoMigratedFrom)
+                    applyModelOutcome(result.usedModel, result.autoMigratedFrom, result.fallbackReason)
                     val action = result.action
                     val activeModelLabel = result.usedModel.ifBlank { model }
                     appendLog(LogLevel.API, "HTTP ${result.httpCode} OK ($activeModelLabel) in ${result.latencyMs} ms")
@@ -1031,11 +1073,23 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
-    private fun applyAutoMigratedModelIfNeeded(usedModel: String, migratedFrom: String?) {
+    private fun resolveActiveModelForRequest(): String {
+        return sessionHealthyModel ?: prefs.getModelName()
+    }
+
+    private fun applyModelOutcome(
+        usedModel: String,
+        migratedFrom: String?,
+        fallbackReason: String?
+    ) {
         if (usedModel.isNotBlank() && migratedFrom != null) {
+            sessionHealthyModel = usedModel
             prefs.setModelName(usedModel)
             _state.update { it.copy(modelName = usedModel) }
             appendLog(LogLevel.INFO, "Auto-switched retired model '$migratedFrom' -> '$usedModel'")
+        } else if (fallbackReason != null && usedModel.isNotBlank()) {
+            sessionHealthyModel = usedModel
+            appendLog(LogLevel.INFO, "Failover ($fallbackReason) -> using $usedModel for fast responses.")
         }
     }
 
@@ -1479,6 +1533,7 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) {
+        sessionHealthyModel = null
         prefs.setApiKey(apiKey)
         prefs.setModelName(modelName)
         prefs.setConfirmAllActionsEnabled(confirmAll)

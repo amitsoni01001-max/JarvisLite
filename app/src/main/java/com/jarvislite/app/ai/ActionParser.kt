@@ -123,11 +123,14 @@ object ActionParser {
         }
 
         val target = json.optString("target", "").trim()
-        val spokenReply = json.optString("spoken_reply", "").trim()
-            .ifEmpty { "Okay, done." }
         val transcript = json.optString("transcript", "").trim()
-
         val actionType = ActionType.fromWireName(rawAction)
+        val rawReply = json.optString("spoken_reply", "").trim()
+        val spokenReply = when {
+            rawReply.isNotEmpty() -> rawReply
+            actionType == ActionType.NONE && transcript.isBlank() -> ""
+            else -> "Okay, done."
+        }
         val prettyJson = try {
             json.toString(2)
         } catch (_: JSONException) {
@@ -191,6 +194,66 @@ object ActionParser {
         val anyRegex = Regex("""models/(gemini-[a-zA-Z0-9._-]+)""", RegexOption.IGNORE_CASE)
         val matches = anyRegex.findAll(errorMessage).toList()
         return if (matches.size >= 2) matches.last().groupValues[1] else null
+    }
+
+    fun isRetiredModelError(httpCode: Int, errorMessage: String): Boolean {
+        return httpCode == 404 ||
+            errorMessage.contains("no longer available", ignoreCase = true) ||
+            errorMessage.contains("not found", ignoreCase = true)
+    }
+
+    fun isTransientOverloadError(httpCode: Int, errorMessage: String): Boolean {
+        if (httpCode in setOf(429, 500, 502, 503, 504)) return true
+        val lower = errorMessage.lowercase()
+        return lower.contains("high demand") ||
+            lower.contains("overloaded") ||
+            lower.contains("unavailable") ||
+            lower.contains("resource_exhausted") ||
+            lower.contains("rate limit") ||
+            lower.contains("try again later")
+    }
+
+    fun buildFailoverCandidates(
+        initialModel: String,
+        errorMessage: String,
+        isAudio: Boolean,
+        isRetired: Boolean
+    ): List<String> {
+        val suggested = extractSuggestedModelFromError(errorMessage)
+        val ordered = if (isRetired) {
+            listOfNotNull(
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3.6-flash",
+                suggested,
+                "gemini-3.8-flash",
+                "gemini-2.5-flash-lite"
+            )
+        } else if (isAudio) {
+            listOf(
+                "gemini-3.1-flash-lite",
+                "gemini-3.5-flash-lite",
+                "gemini-3.6-flash",
+                "gemini-3.8-flash",
+                "gemini-2.5-flash-lite"
+            )
+        } else {
+            listOf(
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3.6-flash",
+                "gemini-3.8-flash",
+                "gemini-2.5-flash-lite"
+            )
+        }
+
+        val seen = mutableSetOf<String>()
+        val initialLower = initialModel.trim().removePrefix("models/").lowercase()
+        return ordered.map { it.trim().removePrefix("models/") }
+            .filter { candidate ->
+                val key = candidate.lowercase()
+                key.isNotEmpty() && key != initialLower && seen.add(key)
+            }
     }
 
     private fun extractJsonObject(rawText: String): String? {

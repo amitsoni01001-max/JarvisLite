@@ -1,23 +1,21 @@
-# JarvisLite v4.0
+# JarvisLite v4.1
 
-Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3, light mode)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` MIC source + hysteresis VAD + soft-speech auto-gain -> Gemini multimodal WAV audio), fixed Android `SpeechRecognizer`, a magnetic edge-snapping **Floating Jarvis Command HUD**, and a **built-in interactive User Guide**.
+Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3, light mode)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` MIC source + mean-calibrated RMS hysteresis VAD + soft-speech auto-gain -> Gemini multimodal WAV audio), multi-model failover across Flash-Lite/Flash models, a magnetic edge-snapping **Floating Jarvis Command HUD**, and a **built-in interactive User Guide**.
 
-## What's New in v4.0
-- **2026 Gemini 404 Self-Healing & Model Upgrade**:
-  - Updated default model from retired IDs to **`gemini-3.5-flash-lite`** (with **`gemini-3.8-flash`** and **`gemini-2.5-flash`** presets; removed retired `gemini-2.0-flash`).
-  - Automatically detects HTTP 404 / `"no longer available"` responses, extracts the recommended replacement model ID, retries transparently, and persists the working model in `SecurePrefsManager`.
-  - Sets `thinkingLevel: "minimal"` for `gemini-3.5-flash-lite*` / `3.1-flash-lite*`, `thinkingLevel: "low"` for `gemini-3.8-flash*` / `3.6-flash*`, and skips legacy `temperature` on Gemini 2.5 / 3.x models.
-- **Voice Capture & VAD Fixes**:
-  - Fixed start-beep poisoning mic noise-floor calibration (beep plays and settles 180ms *before* `AudioRecord` opens; skipped entirely on Auto-Listen retries).
-  - Switched `DirectAudioRecorder` to prefer `AudioSource.MIC` first for stronger gain on Xiaomi HyperOS/MIUI, Realme, Vivo, and Samsung devices.
-  - Added startup transient skip, minimum-floor ambient calibration, responsive hysteresis VAD, 250ms pre/post-roll trimming, gentle soft-speech auto-gain boost (`WavEncoder.normalizePcmForSpeech`), and immediate OS-zeroed background mic detection with 1-shot Android Speech fallback.
-  - Smart local backup: if Gemini audio transcription returns `action: "none"` for a clear device command, `LocalCommandParser` executes it anyway.
-- **Background Reliability & Floating Command HUD**:
-  - Added `AudioFocusRequest` (pauses YouTube/music while recording, ducks during TTS) and short `PARTIAL_WAKE_LOCK` (`WAKE_LOCK` permission) during active voice/API calls.
-  - Magnetic left/right edge-snapping Arc-Reactor orb (auto-dims to 45% inside JarvisLite Home) with persisted dock side and Y position.
-  - Tap the **`HUD`** chip under the orb for an expandable 268dp dark-glass Command HUD: **Speak**, **Auto ON/OFF**, **Mute/Sound**, **KILL**, **Torch**, **Vol +**, **Vol -**, **Battery**, **Back**, **Home**, **Scroll ↓**, **Open App**, and **Hide Floating Orb**.
-  - Live FGS microphone upgrade (`ACTION_REFRESH_FGS`), dynamic 3-action persistent notification (**Speak**, **Auto ON/OFF**, **Stop Orb**), **Background Health** chips in Settings, and a 1-tap **OEM Pop-up & Autostart Permissions** shortcut for Xiaomi/HyperOS/MIUI/other OEMs.
-  - Compacted Home hero orb (`152dp`) and fixed TopAppBar badge spacing (`v4.0`).
+## What's New in v4.1
+- **Automatic Multi-Model Failover (HTTP 503 / 429 / 5xx / 404)**:
+  - Fails over instantly across **`gemini-3.1-flash-lite`**, **`gemini-3.5-flash-lite`**, **`gemini-3.6-flash`**, **`gemini-3.8-flash`**, and **`gemini-2.5-flash-lite`** whenever a model returns `HTTP 503 (UNAVAILABLE: high demand)`, `429`, `500`, `502`, `504`, or `404`.
+  - Retired `404` models migrate to Flash-Lite first (instead of heavy `gemini-3.8-flash`) so peak-hour traffic won't stall voice commands.
+  - Sticky healthy session model avoids wasting time re-hitting an overloaded model on follow-up commands.
+  - Snappier OkHttp timeouts (`10s` connect / `18s` read / `15s` write) and clear Hinglish speech on temporary server busy errors.
+  - Enabled `thinkingLevel: "minimal"` on `gemini-3.6-flash` alongside `3.5/3.1 Flash-Lite`.
+- **Cleaner RMS Voice VAD & Empty-Noise Filtering**:
+  - Replaced spike-prone `peakSustain` with mean-calibrated pure RMS hysteresis VAD requiring 2 consecutive loud chunks (~128ms) before speech onset, 950ms silent tail cutoff, and 8s cap (eliminates 5.7s fan-noise captures).
+  - Updated audio prompt & parser so silence/noise-only audio (`transcript: ""`, `action: "none"`, `spoken_reply: ""`) quietly retries Auto-Listen instead of polluting chat with `YOU: (Voice command)`.
+- **UI & Overlay Polish**:
+  - Fixed TopAppBar `"v..."` truncation by removing the cramped version pill from `HomeScreen` (version displayed cleanly as **`Settings · v4.1`**).
+  - Hid the duplicate dark floating overlay status pill while JarvisLite's own UI is visible so it never overlaps the Home Arc-Reactor Orb.
+  - Updated Settings model presets to `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.6-flash`, and `gemini-3.8-flash`.
 
 ## Build APK via GitHub Actions
 Push to `main` / `master` (or run `workflow_dispatch`): [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) runs unit tests + `./gradlew assembleDebug` on Temurin JDK 17 and uploads **`JarvisLite-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).

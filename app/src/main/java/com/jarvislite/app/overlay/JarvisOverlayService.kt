@@ -923,7 +923,12 @@ class JarvisOverlayService : Service() {
             return
         }
 
-        // Status pill when HUD collapsed
+        // Status pill when HUD collapsed (never overlap JarvisLite's own Home screen Orb)
+        if (engine.isUiVisible()) {
+            mainHandler.removeCallbacks(hideStatusRunnable)
+            statusPill?.visibility = View.GONE
+            return
+        }
         val isActive = state.isListening || state.isProcessing
         val isError: Boolean
         val pillText = when {

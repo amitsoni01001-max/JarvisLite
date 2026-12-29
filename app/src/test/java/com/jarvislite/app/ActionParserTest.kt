@@ -112,4 +112,44 @@ class ActionParserTest {
             "Please update your code to use models/gemini-3.8-flash for the latest features and improvements."
         assertEquals("gemini-3.8-flash", ActionParser.extractSuggestedModelFromError(msg))
     }
+
+    @Test
+    fun detectsTransientOverloadErrors() {
+        assertTrue(ActionParser.isTransientOverloadError(503, "HTTP 503 (UNAVAILABLE): high demand"))
+        assertTrue(ActionParser.isTransientOverloadError(429, "HTTP 429 (RESOURCE_EXHAUSTED)"))
+        assertTrue(!ActionParser.isTransientOverloadError(401, "API key invalid"))
+        assertTrue(!ActionParser.isTransientOverloadError(400, "Bad request"))
+    }
+
+    @Test
+    fun buildsFailoverCandidatesPrioritizingFlashLite() {
+        val audio503 = ActionParser.buildFailoverCandidates(
+            initialModel = "gemini-3.8-flash",
+            errorMessage = "HTTP 503 (UNAVAILABLE): high demand",
+            isAudio = true,
+            isRetired = false
+        )
+        assertEquals("gemini-3.1-flash-lite", audio503.first())
+        assertTrue(audio503.contains("gemini-3.5-flash-lite"))
+        assertTrue(!audio503.contains("gemini-3.8-flash"))
+
+        val retired404 = ActionParser.buildFailoverCandidates(
+            initialModel = "gemini-2.0-flash",
+            errorMessage = "models/gemini-2.0-flash is no longer available. Please update your code to use models/gemini-3.8-flash",
+            isAudio = false,
+            isRetired = true
+        )
+        assertEquals("gemini-3.5-flash-lite", retired404.first())
+        assertTrue(retired404.indexOf("gemini-3.5-flash-lite") < retired404.indexOf("gemini-3.8-flash"))
+    }
+
+    @Test
+    fun preservesEmptySpokenReplyForNoiseOnlyAudio() {
+        val parsed = ActionParser.parseActionJson("""{"transcript":"","action":"none","spoken_reply":""}""")
+        assertTrue(parsed.isSuccess)
+        val action = parsed.getOrThrow()
+        assertEquals("", action.transcript)
+        assertEquals(ActionType.NONE, action.action)
+        assertEquals("", action.spokenReply)
+    }
 }
