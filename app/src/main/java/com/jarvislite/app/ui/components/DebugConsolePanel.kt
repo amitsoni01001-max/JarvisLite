@@ -54,6 +54,9 @@ import com.jarvislite.app.ui.theme.ConsoleHeaderBg
 import com.jarvislite.app.ui.theme.ConsoleMuted
 import com.jarvislite.app.ui.theme.ConsoleRed
 import com.jarvislite.app.ui.theme.ConsoleText
+import com.jarvislite.app.ui.theme.LocalStarkHudTheme
+import com.jarvislite.app.ui.theme.StarkBorderCyan
+import com.jarvislite.app.ui.theme.StarkNeonCyan
 
 @Composable
 fun DebugConsolePanel(
@@ -64,6 +67,11 @@ fun DebugConsolePanel(
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isStark = LocalStarkHudTheme.current
+    val panelBg = if (isStark) Color(0xFF020710) else ConsoleBackground
+    val headerBg = if (isStark) Color(0xFF071526) else ConsoleHeaderBg
+    val borderColor = if (isStark) StarkBorderCyan else ConsoleBorder
+    val accentCyan = if (isStark) StarkNeonCyan else ConsoleCyan
     val listState = rememberLazyListState()
 
     LaunchedEffect(logs.size, expanded) {
@@ -76,16 +84,16 @@ fun DebugConsolePanel(
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(),
-        color = ConsoleBackground,
+        color = panelBg,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, ConsoleBorder)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Header bar (tap anywhere to expand/collapse logs)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ConsoleHeaderBg)
+                    .background(headerBg)
                     .clickable { onToggleExpanded() }
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -95,17 +103,17 @@ fun DebugConsolePanel(
                     Icon(
                         imageVector = Icons.Rounded.Terminal,
                         contentDescription = null,
-                        tint = ConsoleCyan,
+                        tint = accentCyan,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "DEBUG CONSOLE (${logs.size})",
-                        color = ConsoleText,
+                        text = "J.A.R.V.I.S TELEMETRY (${logs.size})",
+                        color = if (isStark) accentCyan else ConsoleText,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
+                        letterSpacing = 0.7.sp
                     )
                 }
 
@@ -126,14 +134,14 @@ fun DebugConsolePanel(
                     }
                     Text(
                         text = if (expanded) "Hide logs" else "Logs",
-                        color = ConsoleCyan,
+                        color = accentCyan,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp
                     )
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
                         contentDescription = null,
-                        tint = ConsoleCyan,
+                        tint = accentCyan,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -157,7 +165,7 @@ fun DebugConsolePanel(
             }
 
             if (expanded) {
-                HorizontalDivider(color = ConsoleBorder, thickness = 1.dp)
+                HorizontalDivider(color = borderColor, thickness = 1.dp)
                 if (logs.isEmpty()) {
                     Box(
                         modifier = Modifier

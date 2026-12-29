@@ -34,6 +34,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleMute() = engine.toggleMute()
 
+    fun toggleStarkHudTheme(enabled: Boolean) = engine.toggleStarkHudTheme(enabled)
+
     fun replayLatestReply() = engine.replayLatestReply()
 
     fun toggleVoiceListening() = engine.toggleVoiceListening()
@@ -52,6 +54,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun confirmPendingAction() = engine.confirmPendingAction()
 
+    fun disableConfirmAllAndExecutePending() = engine.disableConfirmAllAndExecutePending()
+
     fun dismissPendingAction() = engine.dismissPendingAction()
 
     fun triggerEmergencyKillSwitch() = engine.triggerEmergencyKillSwitch()
@@ -59,6 +63,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearLogs() = engine.clearLogs()
 
     fun clearConversationHistory() = engine.clearConversationHistory()
+
+    fun clearSavedNotes() = engine.clearSavedNotes()
 
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) =
         engine.saveSettings(apiKey, modelName, confirmAll)

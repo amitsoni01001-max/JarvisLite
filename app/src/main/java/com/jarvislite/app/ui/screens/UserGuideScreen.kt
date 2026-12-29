@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,13 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,21 +51,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvislite.app.core.AssistantUiState
-import com.jarvislite.app.ui.theme.BackgroundLight
-import com.jarvislite.app.ui.theme.OutlineLight
-import com.jarvislite.app.ui.theme.PrimaryCobalt
-import com.jarvislite.app.ui.theme.PrimaryCobaltContainer
+import com.jarvislite.app.ui.theme.LocalStarkHudTheme
+import com.jarvislite.app.ui.theme.StarkEmerald
+import com.jarvislite.app.ui.theme.StarkMarkGold
+import com.jarvislite.app.ui.theme.StarkSurfaceElevated
 import com.jarvislite.app.ui.theme.StatusActiveGreen
 import com.jarvislite.app.ui.theme.StatusActiveGreenBg
 import com.jarvislite.app.ui.theme.StatusWarningAmber
-import com.jarvislite.app.ui.theme.StatusWarningAmberBg
-import com.jarvislite.app.ui.theme.SurfaceLight
-import com.jarvislite.app.ui.theme.TextPrimary
-import com.jarvislite.app.ui.theme.TextSecondary
 
 /**
  * Built-in interactive User Guide with Hinglish / English toggle, live 5-step setup checklist,
- * 1-tap tryable voice/text commands, OEM background & Android 13/14 troubleshooting, and safety info.
+ * 1-tap tryable voice/text commands (including v5.0 Mark-85 features), OEM background fixes, and safety info.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -79,30 +76,35 @@ fun UserGuideScreen(
     onOpenAccessibilitySettings: () -> Unit,
     onTryCommand: (String) -> Unit
 ) {
+    val isStark = LocalStarkHudTheme.current
+    val colors = MaterialTheme.colorScheme
+    val okFg = if (isStark) StarkEmerald else StatusActiveGreen
+    val okBg = if (isStark) Color(0xFF062925) else StatusActiveGreenBg
+    val warnFg = if (isStark) StarkMarkGold else StatusWarningAmber
     var isHinglish by rememberSaveable { mutableStateOf(true) }
 
     Scaffold(
-        containerColor = BackgroundLight,
+        containerColor = colors.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = SurfaceLight,
-                    titleContentColor = TextPrimary
+                    containerColor = if (isStark) Color(0xFF040D1C) else colors.surface,
+                    titleContentColor = colors.onSurface
                 ),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = TextPrimary
+                            tint = colors.onSurface
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = if (isHinglish) "User Guide (Hindi / Eng)" else "User Guide",
+                        text = if (isHinglish) "User Guide · v5.0" else "User Guide · v5.0",
                         style = MaterialTheme.typography.titleLarge,
-                        color = TextPrimary
+                        color = if (isStark) colors.primary else colors.onSurface
                     )
                 },
                 actions = {
@@ -132,90 +134,114 @@ fun UserGuideScreen(
         ) {
             // Section 1: Live 5-Step Setup Checklist
             GuideCard(
-                title = if (isHinglish) "1. Live 5-Step Setup Checklist" else "1. Live 5-Step Setup Checklist",
+                title = "1. Live 5-Step Setup Checklist",
                 subtitle = if (isHinglish) {
-                    "Neeche diye 5 steps green kar lein — phir JarvisLite foreground aur background dono me smooth chalega."
+                    "Neeche diye 5 steps green kar lein — phir J.A.R.V.I.S foreground aur background dono me smooth chalega."
                 } else {
-                    "Complete these 5 steps so JarvisLite listens reliably in both foreground and background."
+                    "Complete these 5 steps so J.A.R.V.I.S listens reliably in both foreground and background."
                 }
             ) {
                 ChecklistRow(
                     step = "1",
-                    title = if (isHinglish) "Microphone Permission" else "Microphone Permission",
-                    desc = if (isHinglish) {
-                        "Voice sunne ke liye zaroori hai."
-                    } else {
-                        "Required for Direct Audio and speech capture."
-                    },
+                    title = "Microphone Permission",
+                    desc = if (isHinglish) "Voice sunne ke liye zaroori hai." else "Required for Direct Audio and speech capture.",
                     done = uiState.micPermissionGranted,
-                    actionLabel = if (isHinglish) "Grant Mic" else "Grant Mic",
+                    actionLabel = "Grant Mic",
+                    okFg = okFg,
+                    okBg = okBg,
+                    warnFg = warnFg,
                     onAction = onRequestMicPermission
                 )
-                HorizontalDivider(color = OutlineLight.copy(alpha = 0.45f))
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
                 ChecklistRow(
                     step = "2",
-                    title = if (isHinglish) "Gemini API Key (Free)" else "Gemini API Key (Free)",
+                    title = "Gemini API Key (Free)",
                     desc = if (isHinglish) {
                         "aistudio.google.com/apikey se free key le kar Settings me save karein. Isse Gemini Direct Audio & AI chat chalu hoga."
                     } else {
                         "Create a free key at aistudio.google.com/apikey and save it in Settings to unlock Gemini Direct Audio & AI chat."
                     },
                     done = uiState.apiKeyConfigured,
-                    actionLabel = if (isHinglish) "Open Settings" else "Open Settings",
+                    actionLabel = "Open Settings",
+                    okFg = okFg,
+                    okBg = okBg,
+                    warnFg = warnFg,
                     onAction = onOpenSettings
                 )
-                HorizontalDivider(color = OutlineLight.copy(alpha = 0.45f))
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
                 ChecklistRow(
                     step = "3",
-                    title = if (isHinglish) "Floating Jarvis Orb" else "Floating Jarvis Orb",
+                    title = "Floating Mark-85 Orb",
                     desc = if (isHinglish) {
                         "YouTube, Chrome ya kisi bhi app ke upar bolne ke liye 'Display over other apps' allow karke Orb start karein."
                     } else {
-                        "Allow 'Display over other apps' and start the floating orb to talk over YouTube, Chrome, or other apps."
+                        "Allow 'Display over other apps' and start the floating Mark-85 orb to talk over any app."
                     },
                     done = uiState.isOverlayRunning,
                     actionLabel = if (uiState.isOverlayRunning) "Stop Orb" else "Start Orb",
+                    okFg = okFg,
+                    okBg = okBg,
+                    warnFg = warnFg,
                     onAction = onToggleOverlay
                 )
-                HorizontalDivider(color = OutlineLight.copy(alpha = 0.45f))
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
                 ChecklistRow(
                     step = "4",
-                    title = if (isHinglish) "Unrestricted Background (Battery)" else "Unrestricted Background (Battery)",
+                    title = "Unrestricted Background (Battery)",
                     desc = if (isHinglish) {
                         "Xiaomi, Vivo, Oppo, Realme aur Samsung background service band kar dete hain — isse 'No restrictions' par rakhein."
                     } else {
-                        "Exempt JarvisLite from battery optimization so Xiaomi, Vivo, Oppo, Realme, and Samsung don't kill the background orb."
+                        "Exempt JarvisLite from battery optimization so OEM task killers don't stop the background orb."
                     },
                     done = uiState.batteryOptimizationIgnored,
-                    actionLabel = if (isHinglish) "Fix Background" else "Fix Background",
+                    actionLabel = "Fix Background",
+                    okFg = okFg,
+                    okBg = okBg,
+                    warnFg = warnFg,
                     onAction = onRequestBatteryExemption
                 )
-                HorizontalDivider(color = OutlineLight.copy(alpha = 0.45f))
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
                 ChecklistRow(
                     step = "5",
-                    title = if (isHinglish) "Accessibility Service (Screen Click/Scroll)" else "Accessibility Service (Screen Click/Scroll)",
+                    title = "Accessibility Service (Screen Control)",
                     desc = if (isHinglish) {
-                        "Android 13/14 tip: Agar 'Restricted setting' aaye to Phone Settings -> Apps -> JarvisLite -> ⋮ (top right) -> Allow restricted settings dabayein!"
+                        "Android 13/14 tip: Agar 'Restricted setting' aaye to App Info -> ⋮ (top right) -> Allow restricted settings dabayein!"
                     } else {
-                        "Android 13/14 tip: If blocked by 'Restricted setting', go to App Info -> ⋮ (top right) -> Allow restricted settings first."
+                        "Android 13/14 tip: If blocked by 'Restricted setting', open App Info -> ⋮ -> Allow restricted settings first."
                     },
                     done = uiState.accessibilityServiceConnected,
-                    actionLabel = if (isHinglish) "Open A11y" else "Open A11y",
+                    actionLabel = "Open A11y",
+                    okFg = okFg,
+                    okBg = okBg,
+                    warnFg = warnFg,
                     onAction = onOpenAccessibilitySettings
                 )
             }
 
-            // Section 2: 1-Tap Tryable Commands
+            // Section 2: 1-Tap Tryable Commands (including v5.0 Mark-85 features)
             GuideCard(
                 title = if (isHinglish) "2. Commands (Tap karke turant try karein)" else "2. Example Commands (Tap to Run)",
                 subtitle = if (isHinglish) {
-                    "Kisi bhi chip par tap karein — JarvisLite Home par jaakar turant execute karega."
+                    "Kisi bhi chip par tap karein — J.A.R.V.I.S Home par jaakar turant execute karega."
                 } else {
                     "Tap any example chip to jump to Home and execute it immediately."
                 }
             ) {
                 CommandGroup(
-                    heading = if (isHinglish) "Apps & YouTube" else "Apps & YouTube",
+                    heading = "New in v5.0 (Mark-85)",
+                    commands = listOf(
+                        "selfie lo",
+                        "next song",
+                        "pause music",
+                        "note likho call mom at 8pm",
+                        "mere notes dikhao",
+                        "system status",
+                        "nearest petrol pump ka rasta"
+                    ),
+                    onTryCommand = onTryCommand
+                )
+                CommandGroup(
+                    heading = "Apps & YouTube",
                     commands = listOf(
                         "YouTube kholo",
                         "open whatsapp",
@@ -224,7 +250,7 @@ fun UserGuideScreen(
                     onTryCommand = onTryCommand
                 )
                 CommandGroup(
-                    heading = if (isHinglish) "Timers & Alarms" else "Timers & Alarms",
+                    heading = "Timers & Alarms",
                     commands = listOf(
                         "5 minute timer",
                         "5 मिनट का टाइमर",
@@ -233,19 +259,20 @@ fun UserGuideScreen(
                     onTryCommand = onTryCommand
                 )
                 CommandGroup(
-                    heading = if (isHinglish) "Device Controls" else "Device Controls",
+                    heading = "Device Controls",
                     commands = listOf(
                         "torch on",
                         "torch off",
                         "volume up",
                         "volume down",
                         "battery kitni hai",
+                        "aaj ki tareekh",
                         "wifi settings open"
                     ),
                     onTryCommand = onTryCommand
                 )
                 CommandGroup(
-                    heading = if (isHinglish) "Call, WhatsApp & Screen (Confirmation Card)" else "Call, WhatsApp & Screen (Confirmed)",
+                    heading = if (isHinglish) "Call, WhatsApp & Screen (Smart Confirm)" else "Call, WhatsApp & Screen (Smart Confirm)",
                     commands = listOf(
                         "Mom ko call karo",
                         "Rahul ko whatsapp message reaching soon",
@@ -255,7 +282,7 @@ fun UserGuideScreen(
                     onTryCommand = onTryCommand
                 )
                 CommandGroup(
-                    heading = if (isHinglish) "AI Q&A (Gemini Key needed)" else "AI Q&A (Gemini Key needed)",
+                    heading = "AI Q&A (Gemini Key needed)",
                     commands = listOf(
                         "Ek chhota funny joke sunao",
                         "Explain black holes in simple Hinglish"
@@ -264,11 +291,11 @@ fun UserGuideScreen(
                 )
             }
 
-            // Section 3: Voice & Background Troubleshooting
+            // Section 3: Voice, Smart Confirmation & Background Troubleshooting
             Surface(
-                color = SurfaceLight,
+                color = colors.surface,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -279,77 +306,76 @@ fun UserGuideScreen(
                         Icon(
                             imageVector = Icons.Rounded.Build,
                             contentDescription = null,
-                            tint = PrimaryCobalt,
+                            tint = colors.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isHinglish) "3. Voice & Background Troubleshooting" else "3. Voice & Background Troubleshooting",
+                            text = "3. Voice, Smart Confirm & BG Fixes",
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
+                            color = colors.onSurface
                         )
                     }
 
                     TipBlock(
-                        title = if (isHinglish) "Mic / Voice command nahi sun raha?" else "Voice command not listening?",
+                        title = if (isHinglish) "Bar-bar Allow / Confirm popup kyun band kiya?" else "How Smart Confirmation works in v5.0",
                         body = if (isHinglish) {
-                            "Settings -> Voice Engine me 'Gemini Direct Audio' (ya Auto + saved API key) rakhein. v4.0 me MIC source + soft-speech auto-gain boost + AudioFocus (YouTube/music pause) lagaya gaya hai. Start beep ke turant baad bolein — rukne par 1.2s me auto-submit hota hai. Model retired (404) ho jaye to app khud gemini-3.5-flash-lite / gemini-3.8-flash par auto-switch kar deta hai."
+                            "v5.0 me Camera, YouTube, Torch, Music, Notes, Scroll aur Back bina popup ke seedha chalte hain. Confirmation SIRF tab maanga jayega jab voice unclear ho (low confidence) ya action sensitive ho (calls, WhatsApp, screen clicks, banking/UPI apps)."
                         } else {
-                            "Keep Voice Engine set to 'Gemini Direct Audio' (or Auto with a saved API key). v4.0 uses AudioSource.MIC with auto-gain boost and AudioFocus (pauses music/YouTube while recording). Speak after the beep — it auto-submits after 1.2s silence. Retired 404 models auto-migrate to gemini-3.5-flash-lite / gemini-3.8-flash."
+                            "In v5.0, safe apps (Camera, YouTube, Torch, Media, Notes, Scroll/Back) run instantly without popups. Confirmation appears ONLY when your voice was unclear (low confidence) or the action is genuinely sensitive (calls, WhatsApp, screen clicks, banking/UPI apps)."
                         }
                     )
 
                     TipBlock(
-                        title = if (isHinglish) "Naya Floating Command HUD (Background)" else "New Floating Command HUD (Background)",
+                        title = if (isHinglish) "Mic / Voice command nahi sun raha?" else "Voice command not listening?",
                         body = if (isHinglish) {
-                            "Floating Orb ab screen edge par snap hota hai. Orb ke neeche 'HUD' chip dabayein — bina app khole Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Battery, Back, Home, Scroll aur Open App turant milenge!"
+                            "Settings -> Voice Engine me 'Gemini Direct Audio' (ya Auto + saved API key) rakhein. Start beep ke baad bolein — rukne par 950ms me auto-submit hota hai. Busy (503) ya retired (404) model hone par app khud fastest Flash-Lite model par switch kar leta hai."
                         } else {
-                            "The Floating Orb now magnetically snaps to screen edges. Tap the 'HUD' chip below it for Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Battery, Back, Home, Scroll, and Open App without leaving your current app!"
+                            "Keep Voice Engine on 'Gemini Direct Audio' (or Auto with a saved API key). Speak after the beep — it auto-submits after 950ms silence and automatically fails over on HTTP 503/429/404 errors."
+                        }
+                    )
+
+                    TipBlock(
+                        title = if (isHinglish) "Mark-85 Floating Command HUD" else "Mark-85 Floating Command HUD",
+                        body = if (isHinglish) {
+                            "Floating Orb edge par magnetically snap hota hai. 'HUD' chip dabayein — bina app khole Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Play/Pause, Next Song, Back, Scroll ↓ aur Open App milenge!"
+                        } else {
+                            "The Floating Orb snaps to screen edges. Tap 'HUD' below it for Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Play/Pause, Next Song, Back, Scroll ↓, and Open App."
                         }
                     )
 
                     TipBlock(
                         title = if (isHinglish) "Xiaomi / HyperOS / Realme / Vivo Background Fix" else "Xiaomi / HyperOS / Realme / Vivo Background Fix",
                         body = if (isHinglish) {
-                            "1) Step 4 se Battery Optimization off karein.\n2) Neeche button se App Info / Other Permissions khol kar 'Display pop-up windows while running in the background' aur 'Autostart' ON karein.\n3) Notification shade me Speak / Auto ON-OFF / Stop Orb buttons bhi milte hain."
+                            "1) Step 4 se Battery Optimization off karein.\n2) Neeche button se App Info / Other Permissions khol kar 'Display pop-up windows while running in the background' aur 'Autostart' ON karein."
                         } else {
-                            "1) Disable battery optimization using Step 4.\n2) Tap the button below to enable 'Display pop-up windows while running in the background' and 'Autostart'.\n3) You can also control Speak / Auto ON-OFF / Stop Orb right from the persistent notification."
+                            "1) Disable battery optimization via Step 4.\n2) Enable 'Display pop-up windows while running in the background' and 'Autostart' using the button below."
                         }
                     )
 
                     Button(
                         onClick = onOpenOemBgPermissions,
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryCobalt),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (isHinglish) {
-                                "Open OEM Pop-up & Autostart Permissions"
-                            } else {
-                                "Open OEM Pop-up & Autostart Permissions"
-                            },
+                            text = "Open OEM Pop-up & Autostart Permissions",
                             fontSize = 11.5.sp,
-                            color = Color.White
+                            fontWeight = FontWeight.Bold
                         )
                     }
-
-                    TipBlock(
-                        title = if (isHinglish) "Exact error kahan dikhega?" else "Where to see exact errors?",
-                        body = if (isHinglish) {
-                            "Background me error red Floating Orb pill ya HUD box par dikhta hai. App ke andar neeche 'DEBUG CONSOLE -> Logs' par tap karke poora Speech -> Brain -> JSON -> Exec status dekh sakte hain."
-                        } else {
-                            "In the background, exact errors appear in the red Floating Orb pill or HUD box. Inside the app, tap 'DEBUG CONSOLE -> Logs' to inspect Speech, Brain, JSON, and Execution steps."
-                        }
-                    )
                 }
             }
 
             // Section 4: Safety & Privacy Guardrails
             Surface(
-                color = StatusActiveGreenBg,
+                color = okBg,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, StatusActiveGreen.copy(alpha = 0.3f)),
+                border = BorderStroke(1.dp, okFg.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -360,24 +386,24 @@ fun UserGuideScreen(
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = StatusActiveGreen,
+                            tint = okFg,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isHinglish) "4. Safety & Privacy Guardrails" else "4. Safety & Privacy Guardrails",
+                            text = "4. Safety & Privacy Guardrails",
                             style = MaterialTheme.typography.titleMedium,
-                            color = StatusActiveGreen
+                            color = okFg
                         )
                     }
                     Text(
                         text = if (isHinglish) {
-                            "• PhonePe, Google Pay, Paytm, BHIM, CRED aur sabhi major Indian banking apps hardcoded blocklist me hain — unke khulte hi Accessibility pause ho jata hai (Orb red '!' dikhata hai).\n• Calls, WhatsApp messages, screen clicks/scrolls aur sensitive apps kholne se pehle visible confirmation card aata hai.\n• Emergency Stop: App ka red Stop button dabayein ya Floating Orb ko 0.75s long-press karein.\n• Aapki Gemini API key EncryptedSharedPreferences me sirf aapke phone par rehti hai."
+                            "• PhonePe, Google Pay, Paytm, BHIM, CRED aur sabhi major Indian banking apps hardcoded blocklist me hain — unke khulte hi Accessibility turant pause ho jata hai.\n• Calls, WhatsApp messages, screen clicks, banking apps aur unclear voice commands hamesha confirm card dikhate hain.\n• Emergency Stop: App ka red Stop button dabayein ya Floating Orb ko 0.75s long-press karein.\n• Aapki Gemini API key EncryptedSharedPreferences me sirf aapke phone par rehti hai."
                         } else {
-                            "• PhonePe, Google Pay, Paytm, BHIM, CRED, and major Indian banking apps are hardcoded in the blocklist — Accessibility immediately ignores all screen reading/clicks (Orb shows red '!').\n• Calls, WhatsApp messages, screen actions, and sensitive apps always require explicit on-screen confirmation.\n• Emergency Stop: Tap the red Stop button or long-press the Floating Orb for 0.75s.\n• Your Gemini API key is stored locally via EncryptedSharedPreferences and never hardcoded."
+                            "• PhonePe, Google Pay, Paytm, BHIM, CRED, and major Indian banking apps are hardcoded in the blocklist — Accessibility aborts all screen reading/clicks immediately.\n• Calls, WhatsApp messages, screen clicks, banking apps, and unclear voice commands always show a confirmation card.\n• Emergency Stop: Tap the red Stop button or long-press the Floating Orb for 0.75s.\n• Your Gemini API key is stored locally via EncryptedSharedPreferences and never hardcoded."
                         },
                         fontSize = 12.sp,
-                        color = TextPrimary,
+                        color = colors.onSurface,
                         lineHeight = 17.sp
                     )
                 }
@@ -394,10 +420,12 @@ private fun GuideCard(
     subtitle: String,
     content: @Composable () -> Unit
 ) {
+    val isStark = LocalStarkHudTheme.current
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = SurfaceLight,
+        color = colors.surface,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -407,12 +435,12 @@ private fun GuideCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
+                color = colors.onSurface
             )
             Text(
                 text = subtitle,
                 fontSize = 12.sp,
-                color = TextSecondary
+                color = colors.onSurfaceVariant
             )
             content()
         }
@@ -426,8 +454,12 @@ private fun ChecklistRow(
     desc: String,
     done: Boolean,
     actionLabel: String,
+    okFg: Color,
+    okBg: Color,
+    warnFg: Color,
     onAction: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
@@ -436,7 +468,7 @@ private fun ChecklistRow(
         Icon(
             imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             contentDescription = null,
-            tint = if (done) StatusActiveGreen else StatusWarningAmber,
+            tint = if (done) okFg else warnFg,
             modifier = Modifier
                 .padding(top = 2.dp)
                 .size(20.dp)
@@ -447,24 +479,24 @@ private fun ChecklistRow(
                 text = "$step. $title",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
+                color = colors.onSurface
             )
             Text(
                 text = desc,
                 fontSize = 11.5.sp,
-                color = TextSecondary,
+                color = colors.onSurfaceVariant,
                 lineHeight = 15.5.sp
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
         if (done) {
             Surface(
-                color = StatusActiveGreenBg,
+                color = okBg,
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
                     text = "Done",
-                    color = StatusActiveGreen,
+                    color = okFg,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -473,15 +505,15 @@ private fun ChecklistRow(
         } else {
             Button(
                 onClick = onAction,
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryCobalt),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 10.dp,
-                    vertical = 4.dp
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
                 ),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier.height(30.dp)
             ) {
-                Text(text = actionLabel, fontSize = 10.5.sp, color = Color.White)
+                Text(text = actionLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -494,12 +526,14 @@ private fun CommandGroup(
     commands: List<String>,
     onTryCommand: (String) -> Unit
 ) {
+    val isStark = LocalStarkHudTheme.current
+    val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = heading,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = PrimaryCobalt
+            color = colors.primary
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -513,10 +547,19 @@ private fun CommandGroup(
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = PrimaryCobalt,
+                            tint = colors.primary,
                             modifier = Modifier.size(14.dp)
                         )
-                    }
+                    },
+                    border = AssistChipDefaults.assistChipBorder(
+                        enabled = true,
+                        borderColor = colors.outline.copy(alpha = if (isStark) 0.7f else 0.9f)
+                    ),
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = if (isStark) StarkSurfaceElevated else colors.surface,
+                        labelColor = colors.onSurface,
+                        leadingIconContentColor = colors.primary
+                    )
                 )
             }
         }
@@ -525,9 +568,12 @@ private fun CommandGroup(
 
 @Composable
 private fun TipBlock(title: String, body: String) {
+    val isStark = LocalStarkHudTheme.current
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = PrimaryCobaltContainer.copy(alpha = 0.35f),
+        color = if (isStark) StarkSurfaceElevated else colors.primaryContainer.copy(alpha = 0.35f),
         shape = RoundedCornerShape(10.dp),
+        border = if (isStark) BorderStroke(1.dp, colors.outline.copy(alpha = 0.55f)) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -538,12 +584,12 @@ private fun TipBlock(title: String, body: String) {
                 text = title,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
+                color = colors.onSurface
             )
             Text(
                 text = body,
                 fontSize = 11.5.sp,
-                color = TextSecondary,
+                color = colors.onSurfaceVariant,
                 lineHeight = 16.sp
             )
         }

@@ -22,10 +22,12 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
@@ -58,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -68,18 +71,16 @@ import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ApiTestResult
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.safety.SensitiveAppBlocklist
-import com.jarvislite.app.ui.theme.BackgroundLight
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
 import com.jarvislite.app.ui.theme.KillSwitchCrimsonBg
-import com.jarvislite.app.ui.theme.OutlineLight
-import com.jarvislite.app.ui.theme.PrimaryCobalt
+import com.jarvislite.app.ui.theme.LocalStarkHudTheme
+import com.jarvislite.app.ui.theme.StarkCrimson
+import com.jarvislite.app.ui.theme.StarkEmerald
+import com.jarvislite.app.ui.theme.StarkMarkGold
 import com.jarvislite.app.ui.theme.StatusActiveGreen
 import com.jarvislite.app.ui.theme.StatusActiveGreenBg
 import com.jarvislite.app.ui.theme.StatusWarningAmber
 import com.jarvislite.app.ui.theme.StatusWarningAmberBg
-import com.jarvislite.app.ui.theme.SurfaceLight
-import com.jarvislite.app.ui.theme.TextPrimary
-import com.jarvislite.app.ui.theme.TextSecondary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -94,11 +95,22 @@ fun SettingsScreen(
     onVoiceModeSelected: (VoiceCaptureMode) -> Unit,
     onToggleFastLocalMode: (Boolean) -> Unit,
     onToggleHandsFreeMode: (Boolean) -> Unit,
+    onToggleStarkHudTheme: (Boolean) -> Unit,
     onToggleOverlay: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onOpenOemBgPermissions: () -> Unit,
-    onClearConversationMemory: () -> Unit
+    onClearConversationMemory: () -> Unit,
+    onClearSavedNotes: () -> Unit
 ) {
+    val isStark = LocalStarkHudTheme.current
+    val colors = MaterialTheme.colorScheme
+    val okFg = if (isStark) StarkEmerald else StatusActiveGreen
+    val okBg = if (isStark) Color(0xFF062925) else StatusActiveGreenBg
+    val warnFg = if (isStark) StarkMarkGold else StatusWarningAmber
+    val warnBg = if (isStark) Color(0xFF2D1E06) else StatusWarningAmberBg
+    val errFg = if (isStark) StarkCrimson else KillSwitchCrimson
+    val errBg = if (isStark) Color(0xFF3B0D14) else KillSwitchCrimsonBg
+
     var apiKeyInput by rememberSaveable(uiState.savedApiKey) { mutableStateOf(uiState.savedApiKey) }
     var modelInput by rememberSaveable(uiState.modelName) { mutableStateOf(uiState.modelName) }
     var confirmAll by rememberSaveable(uiState.confirmAllActions) { mutableStateOf(uiState.confirmAllActions) }
@@ -112,12 +124,12 @@ fun SettingsScreen(
     val blockedApps = remember { SensitiveAppBlocklist.displayList() }
 
     Scaffold(
-        containerColor = BackgroundLight,
+        containerColor = colors.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = SurfaceLight,
-                    titleContentColor = TextPrimary
+                    containerColor = if (isStark) Color(0xFF040D1C) else colors.surface,
+                    titleContentColor = colors.onSurface
                 ),
                 navigationIcon = {
                     IconButton(onClick = {
@@ -127,15 +139,15 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = TextPrimary
+                            tint = colors.onSurface
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = "Settings · v4.1",
+                        text = "Settings · v5.0",
                         style = MaterialTheme.typography.titleLarge,
-                        color = TextPrimary
+                        color = if (isStark) colors.primary else colors.onSurface
                     )
                 },
                 actions = {
@@ -143,11 +155,11 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = PrimaryCobalt,
+                            tint = colors.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Guide", color = PrimaryCobalt, fontSize = 12.sp)
+                        Text("Guide", color = colors.primary, fontSize = 12.sp)
                     }
                 }
             )
@@ -161,11 +173,85 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Voice & Background Engine Card (v4.0)
+            // Appearance & Notes Vault Card (v5.0 Mark-85)
             Surface(
-                color = SurfaceLight,
+                color = colors.surface,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.DarkMode,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "HUD Appearance & Notes",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Iron Man Stark HUD Theme (Mark-85)",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Dark holographic Arc-Reactor UI. Turn OFF for Clean Light mode.",
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.starkHudTheme,
+                            onCheckedChange = onToggleStarkHudTheme
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onClearSavedNotes,
+                        enabled = uiState.savedNotesCount > 0,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NoteAdd,
+                            contentDescription = null,
+                            tint = if (uiState.savedNotesCount > 0) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Clear Saved Voice Notes (${uiState.savedNotesCount})",
+                            fontSize = 12.sp,
+                            color = if (uiState.savedNotesCount > 0) colors.primary else colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Voice & Background Engine Card
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -176,14 +262,14 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
-                            tint = PrimaryCobalt,
+                            tint = colors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Voice & Background Engine",
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
+                            color = colors.onSurface
                         )
                     }
 
@@ -191,23 +277,23 @@ fun SettingsScreen(
                         text = "Background Health",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
+                        color = colors.onSurface
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        HealthChip("Mic FGS", uiState.overlayMicFgsActive)
-                        HealthChip("Battery", uiState.batteryOptimizationIgnored)
-                        HealthChip("Notifications", uiState.notificationsPermissionGranted)
-                        HealthChip("Overlay", uiState.overlayPermissionGranted)
+                        HealthChip("Mic FGS", uiState.overlayMicFgsActive, okFg, okBg, warnFg, warnBg)
+                        HealthChip("Battery", uiState.batteryOptimizationIgnored, okFg, okBg, warnFg, warnBg)
+                        HealthChip("Notifications", uiState.notificationsPermissionGranted, okFg, okBg, warnFg, warnBg)
+                        HealthChip("Overlay", uiState.overlayPermissionGranted, okFg, okBg, warnFg, warnBg)
                     }
 
                     Text(
                         text = "Voice Recognition Engine",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
+                        color = colors.onSurface
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -227,9 +313,9 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = "Gemini Direct Audio records 16kHz WAV via AudioRecord (MIC source + auto-gain boost + AudioFocus) — best for Hindi/Hinglish and background Floating HUD.",
+                        text = "Gemini Direct Audio records 16kHz WAV via AudioRecord (MIC source + RMS VAD + auto-gain + AudioFocus) — best for Hindi/Hinglish and background Floating HUD.",
                         fontSize = 11.sp,
-                        color = TextSecondary
+                        color = colors.onSurfaceVariant
                     )
 
                     Row(
@@ -242,12 +328,12 @@ fun SettingsScreen(
                                 text = "Instant Local Fast-Path",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = TextPrimary
+                                color = colors.onSurface
                             )
                             Text(
                                 text = "Execute typed/Android-speech commands (<20ms) before calling Gemini.",
                                 fontSize = 11.sp,
-                                color = TextSecondary
+                                color = colors.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -267,12 +353,12 @@ fun SettingsScreen(
                                 text = "Hands-Free Auto-Listen",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = TextPrimary
+                                color = colors.onSurface
                             )
                             Text(
                                 text = "After replies, automatically listen again (up to 5 quiet retries).",
                                 fontSize = 11.sp,
-                                color = TextSecondary
+                                color = colors.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -282,17 +368,18 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(color = OutlineLight.copy(alpha = 0.5f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
 
                     OutlinedButton(
                         onClick = onRequestBatteryExemption,
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.BatteryChargingFull,
                             contentDescription = null,
-                            tint = if (uiState.batteryOptimizationIgnored) StatusActiveGreen else StatusWarningAmber,
+                            tint = if (uiState.batteryOptimizationIgnored) okFg else warnFg,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -302,6 +389,7 @@ fun SettingsScreen(
                             } else {
                                 "Allow Unrestricted Background (Battery)"
                             },
+                            color = colors.onSurface,
                             fontSize = 12.sp
                         )
                     }
@@ -309,17 +397,19 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = onOpenOemBgPermissions,
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = PrimaryCobalt,
+                            tint = colors.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "OEM Pop-up & Autostart Permissions",
+                            color = colors.onSurface,
                             fontSize = 12.sp
                         )
                     }
@@ -331,7 +421,8 @@ fun SettingsScreen(
                         Button(
                             onClick = onToggleOverlay,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (uiState.isOverlayRunning) KillSwitchCrimson else PrimaryCobalt
+                                containerColor = if (uiState.isOverlayRunning) errFg else colors.primary,
+                                contentColor = if (uiState.isOverlayRunning) Color.White else colors.onPrimary
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -344,16 +435,22 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (uiState.isOverlayRunning) "Stop Orb" else "Start Orb",
-                                fontSize = 12.sp
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
 
                         OutlinedButton(
                             onClick = onClearConversationMemory,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.outline),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Clear Memory (${uiState.chatHistory.size})", fontSize = 12.sp)
+                            Text(
+                                text = "Clear Memory (${uiState.chatHistory.size})",
+                                color = colors.onSurface,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
@@ -361,9 +458,9 @@ fun SettingsScreen(
 
             // Gemini API Configuration Card
             Surface(
-                color = SurfaceLight,
+                color = colors.surface,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -373,21 +470,21 @@ fun SettingsScreen(
                     Text(
                         text = "Gemini REST API",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
+                        color = colors.onSurface
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = if (uiState.storageEncrypted) StatusActiveGreen else StatusWarningAmber,
+                            tint = if (uiState.storageEncrypted) okFg else warnFg,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = uiState.storageModeLabel,
                             fontSize = 11.sp,
-                            color = if (uiState.storageEncrypted) StatusActiveGreen else StatusWarningAmber,
+                            color = if (uiState.storageEncrypted) okFg else warnFg,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -427,15 +524,18 @@ fun SettingsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.DeleteOutline,
                                             contentDescription = "Clear API key",
-                                            tint = KillSwitchCrimson
+                                            tint = errFg
                                         )
                                     }
                                 }
                             }
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PrimaryCobalt,
-                            unfocusedBorderColor = OutlineLight
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.outline,
+                            focusedTextColor = colors.onSurface,
+                            unfocusedTextColor = colors.onSurface,
+                            cursorColor = colors.primary
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -454,12 +554,15 @@ fun SettingsScreen(
                             Text(
                                 text = "Update anytime. Auto-fails over across Flash-Lite & Flash models on 503/429 busy or 404 retired errors.",
                                 fontSize = 11.sp,
-                                color = TextSecondary
+                                color = colors.onSurfaceVariant
                             )
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PrimaryCobalt,
-                            unfocusedBorderColor = OutlineLight
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.outline,
+                            focusedTextColor = colors.onSurface,
+                            unfocusedTextColor = colors.onSurface,
+                            cursorColor = colors.primary
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -490,7 +593,10 @@ fun SettingsScreen(
                                 onSaveSettings(apiKeyInput, modelInput, confirmAll)
                                 savedToastVisible = true
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryCobalt),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -500,7 +606,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save Settings")
+                            Text("Save Settings", fontWeight = FontWeight.Bold)
                         }
 
                         OutlinedButton(
@@ -510,23 +616,25 @@ fun SettingsScreen(
                             },
                             enabled = uiState.apiTestResult !is ApiTestResult.Testing,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.outline),
                             modifier = Modifier.weight(1f)
                         ) {
                             if (uiState.apiTestResult is ApiTestResult.Testing) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
-                                    color = PrimaryCobalt,
+                                    color = colors.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.WifiTethering,
                                     contentDescription = null,
+                                    tint = colors.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Test API", maxLines = 1)
+                            Text("Test API", maxLines = 1, color = colors.onSurface)
                         }
                     }
 
@@ -534,7 +642,7 @@ fun SettingsScreen(
                         Text(
                             text = "Settings saved locally.",
                             fontSize = 12.sp,
-                            color = StatusActiveGreen,
+                            color = okFg,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -542,9 +650,9 @@ fun SettingsScreen(
                     when (val test = uiState.apiTestResult) {
                         is ApiTestResult.Success -> {
                             Surface(
-                                color = StatusActiveGreenBg,
+                                color = okBg,
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, StatusActiveGreen.copy(alpha = 0.3f)),
+                                border = BorderStroke(1.dp, okFg.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -554,20 +662,20 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
-                                        tint = StatusActiveGreen,
+                                        tint = okFg,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
                                             text = "Connected to ${test.model} (${test.latencyMs} ms)",
-                                            color = StatusActiveGreen,
+                                            color = okFg,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             text = test.reply,
-                                            color = TextPrimary,
+                                            color = colors.onSurface,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -577,9 +685,9 @@ fun SettingsScreen(
 
                         is ApiTestResult.Failure -> {
                             Surface(
-                                color = KillSwitchCrimsonBg,
+                                color = errBg,
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, KillSwitchCrimson.copy(alpha = 0.3f)),
+                                border = BorderStroke(1.dp, errFg.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -589,13 +697,13 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.ErrorOutline,
                                         contentDescription = null,
-                                        tint = KillSwitchCrimson,
+                                        tint = errFg,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = test.errorMessage,
-                                        color = KillSwitchCrimson,
+                                        color = errFg,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -609,9 +717,9 @@ fun SettingsScreen(
 
             // Safety Guardrails Card
             Surface(
-                color = SurfaceLight,
+                color = colors.surface,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -622,14 +730,14 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = StatusActiveGreen,
+                            tint = okFg,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Safety Guardrails",
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
+                            color = colors.onSurface
                         )
                     }
 
@@ -640,15 +748,15 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Confirm every device action",
+                                text = "Strict mode: Confirm EVERY action",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = TextPrimary
+                                color = colors.onSurface
                             )
                             Text(
-                                text = "Screen actions, calls, WhatsApp messages, and sensitive apps always ask for confirmation.",
+                                text = "Keep OFF (recommended). Smart Confirmation only asks when voice is unclear or for sensitive actions (calls, WhatsApp, clicks, banking/UPI apps).",
                                 fontSize = 11.sp,
-                                color = TextSecondary
+                                color = colors.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -661,7 +769,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(color = OutlineLight.copy(alpha = 0.5f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -672,12 +780,12 @@ fun SettingsScreen(
                             text = "Sensitive App Blocklist (${blockedApps.size} apps)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
+                            color = colors.onSurface
                         )
                         TextButton(onClick = { showBlocklist = !showBlocklist }) {
                             Text(
                                 text = if (showBlocklist) "Hide" else "View List",
-                                color = PrimaryCobalt,
+                                color = colors.primary,
                                 fontSize = 12.sp
                             )
                         }
@@ -686,7 +794,7 @@ fun SettingsScreen(
                     Text(
                         text = "PhonePe, Google Pay, Paytm, BHIM, and Indian banking apps are hardcoded as blocked in AccessibilityService. Screen reading and clicks immediately abort whenever one is in the foreground.",
                         fontSize = 12.sp,
-                        color = TextSecondary
+                        color = colors.onSurfaceVariant
                     )
 
                     if (showBlocklist) {
@@ -703,13 +811,13 @@ fun SettingsScreen(
                                         text = appName,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
+                                        color = colors.onSurface
                                     )
                                     Text(
                                         text = pkg,
                                         fontSize = 10.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        color = TextSecondary
+                                        color = colors.onSurfaceVariant
                                     )
                                 }
                             }
@@ -724,13 +832,20 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun HealthChip(label: String, active: Boolean) {
-    val tint = if (active) StatusActiveGreen else StatusWarningAmber
-    val bg = if (active) StatusActiveGreenBg else StatusWarningAmberBg
+private fun HealthChip(
+    label: String,
+    active: Boolean,
+    okFg: Color,
+    okBg: Color,
+    warnFg: Color,
+    warnBg: Color
+) {
+    val tint = if (active) okFg else warnFg
+    val bg = if (active) okBg else warnBg
     Surface(
         color = bg,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f))
     ) {
         Text(
             text = if (active) "$label ✓" else "$label !",

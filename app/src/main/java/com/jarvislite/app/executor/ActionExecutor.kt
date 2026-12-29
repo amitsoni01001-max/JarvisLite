@@ -16,7 +16,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.model.ActionType
@@ -28,10 +30,15 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Local Android execution layer ("Hands") for all 13 JarvisLite v2.0 actions.
+ * Local Android execution layer ("Hands") for all 17 JarvisLite v5.0 actions.
  * Every failure returns an explicit descriptive ExecutionResult.Error — never fails silently.
  */
-class ActionExecutor(context: Context) {
+class ActionExecutor(
+    context: Context,
+    private val onAddNote: (String) -> List<String> = { emptyList() },
+    private val onReadNotes: () -> List<String> = { emptyList() },
+    private val onClearNotes: () -> Unit = {}
+) {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -63,12 +70,16 @@ class ActionExecutor(context: Context) {
     fun execute(action: AssistantAction): ExecutionResult {
         return when (action.action) {
             ActionType.OPEN_APP -> openApp(action.target)
+            ActionType.OPEN_CAMERA -> openCamera(action.target)
             ActionType.PLAY_YOUTUBE -> playYouTube(action.target)
+            ActionType.MEDIA_CONTROL -> mediaControl(action.target)
             ActionType.SET_TIMER -> setTimer(action.target)
             ActionType.SET_ALARM -> setAlarm(action.target)
             ActionType.ADJUST_VOLUME -> adjustVolume(action.target)
             ActionType.TOGGLE_FLASHLIGHT -> toggleFlashlight(action.target)
             ActionType.SEARCH_WEB -> searchWeb(action.target)
+            ActionType.NAVIGATE_MAPS -> navigateMaps(action.target)
+            ActionType.QUICK_NOTE -> quickNote(action.target)
             ActionType.MAKE_CALL -> makeCall(action.target)
             ActionType.SEND_WHATSAPP -> sendWhatsApp(action.target)
             ActionType.OPEN_SETTINGS -> openSettings(action.target)
@@ -491,33 +502,186 @@ class ActionExecutor(context: Context) {
         }
     }
 
+    private fun openCamera(rawTarget: String): ExecutionResult {
+        val target = rawTarget.trim().lowercase()
+        val intent = when (target) {
+            "video", "record" -> Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA)
+            "selfie", "front" -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                putExtra("android.intent.extras.CAMERA_FACING", 1)
+                putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+            }
+            else -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        }
+        return try {
+            startExternalActivity(intent)
+            val modeLabel = when (target) {
+                "video", "record" -> "video camera"
+                "selfie", "front" -> "selfie camera"
+                else -> "camera"
+            }
+            ExecutionResult.Success("Opened $modeLabel.")
+        } catch (_: ActivityNotFoundException) {
+            openApp("Camera")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening Camera: allow 'Display pop-up windows while running in the background' in App Info."
+            )
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open camera: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun mediaControl(rawTarget: String): ExecutionResult {
+        val target = rawTarget.trim().lowercase()
+        val keyCode = when (target) {
+            "next", "skip" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous", "prev", "back" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+            "", "play_pause", "toggle", "resume" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            else -> return ExecutionResult.Error(
+                "Unsupported media_control target '$rawTarget'. Use play_pause, play, pause, next, previous, or stop."
+            )
+        }
+        return try {
+            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            ExecutionResult.Success("Media command sent: ${target.ifEmpty { "play_pause" }}.")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to send media control: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun navigateMaps(rawDestination: String): ExecutionResult {
+        val destination = rawDestination.trim()
+        if (destination.isEmpty()) {
+            return ExecutionResult.Error("navigate_maps destination is empty.")
+        }
+        val encoded = Uri.encode(destination)
+        val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$encoded")).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        try {
+            startExternalActivity(navIntent)
+            return ExecutionResult.Success("Started Google Maps navigation to '$destination'.")
+        } catch (_: Exception) {
+            // Fall through to geo URI and browser fallback
+        }
+
+        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded"))
+        try {
+            startExternalActivity(geoIntent)
+            return ExecutionResult.Success("Opened map directions for '$destination'.")
+        } catch (_: Exception) {
+            // Fall through to browser Maps URL
+        }
+
+        val webIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")
+        )
+        return try {
+            startExternalActivity(webIntent)
+            ExecutionResult.Success("Opened Google Maps web search for '$destination'.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening Maps: allow 'Display pop-up windows while running in the background' in App Info."
+            )
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open Maps: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun quickNote(rawTarget: String): ExecutionResult {
+        val trimmed = rawTarget.trim()
+        val lower = trimmed.lowercase()
+        return when {
+            lower == "clear" -> {
+                onClearNotes()
+                ExecutionResult.Success(
+                    message = "All saved notes cleared.",
+                    spokenOverride = "Saare notes clear kar diye, sir."
+                )
+            }
+            lower.isEmpty() || lower in setOf("read", "list", "show") -> {
+                val notes = onReadNotes()
+                if (notes.isEmpty()) {
+                    ExecutionResult.Success(
+                        message = "No saved notes yet.",
+                        spokenOverride = "Abhi koi note save nahi hai, sir."
+                    )
+                } else {
+                    val recent = notes.takeLast(4)
+                    val joined = recent.mapIndexed { idx, text -> "${idx + 1}. $text" }.joinToString(" | ")
+                    ExecutionResult.Success(
+                        message = "Notes (${notes.size}): $joined",
+                        spokenOverride = "Aapke ${notes.size} notes hain sir. Latest: ${recent.joinToString(", ")}."
+                    )
+                }
+            }
+            else -> {
+                val noteText = if (lower.startsWith("add:")) {
+                    trimmed.substring(4).trim()
+                } else {
+                    trimmed
+                }
+                if (noteText.isEmpty()) {
+                    return ExecutionResult.Error("quick_note text is empty.")
+                }
+                val updated = onAddNote(noteText)
+                ExecutionResult.Success(
+                    message = "Saved note #${updated.size}: $noteText",
+                    spokenOverride = "Note save kar liya sir: $noteText"
+                )
+            }
+        }
+    }
+
     private fun deviceStatus(rawTarget: String): ExecutionResult {
         val target = rawTarget.trim().lowercase()
         val batteryPct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val charging = batteryManager.isCharging
-        val timeText = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+        val now = Date()
+        val timeText = SimpleDateFormat("hh:mm a", Locale.US).format(now)
+        val dateText = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.US).format(now)
+        val pctLabel = if (batteryPct in 0..100) "$batteryPct%" else "unknown"
 
         return when {
+            target.contains("date") -> {
+                ExecutionResult.Success(
+                    message = "Date: $dateText",
+                    spokenOverride = "Aaj $dateText hai, sir."
+                )
+            }
+            target.contains("system") || target.contains("status") || target.contains("report") -> {
+                val notesCount = onReadNotes().size
+                val chargeNote = if (charging) " (charging)" else ""
+                ExecutionResult.Success(
+                    message = "MK-85 Systems Online | Battery: $pctLabel$chargeNote | $timeText | $dateText | Notes: $notesCount",
+                    spokenOverride = "All systems online, sir. Battery $pctLabel${if (charging) " charging" else ""}, time $timeText, and $notesCount saved notes."
+                )
+            }
             target.contains("battery") -> {
-                val pctLabel = if (batteryPct in 0..100) "$batteryPct%" else "unknown"
                 val chargeNote = if (charging) " (charging)" else ""
                 val spoken = if (batteryPct in 0..100) {
-                    "Battery abhi $batteryPct percent hai${if (charging) " aur charge ho rahi hai" else ""}."
+                    "Battery abhi $batteryPct percent hai${if (charging) " aur charge ho rahi hai" else ""}, sir."
                 } else {
-                    "Battery percentage read nahi ho paya."
+                    "Battery percentage read nahi ho paya, sir."
                 }
                 ExecutionResult.Success("Battery: $pctLabel$chargeNote", spokenOverride = spoken)
             }
             target.contains("time") -> {
                 ExecutionResult.Success(
                     message = "Current time: $timeText",
-                    spokenOverride = "Abhi $timeText hue hain."
+                    spokenOverride = "Abhi $timeText hue hain, sir."
                 )
             }
             else -> {
                 ExecutionResult.Success(
-                    message = "Battery: $batteryPct% | Time: $timeText",
-                    spokenOverride = "Battery $batteryPct percent hai aur time $timeText hai."
+                    message = "Battery: $pctLabel | Time: $timeText | $dateText",
+                    spokenOverride = "Battery $pctLabel hai aur time $timeText hai, sir."
                 )
             }
         }

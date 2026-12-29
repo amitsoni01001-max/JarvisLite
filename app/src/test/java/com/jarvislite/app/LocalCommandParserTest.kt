@@ -64,6 +64,21 @@ class LocalCommandParserTest {
     }
 
     @Test
+    fun parsesV5CameraMediaMapsNotesAndSystemStatus() {
+        assertEquals("selfie", LocalCommandParser.parse("selfie lo")?.target)
+        assertEquals(ActionType.OPEN_CAMERA, LocalCommandParser.parse("video record karo")?.action)
+        assertEquals("next", LocalCommandParser.parse("next song")?.target)
+        assertEquals("previous", LocalCommandParser.parse("pichla gaana")?.target)
+        assertEquals("pause", LocalCommandParser.parse("pause music")?.target)
+        assertEquals("India Gate", LocalCommandParser.parse("India Gate ka rasta")?.target)
+        assertEquals("Delhi Airport", LocalCommandParser.parse("navigate to Delhi Airport")?.target)
+        assertEquals("add:buy milk", LocalCommandParser.parse("note likho buy milk")?.target)
+        assertEquals("read", LocalCommandParser.parse("mere notes dikhao")?.target)
+        assertEquals("date", LocalCommandParser.parse("aaj ki tareekh")?.target)
+        assertEquals("system", LocalCommandParser.parse("system status")?.target)
+    }
+
+    @Test
     fun leavesGeneralConversationForGemini() {
         assertNull(LocalCommandParser.parse("Tell me a funny joke about developers"))
         assertNull(LocalCommandParser.parse("Aaj ka weather kaisa lag raha hai?"))

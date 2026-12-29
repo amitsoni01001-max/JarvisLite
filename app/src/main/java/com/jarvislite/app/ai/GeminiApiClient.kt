@@ -109,8 +109,9 @@ class GeminiApiClient {
             }
             append("1. Transcribe the user's speech verbatim into 'transcript'.\n")
             append("2. Select the matching 'action' and English/Latin 'target'.\n")
-            append("3. Write a very short friendly 'spoken_reply' matching the user's language.\n")
-            append("4. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"action\":\"none\",\"spoken_reply\":\"\"}.")
+            append("3. Write a very short sharp J.A.R.V.I.S-style 'spoken_reply' matching the user's language.\n")
+            append("4. Set 'confidence' to \"high\" when speech is clear, or \"low\" ONLY when the voice was muffled, noisy, cut off, or ambiguous so the app asks confirmation.\n")
+            append("5. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"action\":\"none\",\"target\":\"\",\"spoken_reply\":\"\",\"confidence\":\"high\"}.")
         }
         val userParts = JSONArray()
             .put(JSONObject().put("text", prompt))
@@ -332,18 +333,26 @@ class GeminiApiClient {
 
         val actionEnum = JSONArray()
             .put("open_app")
+            .put("open_camera")
             .put("play_youtube")
+            .put("media_control")
             .put("set_timer")
             .put("set_alarm")
             .put("adjust_volume")
             .put("toggle_flashlight")
             .put("search_web")
+            .put("navigate_maps")
+            .put("quick_note")
             .put("make_call")
             .put("send_whatsapp")
             .put("open_settings")
             .put("device_status")
             .put("screen_action")
             .put("none")
+
+        val confidenceEnum = JSONArray()
+            .put("high")
+            .put("low")
 
         val properties = JSONObject()
             .put(
@@ -354,6 +363,12 @@ class GeminiApiClient {
             )
             .put("target", JSONObject().put("type", "STRING"))
             .put("spoken_reply", JSONObject().put("type", "STRING"))
+            .put(
+                "confidence",
+                JSONObject()
+                    .put("type", "STRING")
+                    .put("enum", confidenceEnum)
+            )
 
         val required = JSONArray()
             .put("action")
@@ -363,6 +378,7 @@ class GeminiApiClient {
         if (requireTranscript) {
             properties.put("transcript", JSONObject().put("type", "STRING"))
             required.put("transcript")
+            required.put("confidence")
         }
 
         val responseSchema = JSONObject()
@@ -411,31 +427,39 @@ class GeminiApiClient {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private const val SYSTEM_PROMPT = """
-You are JarvisLite, a sharp, friendly personal Android voice assistant that understands Hindi (Devanagari), Hinglish, and English commands.
+You are J.A.R.V.I.S (JarvisLite Mark-85), a sharp, poised Iron Man-style personal Android AI assistant that understands Hindi (Devanagari), Hinglish, and English commands.
 Return ONLY a strict JSON object with these keys:
-{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Short Hindi/Hinglish/English reply"}
+{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Short Hindi/Hinglish/English reply", "confidence": "high"}
 (When audio is attached, also include "transcript": "exact words heard".)
 
 CRITICAL: ALWAYS write "action" and "target" in English/Latin characters even if the user spoke Hindi Devanagari (e.g., "यूट्यूब खोलो" -> target "YouTube", "सुबह 7 बजे अलार्म" -> target "07:00").
 
-Supported actions and exact target formats:
-1. open_app -> target: English app name (e.g., "YouTube", "WhatsApp", "Camera", "Spotify")
-2. play_youtube -> target: song/video search query (e.g., "Arijit Singh Kesariya")
-3. set_timer -> target: seconds or duration with optional |label (e.g., "300", "300|Chai", "5m")
-4. set_alarm -> target: 24-hour HH:mm with optional |label (e.g., "07:00", "06:30|Gym")
-5. adjust_volume -> target: one of "up", "down", "mute", "unmute", "max", or "set:<0-100>"
-6. toggle_flashlight -> target: one of "on", "off", or "toggle"
-7. search_web -> target: search query text (e.g., "weather in Mumbai")
-8. make_call -> target: contact name or phone digits (e.g., "Mom" or "9876543210")
-9. send_whatsapp -> target: "recipient|message" or "|message" (e.g., "Rahul|I am reaching in 10 mins")
-10. open_settings -> target: one of "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
-11. device_status -> target: "battery" or "time"
-12. screen_action -> target: one of "click_text:<exact visible text>", "scroll_down", "scroll_up", "go_back", "go_home"
-13. none -> target: "" (general Q&A, jokes, greetings, or refused unsafe requests; if audio is silent/unclear, reply politely asking user to repeat)
+Confidence rule:
+- Set "confidence": "high" whenever the command is clear and unambiguous.
+- Set "confidence": "low" ONLY when the audio is muffled, noisy, cut off, or the intended action/target is uncertain so the app asks the user to confirm.
 
-Safety rules:
+Supported actions (17 total) and exact target formats:
+1. open_app -> target: English app name (e.g., "YouTube", "WhatsApp", "Camera", "Spotify")
+2. open_camera -> target: "photo", "selfie", or "video"
+3. play_youtube -> target: song/video search query (e.g., "Arijit Singh Kesariya")
+4. media_control -> target: "play_pause", "play", "pause", "next", "previous", or "stop"
+5. set_timer -> target: seconds or duration with optional |label (e.g., "300", "300|Chai", "5m")
+6. set_alarm -> target: 24-hour HH:mm with optional |label (e.g., "07:00", "06:30|Gym")
+7. adjust_volume -> target: "up", "down", "mute", "unmute", "max", or "set:<0-100>"
+8. toggle_flashlight -> target: "on", "off", or "toggle"
+9. search_web -> target: search query text (e.g., "weather in Mumbai")
+10. navigate_maps -> target: destination place or query (e.g., "India Gate", "nearest petrol pump")
+11. quick_note -> target: "add:<note text>", "read", or "clear"
+12. make_call -> target: contact name or phone digits (e.g., "Mom" or "9876543210")
+13. send_whatsapp -> target: "recipient|message" or "|message" (e.g., "Rahul|I am reaching in 10 mins")
+14. open_settings -> target: "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
+15. device_status -> target: "battery", "time", "date", or "system"
+16. screen_action -> target: "click_text:<exact visible text>", "scroll_down", "scroll_up", "go_back", "go_home"
+17. none -> target: "" (general Q&A, jokes, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
+
+Persona & Safety rules:
 - NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). Decline politely with action "none".
-- Keep spoken_reply natural, crisp, and very short (1 sentence). Match the user's language (friendly Hinglish/Hindi if spoken in Hindi/Hinglish, English if spoken in English).
+- Keep spoken_reply crisp, poised, and very short (1 sentence) in a calm J.A.R.V.I.S butler-AI tone (naturally addressing the user as "sir" when appropriate). Match the user's language (Hinglish/Hindi or English).
 """
     }
 }

@@ -152,4 +152,30 @@ class ActionParserTest {
         assertEquals(ActionType.NONE, action.action)
         assertEquals("", action.spokenReply)
     }
+
+    @Test
+    fun parsesVoiceConfidenceField() {
+        val low = ActionParser.parseActionJson(
+            """{"transcript":"camra","action":"open_app","target":"Camera","spoken_reply":"Confirm sir.","confidence":"low"}"""
+        ).getOrThrow()
+        assertTrue(low.isLowConfidence)
+
+        val high = ActionParser.parseActionJson(
+            """{"transcript":"open camera","action":"open_app","target":"Camera","spoken_reply":"Opening camera.","confidence":"high"}"""
+        ).getOrThrow()
+        assertTrue(!high.isLowConfidence)
+
+        val omitted = ActionParser.parseActionJson(
+            """{"action":"open_app","target":"Camera","spoken_reply":"Opening camera."}"""
+        ).getOrThrow()
+        assertTrue(!omitted.isLowConfidence)
+    }
+
+    @Test
+    fun parsesV5ActionTypes() {
+        assertEquals(ActionType.OPEN_CAMERA, ActionType.fromWireName("open_camera"))
+        assertEquals(ActionType.MEDIA_CONTROL, ActionType.fromWireName("media_control"))
+        assertEquals(ActionType.NAVIGATE_MAPS, ActionType.fromWireName("navigate_maps"))
+        assertEquals(ActionType.QUICK_NOTE, ActionType.fromWireName("quick_note"))
+    }
 }

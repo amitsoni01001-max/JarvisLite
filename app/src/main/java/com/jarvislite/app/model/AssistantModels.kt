@@ -1,16 +1,20 @@
 package com.jarvislite.app.model
 
 /**
- * Actions supported by the JarvisLite v3.0 execution layer.
+ * Actions supported by the JarvisLite v5.0 execution layer.
  */
 enum class ActionType(val wireName: String) {
     OPEN_APP("open_app"),
+    OPEN_CAMERA("open_camera"),
     PLAY_YOUTUBE("play_youtube"),
+    MEDIA_CONTROL("media_control"),
     SET_TIMER("set_timer"),
     SET_ALARM("set_alarm"),
     ADJUST_VOLUME("adjust_volume"),
     TOGGLE_FLASHLIGHT("toggle_flashlight"),
     SEARCH_WEB("search_web"),
+    NAVIGATE_MAPS("navigate_maps"),
+    QUICK_NOTE("quick_note"),
     MAKE_CALL("make_call"),
     SEND_WHATSAPP("send_whatsapp"),
     OPEN_SETTINGS("open_settings"),
@@ -51,7 +55,8 @@ data class AssistantAction(
     val target: String,
     val spokenReply: String,
     val rawJson: String,
-    val transcript: String = ""
+    val transcript: String = "",
+    val isLowConfidence: Boolean = false
 )
 
 /**
@@ -108,7 +113,8 @@ data class PipelineStatus(
 
 data class PendingConfirmation(
     val action: AssistantAction,
-    val reason: String
+    val reason: String,
+    val isStrictModePrompt: Boolean = false
 )
 
 sealed class ExecutionResult {

@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -77,6 +78,10 @@ data class AssistantUiState(
     val fastLocalMode: Boolean = true,
     val handsFreeMode: Boolean = false,
     val isMuted: Boolean = false,
+    val starkHudTheme: Boolean = true,
+    val batteryPercent: Int = -1,
+    val isCharging: Boolean = false,
+    val savedNotesCount: Int = 0,
     val storageModeLabel: String = "",
     val storageEncrypted: Boolean = true,
     val apiTestResult: ApiTestResult = ApiTestResult.Idle,
@@ -96,12 +101,10 @@ data class AssistantUiState(
  * App-scoped singleton engine shared by AssistantViewModel (in-app UI) and
  * JarvisOverlayService (floating Jarvis HUD over other apps).
  *
- * v4.0:
- * - Fixes start-beep poisoning mic calibration (beep finishes + 180ms settle before AudioRecord starts; skipped on auto-retries).
- * - Adds AudioFocusRequest (pauses YouTube/music while recording, ducks during TTS).
- * - Adds short partial WakeLock to keep CPU awake during background recording & Gemini calls.
- * - Handles OS-silenced background mic frames with automatic 1-shot Android Speech fallback.
- * - Auto-persists self-healed Gemini model IDs on HTTP 404 deprecation responses.
+ * v5.0 (Mark-85 HUD):
+ * - Iron Man Stark HUD dark/light theme preference + live battery telemetry + quick notes vault.
+ * - Smart voice-confidence confirmation (only prompts when unclear or genuinely sensitive).
+ * - Preserves v4.x Direct Audio, AudioFocus, WakeLock, and multi-model 404/503/429 failover.
  */
 class JarvisEngine private constructor(context: Context) {
 
@@ -109,8 +112,21 @@ class JarvisEngine private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs = SecurePrefsManager(appContext)
     private val geminiClient = GeminiApiClient()
-    private val actionExecutor = ActionExecutor(appContext)
+    private val actionExecutor = ActionExecutor(
+        context = appContext,
+        onAddNote = { note ->
+            prefs.addNote(note).also { list ->
+                _state.update { it.copy(savedNotesCount = list.size) }
+            }
+        },
+        onReadNotes = { prefs.getSavedNotes() },
+        onClearNotes = {
+            prefs.clearNotes()
+            _state.update { it.copy(savedNotesCount = 0) }
+        }
+    )
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val logIdGen = AtomicLong(1L)
     private val timeFormatter = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -151,6 +167,8 @@ class JarvisEngine private constructor(context: Context) {
             fastLocalMode = prefs.isFastLocalModeEnabled(),
             handsFreeMode = prefs.isHandsFreeModeEnabled(),
             isMuted = prefs.isMuted(),
+            starkHudTheme = prefs.isStarkHudThemeEnabled(),
+            savedNotesCount = prefs.getSavedNotes().size,
             storageModeLabel = prefs.storageModeLabel,
             storageEncrypted = prefs.isEncrypted
         )
@@ -296,7 +314,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v4.0 ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
+            "JarvisLite v5.0 (Mark-85 HUD) ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         refreshSystemStatuses()
@@ -362,6 +380,9 @@ class JarvisEngine private constructor(context: Context) {
         }
         val overlayGranted = Settings.canDrawOverlays(appContext)
         val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+        val rawBattery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val batteryPct = if (rawBattery in 0..100) rawBattery else -1
+        val charging = batteryManager?.isCharging == true
         val a11yEnabled = runCatching {
             MyControlAccessibilityService.isServiceEnabledInSettings(appContext)
         }.getOrDefault(false)
@@ -375,6 +396,10 @@ class JarvisEngine private constructor(context: Context) {
                 notificationsPermissionGranted = notificationsGranted,
                 overlayPermissionGranted = overlayGranted,
                 batteryOptimizationIgnored = batteryIgnored,
+                batteryPercent = batteryPct,
+                isCharging = charging,
+                starkHudTheme = prefs.isStarkHudThemeEnabled(),
+                savedNotesCount = prefs.getSavedNotes().size,
                 accessibilityEnabledInSettings = a11yEnabled,
                 accessibilityServiceConnected = MyControlAccessibilityService.isConnected.value,
                 apiKeyConfigured = hasKey,
@@ -464,6 +489,15 @@ class JarvisEngine private constructor(context: Context) {
         }
         _state.update { it.copy(isMuted = next) }
         appendLog(LogLevel.TTS, "Voice replies ${if (next) "MUTED" else "UNMUTED"}.")
+    }
+
+    fun toggleStarkHudTheme(enabled: Boolean) {
+        prefs.setStarkHudThemeEnabled(enabled)
+        _state.update { it.copy(starkHudTheme = enabled) }
+        appendLog(
+            LogLevel.INFO,
+            "HUD theme switched to ${if (enabled) "Iron Man Mark-85 Stark HUD" else "Clean Light"}."
+        )
     }
 
     fun replayLatestReply() {
@@ -793,7 +827,8 @@ class JarvisEngine private constructor(context: Context) {
                             )
                             action = localMatch.copy(
                                 transcript = action.transcript,
-                                spokenReply = action.spokenReply.ifBlank { localMatch.spokenReply }
+                                spokenReply = action.spokenReply.ifBlank { localMatch.spokenReply },
+                                isLowConfidence = action.isLowConfidence
                             )
                         }
                     }
@@ -1137,10 +1172,15 @@ class JarvisEngine private constructor(context: Context) {
 
             is SafetyDecision.RequireConfirmation -> {
                 releaseWakeLock()
+                val isStrictPrompt = decision.reason.contains("Confirm-all-actions", ignoreCase = true)
                 appendLog(LogLevel.SAFETY, "Awaiting user confirmation: ${decision.reason}")
                 _state.update {
                     it.copy(
-                        pendingConfirmation = PendingConfirmation(action, decision.reason),
+                        pendingConfirmation = PendingConfirmation(
+                            action = action,
+                            reason = decision.reason,
+                            isStrictModePrompt = isStrictPrompt
+                        ),
                         latestAssistantReply = "Confirm: ${action.rawActionName} (${action.target})",
                         latestActionSummary = "Needs confirmation",
                         pipeline = it.pipeline.copy(
@@ -1148,6 +1188,14 @@ class JarvisEngine private constructor(context: Context) {
                             executionStatus = PipelineStageStatus.WARNING
                         )
                     )
+                }
+                if (!_state.value.isMuted) {
+                    val cue = if (action.isLowConfidence) {
+                        "Aawaz thodi unclear thi sir, screen par confirm karein."
+                    } else {
+                        "Confirmation required sir, screen par confirm karein."
+                    }
+                    speakReply(cue, autoFollowUp = false)
                 }
             }
 
@@ -1159,6 +1207,22 @@ class JarvisEngine private constructor(context: Context) {
         val pending = _state.value.pendingConfirmation ?: return
         _state.update { it.copy(pendingConfirmation = null) }
         appendLog(LogLevel.SAFETY, "User confirmed '${pending.action.rawActionName}' -> '${pending.action.target}'")
+        executeActionNow(_state.value.latestUserText, pending.action)
+    }
+
+    fun disableConfirmAllAndExecutePending() {
+        val pending = _state.value.pendingConfirmation ?: return
+        prefs.setConfirmAllActionsEnabled(false)
+        _state.update {
+            it.copy(
+                confirmAllActions = false,
+                pendingConfirmation = null
+            )
+        }
+        appendLog(
+            LogLevel.SAFETY,
+            "Disabled strict Confirm-All mode; executing '${pending.action.rawActionName}'."
+        )
         executeActionNow(_state.value.latestUserText, pending.action)
     }
 
@@ -1264,6 +1328,8 @@ class JarvisEngine private constructor(context: Context) {
             ActionType.NONE,
             ActionType.TOGGLE_FLASHLIGHT,
             ActionType.ADJUST_VOLUME,
+            ActionType.MEDIA_CONTROL,
+            ActionType.QUICK_NOTE,
             ActionType.DEVICE_STATUS,
             ActionType.SCREEN_ACTION
         )
@@ -1530,6 +1596,12 @@ class JarvisEngine private constructor(context: Context) {
             )
         }
         appendLog(LogLevel.INFO, "Conversation memory cleared.")
+    }
+
+    fun clearSavedNotes() {
+        prefs.clearNotes()
+        _state.update { it.copy(savedNotesCount = 0) }
+        appendLog(LogLevel.INFO, "Saved notes cleared.")
     }
 
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) {

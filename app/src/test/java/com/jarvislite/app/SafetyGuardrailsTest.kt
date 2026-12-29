@@ -55,14 +55,25 @@ class SafetyGuardrailsTest {
     }
 
     @Test
-    fun requiresConfirmationForScreenActionCallAndWhatsApp() {
+    fun requiresConfirmationForClicksCallAndWhatsAppWhileAllowingSafeScroll() {
+        val click = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "click_text:Subscribe", "Clicking", "{}")
         val scroll = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "scroll_down", "Scrolling", "{}")
+        val back = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "go_back", "Going back", "{}")
         val call = AssistantAction(ActionType.MAKE_CALL, "make_call", "Mom", "Calling Mom", "{}")
         val wa = AssistantAction(ActionType.SEND_WHATSAPP, "send_whatsapp", "Rahul|Hi", "Messaging", "{}")
 
-        assertTrue(SafetyPolicy.evaluate(scroll, "com.google.android.youtube", false) is SafetyDecision.RequireConfirmation)
+        assertTrue(SafetyPolicy.evaluate(click, "com.google.android.youtube", false) is SafetyDecision.RequireConfirmation)
+        assertTrue(SafetyPolicy.evaluate(scroll, "com.google.android.youtube", false) is SafetyDecision.Allow)
+        assertTrue(SafetyPolicy.evaluate(back, "com.google.android.youtube", false) is SafetyDecision.Allow)
         assertTrue(SafetyPolicy.evaluate(call, "com.jarvislite.app", false) is SafetyDecision.RequireConfirmation)
         assertTrue(SafetyPolicy.evaluate(wa, "com.jarvislite.app", false) is SafetyDecision.RequireConfirmation)
+    }
+
+    @Test
+    fun hardBlocksEvenScrollInsideBlockedPaymentApps() {
+        val scroll = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "scroll_down", "Scrolling", "{}")
+        val decision = SafetyPolicy.evaluate(scroll, "com.phonepe.app", false)
+        assertTrue(decision is SafetyDecision.HardBlock)
     }
 
     @Test
@@ -80,6 +91,22 @@ class SafetyGuardrailsTest {
             confirmAllActions = false
         )
         assertTrue(decision is SafetyDecision.RequireConfirmation)
+    }
+
+    @Test
+    fun requiresConfirmationOnlyWhenVoiceConfidenceIsLowForSafeApps() {
+        val clearCam = AssistantAction(
+            action = ActionType.OPEN_APP,
+            rawActionName = "open_app",
+            target = "Camera",
+            spokenReply = "Opening Camera, sir.",
+            rawJson = "{}",
+            isLowConfidence = false
+        )
+        val unclearCam = clearCam.copy(isLowConfidence = true)
+
+        assertTrue(SafetyPolicy.evaluate(clearCam, "com.jarvislite.app", false) is SafetyDecision.Allow)
+        assertTrue(SafetyPolicy.evaluate(unclearCam, "com.jarvislite.app", false) is SafetyDecision.RequireConfirmation)
     }
 
     @Test

@@ -33,52 +33,64 @@ object LocalCommandParser {
         // 2. Volume
         parseVolume(lower)?.let { return it }
 
-        // 3. Device status (Battery / Time)
+        // 3. Device status (Battery / Time / Date / System Report)
         parseDeviceStatus(lower)?.let { return it }
 
-        // 4. Screen navigation & click actions
+        // 4. Quick Voice Notes Vault
+        parseQuickNote(input, lower)?.let { return it }
+
+        // 5. Screen navigation & click actions
         parseScreenAction(input, lower)?.let { return it }
 
-        // 5. Settings panels
+        // 6. Settings panels
         parseSettings(lower)?.let { return it }
 
-        // 6. Timer
+        // 7. Timer
         if (containsAny(lower, "timer", "टाइमर")) {
             val parsed = TimerParser.parse(lower)
             if (parsed != null) {
                 return buildAction(
                     ActionType.SET_TIMER,
                     "${parsed.seconds}",
-                    "Timer set kar diya ${parsed.seconds} second ke liye."
+                    "Timer set kar diya ${parsed.seconds} second ke liye, sir."
                 )
             }
         }
 
-        // 7. Alarm
+        // 8. Alarm
         if (containsAny(lower, "alarm", "अलार्म")) {
             val parsed = AlarmParser.parse(input)
             if (parsed != null) {
                 return buildAction(
                     ActionType.SET_ALARM,
                     parsed.formatted24h(),
-                    "Alarm set kar raha hoon ${parsed.formatted24h()} ka."
+                    "Alarm set kar raha hoon ${parsed.formatted24h()} ka, sir."
                 )
             }
         }
 
-        // 8. YouTube playback / music search
+        // 9. Media playback controls (before YouTube search)
+        parseMediaControl(lower)?.let { return it }
+
+        // 10. YouTube playback / music search
         parseYouTubePlay(input, lower)?.let { return it }
 
-        // 9. WhatsApp message
+        // 11. WhatsApp message
         parseWhatsApp(input, lower)?.let { return it }
 
-        // 10. Phone call
+        // 12. Phone call
         parseCall(input, lower)?.let { return it }
 
-        // 11. Google web search
+        // 13. Google Maps navigation
+        parseNavigateMaps(input)?.let { return it }
+
+        // 14. Camera shortcuts (selfie / video / photo)
+        parseCamera(lower)?.let { return it }
+
+        // 15. Google web search
         parseWebSearch(input, lower)?.let { return it }
 
-        // 12. Open app
+        // 16. Open app
         parseOpenApp(input, lower)?.let { return it }
 
         return null
@@ -134,11 +146,100 @@ object LocalCommandParser {
     }
 
     private fun parseDeviceStatus(lower: String): AssistantAction? {
+        if (containsAny(lower, "system status", "jarvis status", "system report", "status report", "all systems", "सिस्टम स्टेटस")) {
+            return buildAction(ActionType.DEVICE_STATUS, "system", "Running system diagnostics, sir.")
+        }
+        if (containsAny(lower, "today's date", "what date", "aaj ki tareekh", "tareekh", "tarikh", "आज की तारीख", "तारीख", "date kya")) {
+            return buildAction(ActionType.DEVICE_STATUS, "date", "Date check kar raha hoon, sir.")
+        }
         if (containsAny(lower, "battery", "बैटरी")) {
             return buildAction(ActionType.DEVICE_STATUS, "battery", "Battery check kar raha hoon.")
         }
         if (containsAny(lower, "time kya", "what time", "what's the time", "samay", "टाइम क्या", "समय क्या", "कितने बजे")) {
             return buildAction(ActionType.DEVICE_STATUS, "time", "Time bata raha hoon.")
+        }
+        return null
+    }
+
+    private fun parseQuickNote(raw: String, lower: String): AssistantAction? {
+        if (containsAny(lower, "clear notes", "delete notes", "notes clear", "notes delete", "नोट्स क्लियर", "नोट्स डिलीट")) {
+            return buildAction(ActionType.QUICK_NOTE, "clear", "Saare notes clear kar raha hoon, sir.")
+        }
+        if (containsAny(lower, "read notes", "show notes", "my notes", "mere notes", "notes dikhao", "notes sunao", "notes padho", "मेरे नोट्स", "नोट्स दिखाओ")) {
+            return buildAction(ActionType.QUICK_NOTE, "read", "Aapke saved notes check kar raha hoon, sir.")
+        }
+        val patterns = listOf(
+            Regex("^(?:save|add|take|write|make)\\s+(?:a\\s+)?note\\s*(?:that|:)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:note\\s+likho|note\\s+karo|note\\s+save\\s+karo|नोट\\s+लिखो|नोट\\s+करो)\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^remember\\s+(?:that\\s+)?(.+)$", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val match = regex.find(raw.trim())
+            if (match != null) {
+                val note = match.groupValues[1].trim()
+                if (note.isNotEmpty()) {
+                    return buildAction(ActionType.QUICK_NOTE, "add:$note", "Note save kar raha hoon, sir.")
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseMediaControl(lower: String): AssistantAction? {
+        if (containsAny(lower, "next song", "next track", "next music", "skip song", "agla gaana", "agla song", "अगला गाना")) {
+            return buildAction(ActionType.MEDIA_CONTROL, "next", "Next track play kar raha hoon, sir.")
+        }
+        if (containsAny(lower, "previous song", "previous track", "prev song", "pichla gaana", "pichla song", "पिछला गाना")) {
+            return buildAction(ActionType.MEDIA_CONTROL, "previous", "Previous track play kar raha hoon, sir.")
+        }
+        return when (lower) {
+            "pause", "pause music", "pause song", "pause video", "gaana roko", "music roko", "गाना रोको", "म्यूजिक रोको" ->
+                buildAction(ActionType.MEDIA_CONTROL, "pause", "Media pause kar diya, sir.")
+            "resume", "resume music", "play music", "play song", "gaana chalao", "music chalao", "गाना चलाओ",
+            "play pause", "play/pause" ->
+                buildAction(ActionType.MEDIA_CONTROL, "play_pause", "Playback toggle kar diya, sir.")
+            "stop music", "stop song", "music band karo", "gaana band karo", "गाना बंद करो" ->
+                buildAction(ActionType.MEDIA_CONTROL, "stop", "Media stop kar diya, sir.")
+            else -> null
+        }
+    }
+
+    private fun parseCamera(lower: String): AssistantAction? {
+        return when {
+            containsAny(lower, "selfie", "सेल्फी", "front camera") ->
+                buildAction(ActionType.OPEN_CAMERA, "selfie", "Selfie camera ready hai, sir.")
+            containsAny(lower, "video record", "record video", "video camera", "वीडियो रिकॉर्ड", "वीडियो बनाओ") ->
+                buildAction(ActionType.OPEN_CAMERA, "video", "Video camera khol raha hoon, sir.")
+            containsAny(lower, "take photo", "take a photo", "click photo", "photo khicho", "photo lo", "फोटो खींचो", "फोटो लो") ->
+                buildAction(ActionType.OPEN_CAMERA, "photo", "Camera khol raha hoon photo ke liye, sir.")
+            else -> null
+        }
+    }
+
+    private fun parseNavigateMaps(raw: String): AssistantAction? {
+        val en = Regex("^(?:navigate|directions|route|take me)\\s+(?:to\\s+)?(.+)$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (en != null) {
+            val dest = en.groupValues[1].trim()
+            if (dest.isNotEmpty()) {
+                return buildAction(ActionType.NAVIGATE_MAPS, dest, "$dest ka navigation start kar raha hoon, sir.")
+            }
+        }
+        val hi = Regex("^(.+?)\\s+(?:ka|ke|ki|का|के|की)\\s+(?:rasta|raasta|route|directions|रास्ता).*$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (hi != null) {
+            val dest = hi.groupValues[1].trim()
+            if (dest.isNotEmpty()) {
+                return buildAction(ActionType.NAVIGATE_MAPS, dest, "Maps par $dest ka rasta dikha raha hoon, sir.")
+            }
+        }
+        val mapsPrefix = Regex("^(?:google\\s+)?maps\\s+(?:par|pe|on|पर)\\s+(.+?)(?:\\s+(?:dikhao|search|navigate|दिखाओ))?$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (mapsPrefix != null) {
+            val dest = mapsPrefix.groupValues[1].trim()
+            if (dest.isNotEmpty()) {
+                return buildAction(ActionType.NAVIGATE_MAPS, dest, "Google Maps par $dest khol raha hoon, sir.")
+            }
         }
         return null
     }

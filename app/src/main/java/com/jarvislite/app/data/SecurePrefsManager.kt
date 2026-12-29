@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import org.json.JSONArray
 import java.io.IOException
 import java.security.GeneralSecurityException
 
@@ -25,6 +26,13 @@ class SecurePrefsManager(context: Context) {
 
     init {
         prefs = initPreferences()
+        // One-time v5.0 migration: reset confirm-all strict mode so safe apps no longer prompt repeatedly.
+        if (!prefs.getBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
+                .putBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, true)
+                .apply()
+        }
     }
 
     private fun initPreferences(): SharedPreferences {
@@ -144,10 +152,45 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putBoolean(KEY_OVERLAY_DOCKED_RIGHT, right).apply()
     }
 
+    fun isStarkHudThemeEnabled(): Boolean = prefs.getBoolean(KEY_STARK_HUD_THEME, true)
+
+    fun setStarkHudThemeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STARK_HUD_THEME, enabled).apply()
+    }
+
+    fun getSavedNotes(): List<String> {
+        val raw = prefs.getString(KEY_SAVED_NOTES, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addNote(note: String): List<String> {
+        val clean = note.trim()
+        if (clean.isEmpty()) return getSavedNotes()
+        val updated = (getSavedNotes() + clean).takeLast(MAX_SAVED_NOTES)
+        val jsonArray = JSONArray()
+        updated.forEach { jsonArray.put(it) }
+        prefs.edit().putString(KEY_SAVED_NOTES, jsonArray.toString()).apply()
+        return updated
+    }
+
+    fun clearNotes() {
+        prefs.edit().remove(KEY_SAVED_NOTES).apply()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
         const val DEFAULT_VOICE_MODE = "auto"
+        private const val MAX_SAVED_NOTES = 20
 
         private val RETIRED_MODELS = setOf(
             "gemini-2.0-flash",
@@ -173,11 +216,14 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_GEMINI_MODEL = "gemini_model_name"
         private const val KEY_SPEECH_LOCALE = "speech_locale"
         private const val KEY_CONFIRM_ALL_ACTIONS = "confirm_all_actions"
+        private const val KEY_V5_SMART_CONFIRM_MIGRATED = "v5_smart_confirm_migrated"
         private const val KEY_FAST_LOCAL_MODE = "fast_local_mode"
         private const val KEY_HANDS_FREE_MODE = "hands_free_mode"
         private const val KEY_TTS_MUTED = "tts_muted"
         private const val KEY_VOICE_CAPTURE_MODE = "voice_capture_mode"
         private const val KEY_OVERLAY_Y_RATIO = "overlay_y_ratio"
         private const val KEY_OVERLAY_DOCKED_RIGHT = "overlay_docked_right"
+        private const val KEY_STARK_HUD_THEME = "stark_hud_theme"
+        private const val KEY_SAVED_NOTES = "stark_saved_notes"
     }
 }

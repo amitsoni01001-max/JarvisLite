@@ -37,6 +37,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvislite.app.ui.theme.LocalStarkHudTheme
+import com.jarvislite.app.ui.theme.StarkBorderCyan
+import com.jarvislite.app.ui.theme.StarkEmerald
+import com.jarvislite.app.ui.theme.StarkMarkGold
+import com.jarvislite.app.ui.theme.StarkNeonCyan
 import com.jarvislite.app.ui.theme.StatusActiveGreen
 import com.jarvislite.app.ui.theme.StatusActiveGreenBg
 import com.jarvislite.app.ui.theme.StatusWarningAmber
@@ -53,6 +58,8 @@ fun StatusBadgesRow(
     contactsGranted: Boolean,
     sensitiveAppActive: Boolean,
     foregroundPackage: String?,
+    batteryPercent: Int = -1,
+    isCharging: Boolean = false,
     onMicClick: () -> Unit,
     onAccessibilityClick: () -> Unit,
     onOverlayClick: () -> Unit,
@@ -60,6 +67,8 @@ fun StatusBadgesRow(
     onContactsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isStark = LocalStarkHudTheme.current
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -67,6 +76,45 @@ fun StatusBadgesRow(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (batteryPercent in 0..100) {
+                val batColor = when {
+                    isCharging -> if (isStark) StarkNeonCyan else StatusActiveGreen
+                    batteryPercent <= 20 -> if (isStark) StarkMarkGold else StatusWarningAmber
+                    else -> if (isStark) StarkEmerald else StatusActiveGreen
+                }
+                val batBg = when {
+                    isCharging -> if (isStark) Color(0xFF042638) else StatusActiveGreenBg
+                    batteryPercent <= 20 -> if (isStark) Color(0xFF2D1E06) else StatusWarningAmberBg
+                    else -> if (isStark) Color(0xFF062925) else StatusActiveGreenBg
+                }
+                val batBorder = if (isStark) batColor.copy(alpha = 0.5f) else batColor.copy(alpha = 0.35f)
+                Surface(
+                    color = batBg,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, batBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = batColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "BAT $batteryPercent%${if (isCharging) "+" else ""}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = batColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             CompactStatusPill(
                 label = if (micGranted) "Mic On" else "Mic Off",
                 active = micGranted,
@@ -109,8 +157,21 @@ fun StatusBadgesRow(
 
         if (accessibilityActive) {
             Spacer(modifier = Modifier.height(6.dp))
-            val shieldBg = if (sensitiveAppActive) StatusWarningAmberBg else StatusActiveGreenBg
-            val shieldColor = if (sensitiveAppActive) StatusWarningAmber else StatusActiveGreen
+            val shieldBg = if (sensitiveAppActive) {
+                if (isStark) Color(0xFF2D1E06) else StatusWarningAmberBg
+            } else {
+                if (isStark) Color(0xFF062925) else StatusActiveGreenBg
+            }
+            val shieldColor = if (sensitiveAppActive) {
+                if (isStark) StarkMarkGold else StatusWarningAmber
+            } else {
+                if (isStark) StarkEmerald else StatusActiveGreen
+            }
+            val shieldBorder = if (isStark) {
+                if (sensitiveAppActive) StarkMarkGold.copy(alpha = 0.55f) else StarkBorderCyan
+            } else {
+                shieldColor.copy(alpha = 0.25f)
+            }
             val shieldText = if (sensitiveAppActive) {
                 "Blocklist Shield PAUSED screen control (${foregroundPackage ?: "banking/UPI"})"
             } else {
@@ -119,7 +180,7 @@ fun StatusBadgesRow(
             Surface(
                 color = shieldBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, shieldColor.copy(alpha = 0.25f)),
+                border = BorderStroke(1.dp, shieldBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -154,13 +215,22 @@ private fun CompactStatusPill(
     icon: ImageVector,
     onClick: () -> Unit
 ) {
-    val dotColor: Color = if (active) StatusActiveGreen else StatusWarningAmber
-    val bg: Color = if (active) StatusActiveGreenBg else StatusWarningAmberBg
+    val isStark = LocalStarkHudTheme.current
+    val dotColor: Color = if (active) {
+        if (isStark) StarkEmerald else StatusActiveGreen
+    } else {
+        if (isStark) StarkMarkGold else StatusWarningAmber
+    }
+    val bg: Color = if (active) {
+        if (isStark) Color(0xFF062925) else StatusActiveGreenBg
+    } else {
+        if (isStark) Color(0xFF2D1E06) else StatusWarningAmberBg
+    }
 
     Surface(
         color = bg,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = if (isStark) 0.5f else 0.35f)),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .clickable { onClick() }

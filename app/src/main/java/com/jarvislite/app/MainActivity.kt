@@ -17,6 +17,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,13 +46,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
 
         setContent {
-            JarvisLiteTheme {
-                val assistantViewModel: AssistantViewModel = viewModel()
-                val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
+            val assistantViewModel: AssistantViewModel = viewModel()
+            val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
+
+            SideEffect {
+                val barColor = if (uiState.starkHudTheme) {
+                    android.graphics.Color.parseColor("#030914")
+                } else {
+                    android.graphics.Color.parseColor("#F8FAFC")
+                }
+                window.statusBarColor = barColor
+                window.navigationBarColor = barColor
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !uiState.starkHudTheme
+                controller.isAppearanceLightNavigationBars = !uiState.starkHudTheme
+            }
+
+            JarvisLiteTheme(starkHud = uiState.starkHudTheme) {
                 var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
                 var pendingAutoStartOverlay by rememberSaveable { mutableStateOf(false) }
 
@@ -211,10 +224,12 @@ class MainActivity : ComponentActivity() {
                             onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
                             onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
                             onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
+                            onToggleStarkHudTheme = { assistantViewModel.toggleStarkHudTheme(it) },
                             onToggleOverlay = requestOverlayToggle,
                             onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
                             onOpenOemBgPermissions = { openOemBackgroundPermissions() },
-                            onClearConversationMemory = { assistantViewModel.clearConversationHistory() }
+                            onClearConversationMemory = { assistantViewModel.clearConversationHistory() },
+                            onClearSavedNotes = { assistantViewModel.clearSavedNotes() }
                         )
                     }
 
@@ -224,6 +239,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                             onOpenGuide = { currentRoute = AppRoute.GUIDE },
                             onToggleOverlay = requestOverlayToggle,
+                            onToggleTheme = { assistantViewModel.toggleStarkHudTheme(!uiState.starkHudTheme) },
                             onMicBadgeClick = {
                                 if (uiState.micPermissionGranted) openAppSettings()
                                 else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -249,6 +265,7 @@ class MainActivity : ComponentActivity() {
                             onKillSwitchClick = { assistantViewModel.triggerEmergencyKillSwitch() },
                             onClearLogs = { assistantViewModel.clearLogs() },
                             onConfirmPendingAction = { assistantViewModel.confirmPendingAction() },
+                            onDisableConfirmAllAndRun = { assistantViewModel.disableConfirmAllAndExecutePending() },
                             onDismissPendingAction = { assistantViewModel.dismissPendingAction() }
                         )
                     }

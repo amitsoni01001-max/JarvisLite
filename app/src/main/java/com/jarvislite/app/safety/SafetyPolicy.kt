@@ -30,6 +30,13 @@ object SafetyPolicy {
         "paisa"
     )
 
+    private val SAFE_NAVIGATION_TARGETS = setOf(
+        "scroll_down",
+        "scroll_up",
+        "go_back",
+        "go_home"
+    )
+
     fun evaluate(
         action: AssistantAction,
         foregroundPackage: String?,
@@ -46,11 +53,14 @@ object SafetyPolicy {
             )
         }
 
-        // Always confirm direct UI automation actions.
+        // Outside blocked apps, confirm direct clicks while allowing harmless scroll/back/home gestures.
         if (action.action == ActionType.SCREEN_ACTION) {
-            return SafetyDecision.RequireConfirmation(
-                "Screen automation interacts directly with the active app's UI."
-            )
+            val normalizedTarget = action.target.trim().lowercase()
+            if (normalizedTarget !in SAFE_NAVIGATION_TARGETS) {
+                return SafetyDecision.RequireConfirmation(
+                    "Screen click interacts directly with the active app's UI."
+                )
+            }
         }
 
         // Always confirm phone calls and WhatsApp messages before leaving the assistant.
@@ -83,6 +93,14 @@ object SafetyPolicy {
         if (matchedKeyword != null && action.action != ActionType.NONE) {
             return SafetyDecision.RequireConfirmation(
                 "Sensitive intent keyword ('$matchedKeyword') detected in command target."
+            )
+        }
+
+        // Ask confirmation when Gemini reports the spoken command was unclear/low-confidence.
+        if (action.isLowConfidence && action.action != ActionType.NONE) {
+            val preview = action.target.ifBlank { action.transcript.ifBlank { action.rawActionName } }
+            return SafetyDecision.RequireConfirmation(
+                "Voice command was slightly unclear — please confirm '${action.rawActionName}: $preview'."
             )
         }
 

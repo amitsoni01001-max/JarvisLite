@@ -91,6 +91,7 @@ class JarvisOverlayService : Service() {
     private var confirmCard: LinearLayout? = null
     private var confirmTitle: TextView? = null
     private var confirmDetail: TextView? = null
+    private var confirmAllowSafeBtn: Button? = null
 
     private var snapAnimator: ValueAnimator? = null
     private var dockedRight: Boolean = true
@@ -296,26 +297,26 @@ class JarvisOverlayService : Service() {
             clipToPadding = false
         }
 
-        // Confirmation card for guarded actions
+        // Confirmation card for guarded actions (Mark-85 Stark dark glass)
         val confirmBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FFFFFF"))
+                setColor(Color.parseColor("#F5071326"))
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#BFDBFE"))
+                setStroke(dp(1), Color.parseColor("#00E5FF"))
             }
             elevation = dp(10).toFloat()
         }
         val cTitle = TextView(this).apply {
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(Color.parseColor("#E6F7FF"))
         }
         val cDetail = TextView(this).apply {
             textSize = 11f
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(Color.parseColor("#7FB3D5"))
             maxLines = 3
         }
         val confirmBtnRow = LinearLayout(this).apply {
@@ -325,23 +326,52 @@ class JarvisOverlayService : Service() {
         }
         val cancelBtn = Button(this).apply {
             text = "Cancel"
-            textSize = 11f
-            setTextColor(Color.parseColor("#475569"))
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#7FB3D5"))
             setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(6), 0, dp(6), 0)
             setOnClickListener { engine.dismissPendingAction() }
+        }
+        val allowSafeBtn = Button(this).apply {
+            text = "Allow Safe"
+            textSize = 10.5f
+            visibility = View.GONE
+            setTextColor(Color.parseColor("#00E5FF"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#042638"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#00E5FF"))
+            }
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { engine.disableConfirmAllAndExecutePending() }
         }
         val okBtn = Button(this).apply {
             text = "Confirm"
-            textSize = 11f
-            setTextColor(Color.WHITE)
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#030914"))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1D4ED8"))
+                setColor(Color.parseColor("#00E5FF"))
                 cornerRadius = dp(8).toFloat()
             }
+            setPadding(dp(10), 0, dp(10), 0)
             setOnClickListener { engine.confirmPendingAction() }
         }
         confirmBtnRow.addView(cancelBtn)
-        confirmBtnRow.addView(okBtn)
+        confirmBtnRow.addView(
+            allowSafeBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(34)
+            ).apply { marginEnd = dp(4) }
+        )
+        confirmBtnRow.addView(
+            okBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(34)
+            )
+        )
         confirmBox.addView(cTitle)
         confirmBox.addView(cDetail)
         confirmBox.addView(confirmBtnRow)
@@ -356,12 +386,12 @@ class JarvisOverlayService : Service() {
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             textSize = 11.5f
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#E6F7FF"))
             setPadding(dp(12), dp(7), dp(12), dp(7))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EE0F172A"))
+                setColor(Color.parseColor("#F0030B18"))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#06B6D4"))
+                setStroke(dp(1), Color.parseColor("#00E5FF"))
             }
             elevation = dp(6).toFloat()
             setOnClickListener { toggleHudExpanded() }
@@ -383,12 +413,12 @@ class JarvisOverlayService : Service() {
             gravity = Gravity.CENTER
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E0F2FE"))
+            setTextColor(Color.parseColor("#00E5FF"))
             setPadding(dp(9), dp(2), dp(9), dp(2))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#DD0F172A"))
+                setColor(Color.parseColor("#E6030B18"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#06B6D4"))
+                setStroke(dp(1), Color.parseColor("#00E5FF"))
             }
             elevation = dp(4).toFloat()
             setOnClickListener {
@@ -527,6 +557,7 @@ class JarvisOverlayService : Service() {
         confirmCard = confirmBox
         confirmTitle = cTitle
         confirmDetail = cDetail
+        confirmAllowSafeBtn = allowSafeBtn
         layoutParams = params
 
         runCatching {
@@ -602,9 +633,9 @@ class JarvisOverlayService : Service() {
             visibility = View.GONE
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F20F172A"))
+                setColor(Color.parseColor("#F5030B18"))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#06B6D4"))
+                setStroke(dp(1), Color.parseColor("#00E5FF"))
             }
             elevation = dp(10).toFloat()
         }
@@ -615,15 +646,16 @@ class JarvisOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleTv = TextView(this).apply {
-            text = "JARVIS HUD"
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E0F2FE"))
+            text = "J.A.R.V.I.S · MK-85"
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#00E5FF"))
             letterSpacing = 0.08f
         }
         val badgeTv = TextView(this).apply {
             text = "READY"
-            textSize = 9.5f
+            textSize = 9f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#34D399"))
             setPadding(dp(7), dp(2), dp(7), dp(2))
@@ -638,7 +670,7 @@ class JarvisOverlayService : Service() {
             text = "✕"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#7FB3D5"))
             setPadding(dp(8), dp(2), dp(4), dp(2))
             setOnClickListener { toggleHudExpanded() }
         }
@@ -658,14 +690,14 @@ class JarvisOverlayService : Service() {
         val transcriptTv = TextView(this).apply {
             text = "Tap Speak or choose a quick action below."
             textSize = 11f
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(Color.parseColor("#E6F7FF"))
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(9), dp(7), dp(9), dp(7))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1E293B"))
+                setColor(Color.parseColor("#0B192E"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(1), Color.parseColor("#0E4F73"))
             }
         }
         card.addView(
@@ -680,13 +712,13 @@ class JarvisOverlayService : Service() {
         val primaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val speakBtn = makeHudButton("Speak", "#1D4ED8", "#38BDF8") {
+        val speakBtn = makeHudButton("Speak", "#0284C7", "#00E5FF") {
             engine.toggleVoiceListening()
         }
-        val autoBtn = makeHudButton("Auto", "#1E293B", "#475569") {
+        val autoBtn = makeHudButton("Auto", "#0B192E", "#0E4F73") {
             engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
         }
-        val muteBtn = makeHudButton("Sound", "#1E293B", "#475569") {
+        val muteBtn = makeHudButton("Sound", "#0B192E", "#0E4F73") {
             engine.toggleMute()
         }
         val killBtn = makeHudButton("KILL", "#991B1B", "#FCA5A5") {
@@ -705,7 +737,7 @@ class JarvisOverlayService : Service() {
         row1.addView(makeHudChip("Torch") { engine.runQuickCommand("torch toggle") }, weightParams(endMargin = 4))
         row1.addView(makeHudChip("Vol +") { engine.runQuickCommand("volume up") }, weightParams(endMargin = 4))
         row1.addView(makeHudChip("Vol -") { engine.runQuickCommand("volume down") }, weightParams(endMargin = 4))
-        row1.addView(makeHudChip("Battery") { engine.runQuickCommand("battery kitni hai") }, weightParams(endMargin = 0))
+        row1.addView(makeHudChip("Play/‖") { engine.runQuickCommand("play pause") }, weightParams(endMargin = 0))
         card.addView(
             row1,
             LinearLayout.LayoutParams(
@@ -718,8 +750,8 @@ class JarvisOverlayService : Service() {
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+        row2.addView(makeHudChip("Next ⏭") { engine.runQuickCommand("next song") }, weightParams(endMargin = 4))
         row2.addView(makeHudChip("Back") { engine.runQuickCommand("go back") }, weightParams(endMargin = 4))
-        row2.addView(makeHudChip("Home") { engine.runQuickCommand("go home") }, weightParams(endMargin = 4))
         row2.addView(makeHudChip("Scroll ↓") { engine.runQuickCommand("scroll down") }, weightParams(endMargin = 4))
         row2.addView(
             makeHudChip("Open App") {
@@ -744,7 +776,7 @@ class JarvisOverlayService : Service() {
             text = "Hide Floating Orb"
             gravity = Gravity.CENTER
             textSize = 10.5f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#7FB3D5"))
             setPadding(0, dp(8), 0, dp(2))
             setOnClickListener {
                 engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb hidden from HUD.")
@@ -794,11 +826,11 @@ class JarvisOverlayService : Service() {
             gravity = Gravity.CENTER
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#BAE6FD"))
+            setTextColor(Color.parseColor("#7DD3FC"))
             setPadding(dp(2), dp(6), dp(2), dp(6))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            background = makeRoundedBg("#162338", "#334155", 8)
+            background = makeRoundedBg("#0B192E", "#0E4F73", 8)
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -858,8 +890,13 @@ class JarvisOverlayService : Service() {
         // Confirmation card
         val pending = state.pendingConfirmation
         if (pending != null && !engine.isUiVisible()) {
-            confirmTitle?.text = "Confirm: ${pending.action.rawActionName}"
+            confirmTitle?.text = if (pending.action.isLowConfidence) {
+                "Unclear Voice — Confirm?"
+            } else {
+                "Confirm: ${pending.action.rawActionName}"
+            }
             confirmDetail?.text = "${pending.action.target.ifBlank { "(none)" }}\n${pending.reason}"
+            confirmAllowSafeBtn?.visibility = if (pending.isStrictModePrompt) View.VISIBLE else View.GONE
             confirmCard?.visibility = View.VISIBLE
         } else {
             confirmCard?.visibility = View.GONE
@@ -879,7 +916,7 @@ class JarvisOverlayService : Service() {
                 state.sensitiveAppActive -> "#FCA5A5"
                 state.isListening -> "#34D399"
                 state.isProcessing -> "#FBBF24"
-                else -> "#38BDF8"
+                else -> "#00E5FF"
             }
             hudBadge?.text = badgeLabel
             hudBadge?.setTextColor(Color.parseColor(badgeColor))
@@ -896,7 +933,7 @@ class JarvisOverlayService : Service() {
                 state.latestUserText.isNotBlank() || state.latestAssistantReply.isNotBlank() -> {
                     buildString {
                         if (state.latestUserText.isNotBlank()) append("You: ${state.latestUserText}\n")
-                        if (state.latestAssistantReply.isNotBlank()) append("Jarvis: ${state.latestAssistantReply}")
+                        if (state.latestAssistantReply.isNotBlank()) append("J.A.R.V.I.S: ${state.latestAssistantReply}")
                     }.trim()
                 }
                 else -> "Tap Speak or choose a quick action below."
@@ -904,20 +941,20 @@ class JarvisOverlayService : Service() {
 
             btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
             btnSpeak?.background = makeRoundedBg(
-                if (state.isListening) "#059669" else "#1D4ED8",
-                if (state.isListening) "#6EE7B7" else "#38BDF8",
+                if (state.isListening) "#059669" else "#0284C7",
+                if (state.isListening) "#6EE7B7" else "#00E5FF",
                 10
             )
             btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
             btnAuto?.background = makeRoundedBg(
-                if (state.handsFreeMode) "#065F46" else "#1E293B",
-                if (state.handsFreeMode) "#34D399" else "#475569",
+                if (state.handsFreeMode) "#065F46" else "#0B192E",
+                if (state.handsFreeMode) "#34D399" else "#0E4F73",
                 10
             )
             btnMute?.text = if (state.isMuted) "Muted" else "Sound"
             btnMute?.background = makeRoundedBg(
-                if (state.isMuted) "#7F1D1D" else "#1E293B",
-                if (state.isMuted) "#FCA5A5" else "#475569",
+                if (state.isMuted) "#7F1D1D" else "#0B192E",
+                if (state.isMuted) "#FCA5A5" else "#0E4F73",
                 10
             )
             return
@@ -1046,7 +1083,13 @@ class JarvisOverlayService : Service() {
             style = Paint.Style.FILL
         }
 
+        private val coilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+            strokeWidth = 2.9f * density
+        }
         private val outerArcRect = RectF()
+        private val coilRect = RectF()
         private val sheenRect = RectF()
         private val micBodyRect = RectF()
         private val micStandRect = RectF()
@@ -1058,9 +1101,9 @@ class JarvisOverlayService : Service() {
         private var coreShader: RadialGradient? = null
         private var haloShader: RadialGradient? = null
 
-        private var accentColor = Color.parseColor("#06B6D4")
-        private var midColor = Color.parseColor("#2563EB")
-        private var deepColor = Color.parseColor("#1E3A8A")
+        private var accentColor = Color.parseColor("#00E5FF")
+        private var midColor = Color.parseColor("#0284C7")
+        private var deepColor = Color.parseColor("#0C2D57")
 
         fun updateState(mode: OrbMode, rms: Float, autoListen: Boolean) {
             val modeChanged = mode != orbMode
@@ -1078,9 +1121,9 @@ class JarvisOverlayService : Service() {
         private fun applyPalette(mode: OrbMode) {
             when (mode) {
                 OrbMode.IDLE -> {
-                    accentColor = Color.parseColor("#06B6D4")
-                    midColor = Color.parseColor("#2563EB")
-                    deepColor = Color.parseColor("#1E3A8A")
+                    accentColor = Color.parseColor("#00E5FF")
+                    midColor = Color.parseColor("#0284C7")
+                    deepColor = Color.parseColor("#0C2D57")
                 }
                 OrbMode.LISTENING -> {
                     accentColor = Color.parseColor("#34D399")
@@ -1248,6 +1291,21 @@ class JarvisOverlayService : Service() {
             canvas.rotate(spinDeg, cx, cy)
             canvas.drawArc(outerArcRect, 0f, 165f, false, ringPaint)
             canvas.drawArc(outerArcRect, 200f, 95f, false, ringPaint)
+            canvas.restore()
+
+            val coilR = ringR * 0.84f
+            coilRect.set(cx - coilR, cy - coilR, cx + coilR, cy + coilR)
+            coilPaint.color = Color.argb(
+                if (orbMode == OrbMode.IDLE) 185 else 230,
+                Color.red(accentColor),
+                Color.green(accentColor),
+                Color.blue(accentColor)
+            )
+            canvas.save()
+            canvas.rotate(-spinDeg * 0.35f, cx, cy)
+            for (c in 0 until 6) {
+                canvas.drawArc(coilRect, c * 60f + 9f, 42f, false, coilPaint)
+            }
             canvas.restore()
 
             dotPaint.color = Color.argb(
