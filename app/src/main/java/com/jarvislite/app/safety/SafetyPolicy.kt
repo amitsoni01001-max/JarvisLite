@@ -53,6 +53,19 @@ object SafetyPolicy {
             )
         }
 
+        // Always confirm phone calls and WhatsApp messages before leaving the assistant.
+        if (action.action == ActionType.MAKE_CALL) {
+            return SafetyDecision.RequireConfirmation(
+                "Calling '${action.target}' requires your confirmation."
+            )
+        }
+
+        if (action.action == ActionType.SEND_WHATSAPP) {
+            return SafetyDecision.RequireConfirmation(
+                "Sending a WhatsApp message requires your confirmation."
+            )
+        }
+
         // Confirm opening payment, banking, or sensitive system apps.
         if (action.action == ActionType.OPEN_APP &&
             SensitiveAppBlocklist.isSensitiveAppName(action.target)
@@ -62,7 +75,7 @@ object SafetyPolicy {
             )
         }
 
-        // Confirm commands mentioning sensitive intents anywhere in target/rawAction/reply.
+        // Confirm commands mentioning sensitive intents anywhere in target/rawAction.
         val haystack = "${action.rawActionName} ${action.target}".lowercase()
         val matchedKeyword = SENSITIVE_INTENT_KEYWORDS.firstOrNull { keyword ->
             containsKeyword(haystack, keyword)

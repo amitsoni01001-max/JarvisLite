@@ -1,13 +1,14 @@
 package com.jarvislite.app.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,30 +59,35 @@ import com.jarvislite.app.ui.theme.ConsoleText
 fun DebugConsolePanel(
     pipeline: PipelineStatus,
     logs: List<DebugLogEntry>,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
 
-    LaunchedEffect(logs.size) {
-        if (logs.isNotEmpty()) {
+    LaunchedEffect(logs.size, expanded) {
+        if (expanded && logs.isNotEmpty()) {
             listState.animateScrollToItem(logs.lastIndex)
         }
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         color = ConsoleBackground,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, ConsoleBorder)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header bar
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Header bar (tap anywhere to expand/collapse logs)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ConsoleHeaderBg)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .clickable { onToggleExpanded() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -88,76 +96,94 @@ fun DebugConsolePanel(
                         imageVector = Icons.Rounded.Terminal,
                         contentDescription = null,
                         tint = ConsoleCyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "LIVE DEBUG CONSOLE",
+                        text = "DEBUG CONSOLE (${logs.size})",
                         color = ConsoleText,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.5.sp
                     )
                 }
 
-                IconButton(
-                    onClick = onClearLogs,
-                    modifier = Modifier.size(28.dp)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (expanded) {
+                        IconButton(
+                            onClick = onClearLogs,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Clear debug logs",
+                                tint = ConsoleMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = if (expanded) "Hide logs" else "Logs",
+                        color = ConsoleCyan,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Clear debug logs",
-                        tint = ConsoleMuted,
+                        imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = ConsoleCyan,
                         modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            // 4-stage pipeline summary: Speech -> API -> JSON -> Execution
+            // Always-visible compact 4-stage pipeline: Speech -> API -> JSON -> Execution
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                PipelineRow("1. SPEECH", pipeline.recognizedSpeech, pipeline.speechStatus)
-                PipelineRow("2. API   ", pipeline.apiStatus, pipeline.apiStageStatus)
+                PipelineRow("1.SPEECH", pipeline.recognizedSpeech, pipeline.speechStatus)
+                PipelineRow("2.BRAIN ", pipeline.apiStatus, pipeline.apiStageStatus)
                 PipelineRow(
-                    "3. JSON  ",
+                    "3.JSON  ",
                     pipeline.parsedJson.replace("\n", " ").replace(Regex("\\s+"), " "),
                     pipeline.jsonStatus
                 )
-                PipelineRow("4. EXEC  ", pipeline.executionResult, pipeline.executionStatus)
+                PipelineRow("4.EXEC  ", pipeline.executionResult, pipeline.executionStatus)
             }
 
-            HorizontalDivider(color = ConsoleBorder, thickness = 1.dp)
-
-            // Scrolling timestamped event log
-            if (logs.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No events yet. Speak or type a command above.",
-                        color = ConsoleMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    items(logs, key = { it.id }) { entry ->
-                        LogEntryRow(entry)
+            if (expanded) {
+                HorizontalDivider(color = ConsoleBorder, thickness = 1.dp)
+                if (logs.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(80.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No events yet.",
+                            color = ConsoleMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(155.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        items(logs, key = { it.id }) { entry ->
+                            LogEntryRow(entry)
+                        }
                     }
                 }
             }
@@ -185,16 +211,16 @@ private fun PipelineRow(
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(5.dp)
                 .clip(CircleShape)
                 .background(dotColor)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = stage,
             color = dotColor,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.width(6.dp))
@@ -202,8 +228,8 @@ private fun PipelineRow(
             text = value,
             color = ConsoleText,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            maxLines = 2,
+            fontSize = 9.5.sp,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
@@ -215,6 +241,7 @@ private fun LogEntryRow(entry: DebugLogEntry) {
     val tagColor: Color = when (entry.level) {
         LogLevel.INFO -> ConsoleMuted
         LogLevel.SPEECH -> ConsoleCyan
+        LogLevel.LOCAL -> ConsoleGreen
         LogLevel.API -> ConsoleBlue
         LogLevel.JSON -> ConsoleGreen
         LogLevel.SAFETY -> ConsoleAmber
@@ -232,13 +259,13 @@ private fun LogEntryRow(entry: DebugLogEntry) {
             text = "${entry.timestamp} ",
             color = ConsoleMuted,
             fontFamily = FontFamily.Monospace,
-            fontSize = 9.5.sp
+            fontSize = 9.sp
         )
         Text(
             text = "[${entry.level.name}] ",
             color = tagColor,
             fontFamily = FontFamily.Monospace,
-            fontSize = 9.5.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold
         )
         Text(
@@ -249,8 +276,8 @@ private fun LogEntryRow(entry: DebugLogEntry) {
                 ConsoleText
             },
             fontFamily = FontFamily.Monospace,
-            fontSize = 9.5.sp,
-            lineHeight = 13.sp,
+            fontSize = 9.sp,
+            lineHeight = 12.5.sp,
             modifier = Modifier.weight(1f)
         )
     }

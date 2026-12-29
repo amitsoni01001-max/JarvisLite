@@ -2,6 +2,7 @@ package com.jarvislite.app.ai
 
 import com.jarvislite.app.model.ApiTestResult
 import com.jarvislite.app.model.AssistantAction
+import com.jarvislite.app.model.ChatTurn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -31,15 +32,17 @@ sealed class GeminiCallResult {
 }
 
 /**
- * Lightweight OkHttp client for the Gemini REST API generateContent endpoint.
- * Never logs or puts the API key inside URL query parameters; uses x-goog-api-key header.
+ * Fast OkHttp client for the Gemini REST API generateContent endpoint.
+ * - Uses x-goog-api-key header (never logs key or appends to URL).
+ * - Disables thinking tokens (thinkingBudget = 0) on gemini-2.5-flash* for snappy voice latency.
+ * - Sends recent conversation turns for natural follow-up answers.
  */
 class GeminiApiClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .build()
 
     fun cancelAll() {
@@ -51,7 +54,8 @@ class GeminiApiClient {
         model: String,
         userCommand: String,
         localeTag: String,
-        foregroundPackage: String?
+        foregroundPackage: String?,
+        recentHistory: List<ChatTurn> = emptyList()
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         val cleanModel = sanitizeModelName(model)
@@ -81,7 +85,7 @@ class GeminiApiClient {
             append("User command: $userCommand")
         }
 
-        val payload = buildRequestPayload(contextLine)
+        val payload = buildRequestPayload(cleanModel, contextLine, recentHistory)
         val request = Request.Builder()
             .url(url)
             .addHeader("x-goog-api-key", cleanKey)
@@ -148,7 +152,8 @@ class GeminiApiClient {
             model = model,
             userCommand = "Connection check: reply with action none and a short confirmation message.",
             localeTag = "en-IN",
-            foregroundPackage = null
+            foregroundPackage = null,
+            recentHistory = emptyList()
         )
         return when (result) {
             is GeminiCallResult.Success -> ApiTestResult.Success(
@@ -176,13 +181,35 @@ class GeminiApiClient {
             .build()
     }
 
-    private fun buildRequestPayload(promptText: String): JSONObject {
+    private fun buildRequestPayload(
+        cleanModel: String,
+        promptText: String,
+        recentHistory: List<ChatTurn>
+    ): JSONObject {
         val systemInstruction = JSONObject().put(
             "parts",
             JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT))
         )
 
-        val contents = JSONArray().put(
+        val contents = JSONArray()
+        recentHistory.takeLast(4).forEach { turn ->
+            contents.put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", turn.userText)))
+            )
+            val modelSummary = JSONObject()
+                .put("action", "none")
+                .put("target", "")
+                .put("spoken_reply", turn.assistantReply)
+                .toString()
+            contents.put(
+                JSONObject()
+                    .put("role", "model")
+                    .put("parts", JSONArray().put(JSONObject().put("text", modelSummary)))
+            )
+        }
+        contents.put(
             JSONObject()
                 .put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", promptText)))
@@ -190,10 +217,16 @@ class GeminiApiClient {
 
         val actionEnum = JSONArray()
             .put("open_app")
+            .put("play_youtube")
             .put("set_timer")
+            .put("set_alarm")
             .put("adjust_volume")
             .put("toggle_flashlight")
             .put("search_web")
+            .put("make_call")
+            .put("send_whatsapp")
+            .put("open_settings")
+            .put("device_status")
             .put("screen_action")
             .put("none")
 
@@ -204,27 +237,27 @@ class GeminiApiClient {
                     .put("type", "STRING")
                     .put("enum", actionEnum)
             )
-            .put(
-                "target",
-                JSONObject().put("type", "STRING")
-            )
-            .put(
-                "spoken_reply",
-                JSONObject().put("type", "STRING")
-            )
+            .put("target", JSONObject().put("type", "STRING"))
+            .put("spoken_reply", JSONObject().put("type", "STRING"))
 
         val responseSchema = JSONObject()
             .put("type", "OBJECT")
             .put("properties", properties)
-            .put(
-                "required",
-                JSONArray().put("action").put("target").put("spoken_reply")
-            )
+            .put("required", JSONArray().put("action").put("target").put("spoken_reply"))
 
         val generationConfig = JSONObject()
             .put("temperature", 0.1)
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
+
+        // Speed optimization: disable internal thinking tokens ONLY for Gemini 2.5 Flash models.
+        // Never send thinkingBudget to Gemini 2.5 Pro or Gemini 3/4 models.
+        if (cleanModel.startsWith("gemini-2.5-flash", ignoreCase = true)) {
+            generationConfig.put(
+                "thinkingConfig",
+                JSONObject().put("thinkingBudget", 0)
+            )
+        }
 
         return JSONObject()
             .put("system_instruction", systemInstruction)
@@ -236,22 +269,30 @@ class GeminiApiClient {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private const val SYSTEM_PROMPT = """
-You are JarvisLite, a helpful personal Android voice assistant that understands Hindi, Hinglish, and English commands.
+You are JarvisLite, a sharp, friendly personal Android voice assistant that understands Hindi (Devanagari), Hinglish, and English commands.
 Return ONLY a strict JSON object with exactly these keys:
 {"action": "ACTION_NAME", "target": "value", "spoken_reply": "Short Hindi/Hinglish/English reply"}
 
+CRITICAL: ALWAYS write "action" and "target" in English/Latin characters even if the user spoke Hindi Devanagari (e.g., "यूट्यूब खोलो" -> target "YouTube", "सुबह 7 बजे अलार्म" -> target "07:00").
+
 Supported actions and exact target formats:
-1. open_app -> target: app name (e.g., "YouTube", "WhatsApp", "Camera", "Spotify")
-2. set_timer -> target: seconds or duration with optional |label (e.g., "300", "300|Chai", "5m", "1h 30m")
-3. adjust_volume -> target: one of "up", "down", "mute", "unmute", "max", or "set:<0-100>" (e.g., "set:50")
-4. toggle_flashlight -> target: one of "on", "off", or "toggle"
-5. search_web -> target: search query text (e.g., "weather in Mumbai")
-6. screen_action -> target: one of "click_text:<exact visible text>", "scroll_down", "scroll_up", "go_back", "go_home"
-7. none -> target: "" (use for general Q&A, greetings, or refused unsafe requests)
+1. open_app -> target: English app name (e.g., "YouTube", "WhatsApp", "Camera", "Spotify")
+2. play_youtube -> target: song/video search query (e.g., "Arijit Singh Kesariya")
+3. set_timer -> target: seconds or duration with optional |label (e.g., "300", "300|Chai", "5m")
+4. set_alarm -> target: 24-hour HH:mm with optional |label (e.g., "07:00", "06:30|Gym")
+5. adjust_volume -> target: one of "up", "down", "mute", "unmute", "max", or "set:<0-100>"
+6. toggle_flashlight -> target: one of "on", "off", or "toggle"
+7. search_web -> target: search query text (e.g., "weather in Mumbai")
+8. make_call -> target: contact name or phone digits (e.g., "Mom" or "9876543210")
+9. send_whatsapp -> target: "recipient|message" or "|message" (e.g., "Rahul|I am reaching in 10 mins")
+10. open_settings -> target: one of "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
+11. device_status -> target: "battery" or "time"
+12. screen_action -> target: one of "click_text:<exact visible text>", "scroll_down", "scroll_up", "go_back", "go_home"
+13. none -> target: "" (general Q&A, jokes, greetings, or refused unsafe requests)
 
 Safety rules:
-- NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). If asked to perform such an action, respond with action "none" and politely decline in spoken_reply.
-- Keep spoken_reply very short (1 concise sentence). Match the user's language (Hindi/Hinglish if they speak Hindi/Hinglish, English if they speak English).
+- NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). Decline politely with action "none".
+- Keep spoken_reply natural, crisp, and very short (1 sentence). Match the user's language (friendly Hinglish/Hindi if spoken in Hindi/Hinglish, English if spoken in English).
 """
     }
 }

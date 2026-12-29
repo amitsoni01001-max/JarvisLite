@@ -14,17 +14,72 @@ data class AppMatchResult(
 )
 
 /**
- * Pure Kotlin fuzzy app matcher supporting exact labels, Indian/Hinglish shorthand aliases,
- * substring/token matching, and normalized Levenshtein distance.
+ * Pure Kotlin fuzzy app matcher supporting:
+ * - Hindi Devanagari app names (CRITICAL FIX: translated BEFORE punctuation stripping!)
+ * - Hinglish & Indian shorthand aliases (yt, wa, insta, fb, gpay, etc.)
+ * - Substring/token matching & normalized Levenshtein distance
  */
 object AppMatcher {
 
-    private val ALIASES: Map<String, List<String>> = mapOf(
+    private val DEVANAGARI_ALIASES: Map<String, String> = linkedMapOf(
+        "यूट्यूब" to "youtube",
+        "यू ट्यूब" to "youtube",
+        "व्हाट्सऐप" to "whatsapp",
+        "व्हाट्सएप" to "whatsapp",
+        "वाट्सऐप" to "whatsapp",
+        "वाट्सएप" to "whatsapp",
+        "व्हाटसअप" to "whatsapp",
+        "इंस्टाग्राम" to "instagram",
+        "इंस्टा" to "instagram",
+        "फेसबुक" to "facebook",
+        "कैमरा" to "camera",
+        "कैलकुलेटर" to "calculator",
+        "क्रोम" to "chrome",
+        "गूगल मैप्स" to "google maps",
+        "गूगल मैप" to "google maps",
+        "गूगल पे" to "google pay",
+        "गूगल" to "google",
+        "मैप्स" to "maps",
+        "मैप" to "maps",
+        "सेटिंग्स" to "settings",
+        "सेटिंग" to "settings",
+        "स्पॉटिफाई" to "spotify",
+        "स्पॉटीफाई" to "spotify",
+        "गैलरी" to "gallery",
+        "फोटोज" to "photos",
+        "फोटो" to "photos",
+        "घड़ी" to "clock",
+        "अलार्म" to "clock",
+        "टेलीग्राम" to "telegram",
+        "अमेज़न" to "amazon",
+        "अमेजन" to "amazon",
+        "फ्लिपकार्ट" to "flipkart",
+        "ज़ोमैटो" to "zomato",
+        "जोमैटो" to "zomato",
+        "स्विगी" to "swiggy",
+        "फोनपे" to "phonepe",
+        "पेटीएम" to "paytm",
+        "भीम" to "bhim",
+        "डायलर" to "phone",
+        "फ़ोन" to "phone",
+        "फोन" to "phone",
+        "मैसेज" to "messages",
+        "जीमेल" to "gmail",
+        "प्ले स्टोर" to "play store",
+        "प्लेस्टोर" to "play store",
+        "ब्राउज़र" to "chrome",
+        "ब्राउजर" to "chrome",
+        "फाइल" to "files",
+        "फ़ाइल" to "files"
+    )
+
+    private val LATIN_ALIASES: Map<String, List<String>> = mapOf(
         "yt" to listOf("youtube"),
         "you tube" to listOf("youtube"),
         "wa" to listOf("whatsapp"),
         "watsapp" to listOf("whatsapp"),
         "whatsap" to listOf("whatsapp"),
+        "whats app" to listOf("whatsapp"),
         "insta" to listOf("instagram"),
         "ig" to listOf("instagram"),
         "fb" to listOf("facebook"),
@@ -38,21 +93,53 @@ object AppMatcher {
         "gpay" to listOf("google pay", "gpay"),
         "googlepay" to listOf("google pay"),
         "phonepe" to listOf("phonepe"),
+        "phone pe" to listOf("phonepe"),
         "paytm" to listOf("paytm"),
         "clock" to listOf("clock", "alarm"),
-        "gallery" to listOf("gallery", "photos")
+        "gallery" to listOf("gallery", "photos"),
+        "playstore" to listOf("play store", "google play store"),
+        "msg" to listOf("messages"),
+        "sms" to listOf("messages"),
+        "setting" to listOf("settings")
     )
 
-    fun findBestMatch(query: String, installedApps: List<InstalledApp>): AppMatchResult? {
-        val rawQuery = normalize(query)
-        if (rawQuery.isEmpty() || installedApps.isEmpty()) return null
+    private val FILLER_WORDS = setOf(
+        "app", "application", "please", "jarvis", "kholo", "khol", "open", "chalu", "karo",
+        "do", "launch", "start", "को", "खोलो", "खोल", "करो", "चालू", "ऐप", "एप्प", "प्लिज", "प्लीज़"
+    )
 
-        val expandedQueries = linkedSetOf(rawQuery)
-        ALIASES[rawQuery]?.forEach { expandedQueries.add(normalize(it)) }
+    fun translateDevanagariAppName(input: String): String {
+        var result = input.trim().lowercase()
+        for ((hindi, english) in DEVANAGARI_ALIASES) {
+            if (result.contains(hindi)) {
+                result = result.replace(hindi, " $english ")
+            }
+        }
+        return result.replace(Regex("\\s+"), " ").trim()
+    }
+
+    fun findBestMatch(query: String, installedApps: List<InstalledApp>): AppMatchResult? {
+        val rawLower = query.trim().lowercase()
+        if (rawLower.isEmpty() || installedApps.isEmpty()) return null
+
+        val translated = translateDevanagariAppName(rawLower)
+        val cleanedQuery = stripFillers(normalize(translated))
+        val fallbackQuery = normalize(translated)
+        val primaryQuery = cleanedQuery.ifEmpty { fallbackQuery }
+        if (primaryQuery.isEmpty()) return null
+
+        val expandedQueries = linkedSetOf(primaryQuery)
+        if (fallbackQuery.isNotEmpty()) expandedQueries.add(fallbackQuery)
+        LATIN_ALIASES[primaryQuery]?.forEach { expandedQueries.add(normalize(it)) }
+        LATIN_ALIASES[fallbackQuery]?.forEach { expandedQueries.add(normalize(it)) }
 
         var best: AppMatchResult? = null
         for (app in installedApps) {
-            val labelNorm = normalize(app.label)
+            val labelNorm = normalize(translateDevanagariAppName(app.label))
+            val labelRawMatch = app.label.trim().lowercase() == rawLower
+            if (labelRawMatch) {
+                return AppMatchResult(app, 100)
+            }
             if (labelNorm.isEmpty()) continue
             val pkgTail = normalize(app.packageName.substringAfterLast('.'))
 
@@ -70,6 +157,12 @@ object AppMatcher {
             }
         }
         return best
+    }
+
+    private fun stripFillers(normalized: String): String {
+        val kept = normalized.split(' ')
+            .filter { it.isNotEmpty() && it !in FILLER_WORDS }
+        return kept.joinToString(" ").trim()
     }
 
     private fun scoreCandidate(

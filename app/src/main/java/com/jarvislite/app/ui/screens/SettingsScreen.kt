@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -54,13 +56,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ApiTestResult
 import com.jarvislite.app.safety.SensitiveAppBlocklist
 import com.jarvislite.app.ui.theme.BackgroundLight
@@ -74,7 +76,6 @@ import com.jarvislite.app.ui.theme.StatusWarningAmber
 import com.jarvislite.app.ui.theme.SurfaceLight
 import com.jarvislite.app.ui.theme.TextPrimary
 import com.jarvislite.app.ui.theme.TextSecondary
-import com.jarvislite.app.viewmodel.AssistantUiState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +85,11 @@ fun SettingsScreen(
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
     onTestConnection: (apiKey: String, modelName: String) -> Unit,
-    onResetTestResult: () -> Unit
+    onResetTestResult: () -> Unit,
+    onToggleFastLocalMode: (Boolean) -> Unit,
+    onToggleHandsFreeMode: (Boolean) -> Unit,
+    onToggleOverlay: () -> Unit,
+    onClearConversationMemory: () -> Unit
 ) {
     var apiKeyInput by rememberSaveable(uiState.savedApiKey) { mutableStateOf(uiState.savedApiKey) }
     var modelInput by rememberSaveable(uiState.modelName) { mutableStateOf(uiState.modelName) }
@@ -93,7 +98,7 @@ fun SettingsScreen(
     var savedToastVisible by remember { mutableStateOf(false) }
     var showBlocklist by remember { mutableStateOf(false) }
 
-    val modelPresets = remember { listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash") }
+    val modelPresets = remember { listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash") }
     val blockedApps = remember { SensitiveAppBlocklist.displayList() }
 
     Scaffold(
@@ -134,6 +139,119 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Voice & Brain Preferences Card (v2.0)
+            Surface(
+                color = SurfaceLight,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = PrimaryCobalt,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Voice & Brain Preferences",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Instant Local Fast-Path",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Execute common Hindi/Hinglish commands (<20ms) on-device before calling Gemini.",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.fastLocalMode,
+                            onCheckedChange = onToggleFastLocalMode
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hands-Free Auto-Listen",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "After conversational replies, automatically listen again for follow-up questions.",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.handsFreeMode,
+                            onCheckedChange = onToggleHandsFreeMode
+                        )
+                    }
+
+                    HorizontalDivider(color = OutlineLight.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onToggleOverlay,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (uiState.isOverlayRunning) KillSwitchCrimson else PrimaryCobalt
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BubbleChart,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.isOverlayRunning) "Stop Orb" else "Start Orb",
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onClearConversationMemory,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Clear Memory (${uiState.chatHistory.size})", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
             // Gemini API Configuration Card
             Surface(
                 color = SurfaceLight,
@@ -227,7 +345,7 @@ fun SettingsScreen(
                         singleLine = true,
                         supportingText = {
                             Text(
-                                text = "Update model anytime without rebuilding the APK.",
+                                text = "Update model anytime without rebuilding the APK. (thinkingBudget=0 auto-applied on 2.5 Flash for speed.)",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
@@ -314,7 +432,6 @@ fun SettingsScreen(
                         )
                     }
 
-                    // Test API Connection result card
                     when (val test = uiState.apiTestResult) {
                         is ApiTestResult.Success -> {
                             Surface(
@@ -422,7 +539,7 @@ fun SettingsScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Sensitive & screen actions always ask for confirmation regardless of this toggle.",
+                                text = "Screen actions, calls, WhatsApp messages, and sensitive apps always ask for confirmation.",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )

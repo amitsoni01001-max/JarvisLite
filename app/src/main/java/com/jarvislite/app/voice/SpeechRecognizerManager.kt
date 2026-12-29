@@ -8,32 +8,125 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Main-thread-safe wrapper around Android SpeechRecognizer supporting hi-IN and en-IN.
+ * Main-thread-safe Android SpeechRecognizer wrapper supporting hi-IN and en-IN.
+ *
+ * CRITICAL FIX (v2.0):
+ * - Never calls cancel() immediately before startListening() (causes ERROR_CLIENT /
+ *   ERROR_RECOGNIZER_BUSY on real Android phones).
+ * - Creates a fresh SpeechRecognizer per session and uses sessionId gating so stale
+ *   callbacks from previous sessions are cleanly ignored.
+ * - Destroys the recognizer after onResults/onError so the next tap always starts cleanly.
+ * - Reports shouldOfferSystemPopup=true on OEM/client errors so the user can 1-tap fall
+ *   back to Android's native Google Voice Sheet popup.
  */
 class SpeechRecognizerManager(
     context: Context,
     private val onListeningChanged: (Boolean) -> Unit,
+    private val onRmsChanged: (Float) -> Unit,
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (message: String, shouldOfferSystemPopup: Boolean) -> Unit
 ) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sessionCounter = AtomicLong(0L)
     private var speechRecognizer: SpeechRecognizer? = null
 
     fun startListening(localeTag: String) {
         runOnMain {
+            val mySessionId = sessionCounter.incrementAndGet()
+            destroyCurrentRecognizer()
+
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
                 onListeningChanged(false)
-                onError("Speech recognition service is not available on this device.")
+                onRmsChanged(0f)
+                onError(
+                    "Inline SpeechRecognizer unavailable on this device. Tap Google Mic popup below.",
+                    true
+                )
                 return@runOnMain
             }
 
-            ensureRecognizer()
+            val recognizer = try {
+                SpeechRecognizer.createSpeechRecognizer(appContext)
+            } catch (e: Exception) {
+                onListeningChanged(false)
+                onRmsChanged(0f)
+                onError(
+                    "Could not create SpeechRecognizer: ${e.message ?: e.javaClass.simpleName}",
+                    true
+                )
+                return@runOnMain
+            }
+
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (mySessionId != sessionCounter.get()) return
+                    onListeningChanged(true)
+                }
+
+                override fun onBeginningOfSpeech() = Unit
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (mySessionId != sessionCounter.get()) return
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    onRmsChanged(normalized)
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                override fun onEndOfSpeech() {
+                    if (mySessionId != sessionCounter.get()) return
+                    onRmsChanged(0f)
+                    onListeningChanged(false)
+                }
+
+                override fun onError(error: Int) {
+                    if (mySessionId != sessionCounter.get()) return
+                    onRmsChanged(0f)
+                    onListeningChanged(false)
+                    destroyCurrentRecognizer()
+                    val (msg, offerPopup) = mapError(error)
+                    onError(msg, offerPopup)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    if (mySessionId != sessionCounter.get()) return
+                    onRmsChanged(0f)
+                    onListeningChanged(false)
+                    destroyCurrentRecognizer()
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val best = matches?.firstOrNull()?.trim().orEmpty()
+                    if (best.isNotEmpty()) {
+                        onFinalResult(best)
+                    } else {
+                        onError("No speech text returned. Try speaking clearly or use Google Mic.", false)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (mySessionId != sessionCounter.get()) return
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotEmpty()) {
+                        onPartialResult(partial)
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+
+            speechRecognizer = recognizer
+
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
@@ -42,15 +135,24 @@ class SpeechRecognizerManager(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    1200L
+                )
             }
 
             try {
-                speechRecognizer?.cancel()
-                speechRecognizer?.startListening(intent)
+                recognizer.startListening(intent)
                 onListeningChanged(true)
             } catch (e: Exception) {
+                destroyCurrentRecognizer()
                 onListeningChanged(false)
-                onError("Failed to start SpeechRecognizer: ${e.message ?: e.javaClass.simpleName}")
+                onRmsChanged(0f)
+                onError(
+                    "Failed to start listening: ${e.message ?: e.javaClass.simpleName}",
+                    true
+                )
             }
         }
     }
@@ -63,67 +165,24 @@ class SpeechRecognizerManager(
 
     fun cancel() {
         runOnMain {
-            runCatching { speechRecognizer?.cancel() }
+            sessionCounter.incrementAndGet()
+            destroyCurrentRecognizer()
+            onRmsChanged(0f)
             onListeningChanged(false)
         }
     }
 
     fun destroy() {
-        runOnMain {
-            runCatching { speechRecognizer?.destroy() }
-            speechRecognizer = null
-            onListeningChanged(false)
-        }
+        cancel()
     }
 
-    private fun ensureRecognizer() {
-        if (speechRecognizer != null) return
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                onListeningChanged(true)
-            }
-
-            override fun onBeginningOfSpeech() = Unit
-
-            override fun onRmsChanged(rmsdB: Float) = Unit
-
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-            override fun onEndOfSpeech() {
-                onListeningChanged(false)
-            }
-
-            override fun onError(error: Int) {
-                onListeningChanged(false)
-                onError(mapErrorMessage(error))
-            }
-
-            override fun onResults(results: Bundle?) {
-                onListeningChanged(false)
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val best = matches?.firstOrNull()?.trim().orEmpty()
-                if (best.isNotEmpty()) {
-                    onFinalResult(best)
-                } else {
-                    onError("Speech recognition returned an empty transcript.")
-                }
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (partial.isNotEmpty()) {
-                    onPartialResult(partial)
-                }
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
-        speechRecognizer = recognizer
+    private fun destroyCurrentRecognizer() {
+        val current = speechRecognizer
+        speechRecognizer = null
+        if (current != null) {
+            runCatching { current.cancel() }
+            runCatching { current.destroy() }
+        }
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -134,19 +193,28 @@ class SpeechRecognizerManager(
         }
     }
 
-    private fun mapErrorMessage(errorCode: Int): String {
+    private fun mapError(errorCode: Int): Pair<String, Boolean> {
         return when (errorCode) {
-            SpeechRecognizer.ERROR_AUDIO -> "ERROR_AUDIO: Audio recording error."
-            SpeechRecognizer.ERROR_CLIENT -> "ERROR_CLIENT: Speech client error."
+            SpeechRecognizer.ERROR_AUDIO ->
+                "ERROR_AUDIO: Microphone recording failed. Try Google Mic popup." to true
+            SpeechRecognizer.ERROR_CLIENT ->
+                "ERROR_CLIENT: Speech engine reset or busy. Try again or tap Google Mic popup." to true
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                "ERROR_INSUFFICIENT_PERMISSIONS: Microphone permission is missing."
-            SpeechRecognizer.ERROR_NETWORK -> "ERROR_NETWORK: Network error during speech recognition."
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ERROR_NETWORK_TIMEOUT: Speech network timeout."
-            SpeechRecognizer.ERROR_NO_MATCH -> "ERROR_NO_MATCH: No matching speech detected."
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ERROR_RECOGNIZER_BUSY: Recognizer is busy."
-            SpeechRecognizer.ERROR_SERVER -> "ERROR_SERVER: Speech server error."
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "ERROR_SPEECH_TIMEOUT: No speech input detected."
-            else -> "SpeechRecognizer error code: $errorCode"
+                "ERROR_INSUFFICIENT_PERMISSIONS: Grant Microphone permission first." to false
+            SpeechRecognizer.ERROR_NETWORK ->
+                "ERROR_NETWORK: No internet for speech recognition." to false
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                "ERROR_NETWORK_TIMEOUT: Speech network timeout. Try again." to false
+            SpeechRecognizer.ERROR_NO_MATCH ->
+                "ERROR_NO_MATCH: Could not understand speech. Try speaking closer to mic." to false
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                "ERROR_RECOGNIZER_BUSY: Recognizer busy. Try Google Mic popup." to true
+            SpeechRecognizer.ERROR_SERVER ->
+                "ERROR_SERVER: Speech server error. Try again or tap Google Mic popup." to true
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                "ERROR_SPEECH_TIMEOUT: No speech detected." to false
+            else ->
+                "SpeechRecognizer error code: $errorCode. Try Google Mic popup." to true
         }
     }
 }

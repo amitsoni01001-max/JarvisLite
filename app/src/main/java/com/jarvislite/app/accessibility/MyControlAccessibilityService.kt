@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.jarvislite.app.model.ExecutionResult
 import com.jarvislite.app.safety.SensitiveAppBlocklist
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - go_back
  * - go_home
  *
+ * v2.0 IMPROVEMENT:
+ * - Targets the active non-JarvisLite application window via `windows` so actions from
+ *   the Floating Jarvis Orb affect the real underlying app (YouTube, Chrome, etc.).
+ * - Still ignores com.jarvislite.app overlay events when tracking foreground package.
+ *
  * SAFETY: Immediately ignores all screen reading and click actions whenever the active
  * foreground package matches SensitiveAppBlocklist (PhonePe, GPay, Paytm, BHIM, banking apps).
  */
@@ -40,6 +46,10 @@ class MyControlAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
         if (!pkg.isNullOrBlank()) {
+            // Do not overwrite the tracked underlying app when our own floating overlay updates.
+            if (pkg == packageName) {
+                return
+            }
             _foregroundPackage.value = pkg
             val blocked = SensitiveAppBlocklist.isBlockedPackage(pkg)
             _isSensitiveAppActive.value = blocked
@@ -50,9 +60,7 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() {
-        // No continuous queued accessibility work to interrupt.
-    }
+    override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         if (instance === this) {
@@ -77,7 +85,7 @@ class MyControlAccessibilityService : AccessibilityService() {
             return ExecutionResult.Blocked("Emergency Stop / Kill Switch is active. Screen action aborted.")
         }
 
-        // Check tracked foreground package first WITHOUT touching rootInActiveWindow.
+        // Check tracked foreground package first WITHOUT touching window nodes.
         val trackedPkg = _foregroundPackage.value
         if (SensitiveAppBlocklist.isBlockedPackage(trackedPkg)) {
             val label = SensitiveAppBlocklist.describeBlockedPackage(trackedPkg)
@@ -111,12 +119,14 @@ class MyControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        val root = rootInActiveWindow
-            ?: return ExecutionResult.Error("No active window available for accessibility action.")
+        val root = getTargetAppRootNode()
+            ?: return ExecutionResult.Error(
+                "No target app window available. Open the app you want to control (or use the Floating Jarvis Orb)."
+            )
 
         return try {
             val rootPkg = root.packageName?.toString()
-            if (!rootPkg.isNullOrBlank()) {
+            if (!rootPkg.isNullOrBlank() && rootPkg != packageName) {
                 _foregroundPackage.value = rootPkg
                 val blocked = SensitiveAppBlocklist.isBlockedPackage(rootPkg)
                 _isSensitiveAppActive.value = blocked
@@ -126,6 +136,12 @@ class MyControlAccessibilityService : AccessibilityService() {
                         "Ignored: $label is protected by the Sensitive App Blocklist."
                     )
                 }
+            }
+
+            if (rootPkg == packageName) {
+                return ExecutionResult.Error(
+                    "Open another app (YouTube, Chrome, etc.) or turn on the Floating Jarvis Orb to run screen_action on that app."
+                )
             }
 
             when {
@@ -149,12 +165,33 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Finds the topmost application window belonging to another app so overlay actions
+     * operate on the underlying app instead of JarvisLite's own floating bubble.
+     */
+    private fun getTargetAppRootNode(): AccessibilityNodeInfo? {
+        runCatching {
+            val windowList = windows
+            if (!windowList.isNullOrEmpty()) {
+                for (window in windowList) {
+                    if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val root = window.root ?: continue
+                    val pkg = root.packageName?.toString()
+                    if (!pkg.isNullOrBlank() && pkg != packageName) {
+                        return root
+                    }
+                    recycleSafely(root)
+                }
+            }
+        }
+        return rootInActiveWindow
+    }
+
     private fun performClickText(root: AccessibilityNodeInfo, query: String): ExecutionResult {
         if (query.isEmpty()) {
             return ExecutionResult.Error("click_text requires non-empty text after 'click_text:'.")
         }
 
-        // Fast path: framework text search.
         val matches = root.findAccessibilityNodeInfosByText(query).orEmpty()
         for (node in matches) {
             if (tryClickNodeOrAncestor(node)) {
@@ -162,7 +199,6 @@ class MyControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Bounded BFS fallback checking text and contentDescription case-insensitively.
         val matchNode = findNodeByTextOrDescription(root, query.lowercase())
         if (matchNode != null && tryClickNodeOrAncestor(matchNode)) {
             return ExecutionResult.Success("Clicked element matching '$query'.")
@@ -226,7 +262,6 @@ class MyControlAccessibilityService : AccessibilityService() {
             return ExecutionResult.Success("Performed $label via scrollable container.")
         }
 
-        // Fallback to swipe gesture for Compose/custom lists that don't expose standard scroll action.
         val metrics = resources.displayMetrics
         val x = metrics.widthPixels * 0.5f
         val startY = if (forward) metrics.heightPixels * 0.72f else metrics.heightPixels * 0.28f

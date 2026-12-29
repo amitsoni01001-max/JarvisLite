@@ -1,5 +1,6 @@
 package com.jarvislite.app.executor
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -9,18 +10,25 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
+import android.provider.ContactsContract
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AssistantAction
 import com.jarvislite.app.model.ExecutionResult
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Local Android execution layer ("Hands") for all structured JarvisLite actions.
+ * Local Android execution layer ("Hands") for all 13 JarvisLite v2.0 actions.
  * Every failure returns an explicit descriptive ExecutionResult.Error — never fails silently.
  */
 class ActionExecutor(context: Context) {
@@ -28,6 +36,7 @@ class ActionExecutor(context: Context) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -54,10 +63,16 @@ class ActionExecutor(context: Context) {
     fun execute(action: AssistantAction): ExecutionResult {
         return when (action.action) {
             ActionType.OPEN_APP -> openApp(action.target)
+            ActionType.PLAY_YOUTUBE -> playYouTube(action.target)
             ActionType.SET_TIMER -> setTimer(action.target)
+            ActionType.SET_ALARM -> setAlarm(action.target)
             ActionType.ADJUST_VOLUME -> adjustVolume(action.target)
             ActionType.TOGGLE_FLASHLIGHT -> toggleFlashlight(action.target)
             ActionType.SEARCH_WEB -> searchWeb(action.target)
+            ActionType.MAKE_CALL -> makeCall(action.target)
+            ActionType.SEND_WHATSAPP -> sendWhatsApp(action.target)
+            ActionType.OPEN_SETTINGS -> openSettings(action.target)
+            ActionType.DEVICE_STATUS -> deviceStatus(action.target)
             ActionType.SCREEN_ACTION -> MyControlAccessibilityService.performScreenAction(action.target)
             ActionType.NONE -> ExecutionResult.Success("Conversational reply only (no device action).")
         }
@@ -136,6 +151,36 @@ class ActionExecutor(context: Context) {
         }
     }
 
+    private fun playYouTube(rawQuery: String): ExecutionResult {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) {
+            return openApp("YouTube")
+        }
+
+        val ytSearchIntent = Intent(Intent.ACTION_SEARCH).apply {
+            setPackage("com.google.android.youtube")
+            putExtra("query", query)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            appContext.startActivity(ytSearchIntent)
+            return ExecutionResult.Success("Opened YouTube search for '$query'.")
+        } catch (_: Exception) {
+            // Fall through to browser/YouTube URL fallback
+        }
+
+        val webUri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}")
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(fallbackIntent)
+            ExecutionResult.Success("Opened YouTube results for '$query'.")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open YouTube: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
     private fun setTimer(rawTarget: String): ExecutionResult {
         val parsed = TimerParser.parse(rawTarget)
             ?: return ExecutionResult.Error(
@@ -164,26 +209,52 @@ class ActionExecutor(context: Context) {
         }
     }
 
+    private fun setAlarm(rawTarget: String): ExecutionResult {
+        val parsed = AlarmParser.parse(rawTarget)
+            ?: return ExecutionResult.Error(
+                "Could not parse alarm time from '$rawTarget'. Expected HH:mm, '7:30 am', or 'subah 6 baje'."
+            )
+
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, parsed.hour24)
+            putExtra(AlarmClock.EXTRA_MINUTES, parsed.minute)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            if (parsed.label.isNotEmpty()) {
+                putExtra(AlarmClock.EXTRA_MESSAGE, parsed.label)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        return try {
+            appContext.startActivity(intent)
+            val labelSuffix = if (parsed.label.isNotEmpty()) " ('${parsed.label}')" else ""
+            ExecutionResult.Success("Alarm set screen opened for ${parsed.formatted24h()}$labelSuffix.")
+        } catch (_: ActivityNotFoundException) {
+            ExecutionResult.Error("No Clock app available to handle AlarmClock.ACTION_SET_ALARM.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error("Permission denied setting alarm: ${e.message}")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to set alarm: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
     private fun adjustVolume(rawTarget: String): ExecutionResult {
         val target = rawTarget.trim().lowercase()
         val stream = AudioManager.STREAM_MUSIC
         val maxVolume = audioManager.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val step = (maxVolume / 5).coerceAtLeast(2)
 
         return try {
             when {
-                target == "up" || target == "increase" || target == "louder" -> {
-                    audioManager.adjustStreamVolume(
-                        stream,
-                        AudioManager.ADJUST_RAISE,
-                        AudioManager.FLAG_SHOW_UI
-                    )
+                target in setOf("up", "increase", "louder", "badhao", "badha") -> {
+                    val current = audioManager.getStreamVolume(stream)
+                    val next = (current + step).coerceAtMost(maxVolume)
+                    audioManager.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
                 }
-                target == "down" || target == "decrease" || target == "lower" || target == "quieter" -> {
-                    audioManager.adjustStreamVolume(
-                        stream,
-                        AudioManager.ADJUST_LOWER,
-                        AudioManager.FLAG_SHOW_UI
-                    )
+                target in setOf("down", "decrease", "lower", "quieter", "kam", "dheeme") -> {
+                    val current = audioManager.getStreamVolume(stream)
+                    val next = (current - step).coerceAtLeast(0)
+                    audioManager.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
                 }
                 target == "mute" || target == "silent" -> {
                     audioManager.adjustStreamVolume(
@@ -230,8 +301,8 @@ class ActionExecutor(context: Context) {
         torchCameraId = camId
 
         val desired = when (rawTarget.trim().lowercase()) {
-            "on", "enable", "start", "1", "true" -> true
-            "off", "disable", "stop", "0", "false" -> false
+            "on", "enable", "start", "1", "true", "chalu", "jalao" -> true
+            "off", "disable", "stop", "0", "false", "band" -> false
             "", "toggle" -> !torchEnabled
             else -> return ExecutionResult.Error(
                 "Unsupported toggle_flashlight target '$rawTarget'. Use on, off, or toggle."
@@ -269,6 +340,199 @@ class ActionExecutor(context: Context) {
             ExecutionResult.Error("No browser app found to open search query '$query'.")
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open search: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun makeCall(rawTarget: String): ExecutionResult {
+        val target = rawTarget.trim()
+        if (target.isEmpty()) {
+            return ExecutionResult.Error("make_call target is empty.")
+        }
+
+        val digitsOnly = target.replace(Regex("[^0-9+]"), "")
+        val resolvedNumber = if (digitsOnly.count { it.isDigit() } >= 5) {
+            digitsOnly
+        } else {
+            val lookup = lookupContactNumber(target)
+            if (lookup == null) {
+                val hasContactsPerm = ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.READ_CONTACTS
+                ) == PackageManager.PERMISSION_GRANTED
+                return if (!hasContactsPerm) {
+                    ExecutionResult.Error(
+                        "Contacts permission needed to call '$target' by name. Tap the Contacts badge on Home or speak a phone number."
+                    )
+                } else {
+                    ExecutionResult.Error("No contact matched '$target'.")
+                }
+            }
+            lookup.second
+        }
+
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$resolvedNumber")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            ExecutionResult.Success("Opened dialer for $resolvedNumber.")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open dialer: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun sendWhatsApp(rawTarget: String): ExecutionResult {
+        val parts = rawTarget.split("|", limit = 2)
+        val recipientRaw = if (parts.size == 2) parts[0].trim() else ""
+        val message = if (parts.size == 2) parts[1].trim() else parts[0].trim()
+
+        if (message.isEmpty()) {
+            return ExecutionResult.Error("WhatsApp message text is empty.")
+        }
+
+        if (recipientRaw.isNotEmpty()) {
+            val rawDigits = recipientRaw.replace(Regex("[^0-9]"), "")
+            val phoneDigits = if (rawDigits.length >= 7) {
+                rawDigits
+            } else {
+                lookupContactNumber(recipientRaw)?.second?.replace(Regex("[^0-9]"), "")
+            }
+
+            if (!phoneDigits.isNullOrBlank()) {
+                val formattedPhone = if (phoneDigits.length == 10) "91$phoneDigits" else phoneDigits
+                val uri = Uri.parse(
+                    "https://api.whatsapp.com/send?phone=$formattedPhone&text=${Uri.encode(message)}"
+                )
+                val waIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage("com.whatsapp")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    appContext.startActivity(waIntent)
+                    return ExecutionResult.Success("Opened WhatsApp chat with $recipientRaw.")
+                } catch (_: Exception) {
+                    val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching {
+                        appContext.startActivity(browserIntent)
+                        return ExecutionResult.Success("Opened WhatsApp link for $recipientRaw.")
+                    }
+                }
+            }
+        }
+
+        // Fallback: open WhatsApp share picker with prefilled text.
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            setPackage("com.whatsapp")
+            putExtra(Intent.EXTRA_TEXT, message)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(sendIntent)
+            ExecutionResult.Success("Opened WhatsApp to choose recipient for message.")
+        } catch (_: ActivityNotFoundException) {
+            ExecutionResult.Error("WhatsApp is not installed on this device.")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open WhatsApp: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun openSettings(rawTarget: String): ExecutionResult {
+        val target = rawTarget.trim().lowercase()
+        val intent = when (target) {
+            "wifi", "wi-fi", "internet" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                } else {
+                    Intent(Settings.ACTION_WIFI_SETTINGS)
+                }
+            }
+            "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "display", "brightness" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            "sound", "volume" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            "battery" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            "location", "gps" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            "apps" -> Intent(Settings.ACTION_APPLICATION_SETTINGS)
+            "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        return try {
+            appContext.startActivity(intent)
+            ExecutionResult.Success("Opened Android settings ($target).")
+        } catch (_: ActivityNotFoundException) {
+            runCatching {
+                appContext.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            ExecutionResult.Success("Opened main Android Settings.")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open settings: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun deviceStatus(rawTarget: String): ExecutionResult {
+        val target = rawTarget.trim().lowercase()
+        val batteryPct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = batteryManager.isCharging
+        val timeText = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+
+        return when {
+            target.contains("battery") -> {
+                val pctLabel = if (batteryPct in 0..100) "$batteryPct%" else "unknown"
+                val chargeNote = if (charging) " (charging)" else ""
+                val spoken = if (batteryPct in 0..100) {
+                    "Battery abhi $batteryPct percent hai${if (charging) " aur charge ho rahi hai" else ""}."
+                } else {
+                    "Battery percentage read nahi ho paya."
+                }
+                ExecutionResult.Success("Battery: $pctLabel$chargeNote", spokenOverride = spoken)
+            }
+            target.contains("time") -> {
+                ExecutionResult.Success(
+                    message = "Current time: $timeText",
+                    spokenOverride = "Abhi $timeText hue hain."
+                )
+            }
+            else -> {
+                ExecutionResult.Success(
+                    message = "Battery: $batteryPct% | Time: $timeText",
+                    spokenOverride = "Battery $batteryPct percent hai aur time $timeText hai."
+                )
+            }
+        }
+    }
+
+    private fun lookupContactNumber(nameQuery: String): Pair<String, String>? {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) return null
+
+        return try {
+            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("%${nameQuery.trim()}%")
+            appContext.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val name = cursor.getString(0).orEmpty()
+                    val num = cursor.getString(1).orEmpty()
+                    if (num.isNotBlank()) return name to num
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 

@@ -6,16 +6,24 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Push-to-Talk Voice Recognition -->
+    <!-- Voice Recognition & Hands-Free Microphone -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Floating Jarvis Orb Overlay & Foreground Service (Android 14 compliant) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Fuzzy matching against installed launcher apps (open_app) -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Set countdown timers via AlarmClock.ACTION_SET_TIMER -->
+    <!-- Timers, Alarms & Contact Lookup for Call/WhatsApp -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Optional hardware features so devices without mic/flash can still install -->
     <uses-feature
@@ -25,7 +33,7 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Package visibility declarations for speech, TTS, browser, timer, and launchers -->
+    <!-- Package visibility declarations -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -41,9 +49,21 @@
             <action android:name="android.intent.action.SET_TIMER" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.whatsapp" />
     </queries>
 
     <application
@@ -58,6 +78,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -76,6 +97,15 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <service
+            android:name=".overlay.JarvisOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|microphone">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating voice assistant orb for hands-free device control over other apps" />
         </service>
 
     </application>

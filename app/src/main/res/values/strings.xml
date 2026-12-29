@@ -3,4 +3,7 @@
     <string name="app_name">JarvisLite</string>
     <string name="accessibility_service_label">JarvisLite Screen Control</string>
     <string name="accessibility_service_description">Executes voice-confirmed screen actions (tap text, scroll, go back, go home) for JarvisLite. Automatically ignores all banking, UPI, and payment apps on the built-in blocklist.</string>
+    <string name="overlay_notification_channel">JarvisLite Floating Assistant</string>
+    <string name="overlay_notification_title">JarvisLite Orb Active</string>
+    <string name="overlay_notification_body">Tap the floating Jarvis orb to speak a command over any app.</string>
 </resources>

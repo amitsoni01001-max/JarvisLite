@@ -15,7 +15,8 @@ class AppMatcherTest {
         InstalledApp("Instagram", "com.instagram.android"),
         InstalledApp("Spotify", "com.spotify.music"),
         InstalledApp("Camera", "com.android.camera2"),
-        InstalledApp("Google Maps", "com.google.android.apps.maps")
+        InstalledApp("Google Maps", "com.google.android.apps.maps"),
+        InstalledApp("Settings", "com.android.settings")
     )
 
     @Test
@@ -31,6 +32,14 @@ class AppMatcherTest {
         assertEquals("com.google.android.youtube", AppMatcher.findBestMatch("yt", apps)?.app?.packageName)
         assertEquals("com.whatsapp", AppMatcher.findBestMatch("wa", apps)?.app?.packageName)
         assertEquals("com.instagram.android", AppMatcher.findBestMatch("insta", apps)?.app?.packageName)
+    }
+
+    @Test
+    fun matchesHindiDevanagariAppNames() {
+        assertEquals("com.google.android.youtube", AppMatcher.findBestMatch("यूट्यूब खोलो", apps)?.app?.packageName)
+        assertEquals("com.whatsapp", AppMatcher.findBestMatch("व्हाट्सएप", apps)?.app?.packageName)
+        assertEquals("com.instagram.android", AppMatcher.findBestMatch("इंस्टाग्राम ऐप", apps)?.app?.packageName)
+        assertEquals("com.android.settings", AppMatcher.findBestMatch("सेटिंग्स", apps)?.app?.packageName)
     }
 
     @Test

@@ -1,43 +1,21 @@
-# JarvisLite
+# JarvisLite v2.0
 
-Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3, light mode)**. JarvisLite listens to Hindi, Hinglish, and English voice commands, sends them to the online **Gemini REST API**, parses strict JSON actions, enforces hardcoded safety guardrails, speaks replies aloud with Android `TextToSpeech`, and executes actions directly on the device.
+Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3, light mode)**. Supports Hindi (Devanagari), Hinglish, and English voice commands with an **animated Jarvis Voice Orb**, **Floating Orb overlay over other apps**, **instant <20ms local fast-path commands**, and the online **Gemini REST API** (`thinkingBudget = 0` on `gemini-2.5-flash` for low latency).
 
-## Tech Stack
-- **Language & Build**: Kotlin 2.0.21, Gradle 8.8, AGP 8.5.2, Java 17
-- **UI**: Jetpack Compose (BOM `2024.06.00`, Material 3 light mode)
-- **SDK Targets**: `compileSdk = 34`, `targetSdk = 34`, `minSdk = 26`
-- **Networking**: OkHttp 4.12.0 (`x-goog-api-key` header, no API key hardcoded anywhere)
-- **Storage**: `EncryptedSharedPreferences` (`androidx.security:security-crypto:1.1.0-alpha06`)
-- **Voice**: Android `SpeechRecognizer` (`hi-IN`, `en-IN`) + `TextToSpeech`
+## What's New in v2.0
+- **Fixed Voice Recognition**: Fresh per-session `SpeechRecognizer` (eliminates `cancel()` + `startListening()` `ERROR_CLIENT`/`ERROR_RECOGNIZER_BUSY` races), live RMS audio level animation, and a 1-tap **Google Mic popup** fallback.
+- **Fixed Hindi / Devanagari Execution**: Translates Hindi app names (`यूट्यूब`, `व्हाट्सएप`, `सेटिंग्स`, etc.), Hindi digits (`०-९`), and Hindi duration/time units (`मिनट`, `घंटा`, `सुबह 7 बजे`) before matching/parsing.
+- **Floating Jarvis Orb Overlay (`JarvisOverlayService`)**: Draggable 58dp orb over other apps with auto-hiding status pill, over-app confirmation card, and Android 14 `specialUse|microphone` foreground service support.
+- **Targeted Accessibility Control**: `MyControlAccessibilityService` inspects the topmost non-JarvisLite app window so `scroll_down`, `scroll_up`, and `click_text` operate on the real underlying app while keeping the hardcoded Banking/UPI Blocklist strictly enforced.
+- **Hybrid Fast Brain**: Instant on-device parser (`LocalCommandParser`) handles common commands in <20ms (even offline or before adding an API key). Gemini REST API handles complex commands, Q&A, and 4-turn follow-up conversation memory.
+- **12 Real Device Actions**: `open_app`, `play_youtube`, `set_timer`, `set_alarm`, `adjust_volume`, `toggle_flashlight`, `search_web`, `make_call`, `send_whatsapp`, `open_settings`, `device_status` (battery/time), and `screen_action`.
+- **Upgraded UI**: Holographic animated `JarvisVoiceOrb`, compact interactive status pills (`Mic`, `A11y`, `Orb`, `Contacts`), **Auto-Listen** hands-free toggle, 1-tap quick action chips, scrollable stage, and expandable **Live Debug Console**.
 
 ## Build APK via GitHub Actions
-Push this repository to GitHub (branches `main` or `master`, or trigger **workflow_dispatch** from the Actions tab):
-1. Workflow [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) runs `chmod +x gradlew`, `./gradlew testDebugUnitTest --stacktrace`, and `./gradlew assembleDebug --stacktrace` on `ubuntu-latest` with Temurin JDK 17.
-2. Download **`JarvisLite-debug-apk`** from the workflow run's **Artifacts** section (`app/build/outputs/apk/debug/app-debug.apk`).
-
-## First-Time Device Setup
-1. Install `app-debug.apk` on Android 8.0+ (API 26+).
-2. Open **Settings** (gear icon):
-   - Paste your Gemini API key (saved locally via `EncryptedSharedPreferences`).
-   - Edit the model name anytime (default: `gemini-2.5-flash`).
-   - Tap **Test API** to verify connectivity immediately.
-3. On the **Home** screen:
-   - Grant **Microphone** permission (or tap **Settings** on the badge).
-   - Enable **JarvisLite Screen Control** under Android **Accessibility Settings** to unlock `screen_action`.
-
-## Supported Actions & Voice Examples
-| Action | Target Example | Voice Command Example |
-|---|---|---|
-| `open_app` | `YouTube`, `yt`, `WhatsApp` | *"YouTube kholo"* / *"Open WhatsApp"* |
-| `set_timer` | `300\|Chai`, `5m`, `1h 30m` | *"5 minute ka timer lagao chai ke liye"* |
-| `adjust_volume` | `up`, `down`, `mute`, `unmute`, `set:50` | *"Volume thoda kam karo"* / *"Mute media"* |
-| `toggle_flashlight` | `on`, `off`, `toggle` | *"Torch jalao"* / *"Flashlight off"* |
-| `search_web` | `weather in Mumbai` | *"Google par Mumbai weather search karo"* |
-| `screen_action` | `click_text:Play`, `scroll_down`, `scroll_up`, `go_back`, `go_home` | *"Neeche scroll karo"* / *"Go back"* |
-| `none` | `""` | General Hindi / Hinglish / English Q&A |
+Push to `main` / `master` (or run `workflow_dispatch`): [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) runs unit tests + `./gradlew assembleDebug` on Temurin JDK 17 and uploads **`JarvisLite-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).
 
 ## Safety Guardrails
-- **Hardcoded Sensitive App Blocklist**: `PhonePe`, `Google Pay`, `Paytm`, `BHIM UPI`, `CRED`, `BharatPe`, `MobiKwik`, `Freecharge`, `Groww`, `Zerodha Kite`, and major Indian banking apps (`SBI YONO`, `HDFC`, `ICICI`, `Axis`, `Kotak`, `Bank of Baroda`, `PNB`, `Canara`, `Union Bank`, `IDFC FIRST`, `IndusInd`, `RBL`). When any blocked package is in the foreground, `MyControlAccessibilityService` immediately ignores all screen reading and click actions.
-- **On-Screen Confirmation Dialog**: Required before executing any `screen_action`, opening sensitive/banking/system apps, or commands mentioning sensitive intents (`pay`, `transfer`, `upi`, `otp`, `delete`, etc.).
-- **Emergency Stop / Kill Switch**: Instantly cancels active voice recognition, Gemini HTTP calls, TTS speech, pending confirmation dialogs, and turns off the flashlight if active.
-- **Zero Hardcoded Secrets**: No API key is committed in source code.
+- **Hardcoded Sensitive App Blocklist**: PhonePe, Google Pay, Paytm, BHIM UPI, CRED, BharatPe, MobiKwik, Freecharge, Groww, Zerodha Kite, and major Indian banking apps (SBI YONO, HDFC, ICICI, Axis, Kotak, BoB, PNB, Canara, Union Bank, IDFC FIRST, IndusInd, RBL).
+- **Mandatory Confirmation Dialogs** (in-app AND over-app floating card): Required before `screen_action`, `make_call`, `send_whatsapp`, opening sensitive apps, or sensitive intent keywords.
+- **Emergency Stop / Kill Switch**: Red stop button (and long-press on the floating orb) cancels speech, HTTP calls, TTS, hands-free loop, pending confirmations, and turns off the flashlight.
+- **Zero Hardcoded Secrets**: API keys are entered in Settings and stored via `EncryptedSharedPreferences`.

@@ -9,8 +9,8 @@ import java.security.GeneralSecurityException
 
 /**
  * Manages persisted user settings using EncryptedSharedPreferences backed by Android Keystore.
- * Falls back cleanly to MODE_PRIVATE SharedPreferences only if hardware/software Keystore
- * initialization fails after clearing a corrupted encrypted store.
+ * Falls back cleanly to MODE_PRIVATE SharedPreferences only if Keystore initialization fails
+ * after clearing a corrupted encrypted store.
  *
  * No API key is ever hardcoded in source code.
  */
@@ -64,9 +64,7 @@ class SecurePrefsManager(context: Context) {
         }
     }
 
-    fun getApiKey(): String {
-        return prefs.getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
-    }
+    fun getApiKey(): String = prefs.getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
 
     fun setApiKey(apiKey: String) {
         prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
@@ -95,12 +93,28 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putString(KEY_SPEECH_LOCALE, localeTag.trim()).apply()
     }
 
-    fun isConfirmAllActionsEnabled(): Boolean {
-        return prefs.getBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
-    }
+    fun isConfirmAllActionsEnabled(): Boolean = prefs.getBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
 
     fun setConfirmAllActionsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CONFIRM_ALL_ACTIONS, enabled).apply()
+    }
+
+    fun isFastLocalModeEnabled(): Boolean = prefs.getBoolean(KEY_FAST_LOCAL_MODE, true)
+
+    fun setFastLocalModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FAST_LOCAL_MODE, enabled).apply()
+    }
+
+    fun isHandsFreeModeEnabled(): Boolean = prefs.getBoolean(KEY_HANDS_FREE_MODE, false)
+
+    fun setHandsFreeModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HANDS_FREE_MODE, enabled).apply()
+    }
+
+    fun isMuted(): Boolean = prefs.getBoolean(KEY_TTS_MUTED, false)
+
+    fun setMuted(muted: Boolean) {
+        prefs.edit().putBoolean(KEY_TTS_MUTED, muted).apply()
     }
 
     companion object {
@@ -113,5 +127,8 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_GEMINI_MODEL = "gemini_model_name"
         private const val KEY_SPEECH_LOCALE = "speech_locale"
         private const val KEY_CONFIRM_ALL_ACTIONS = "confirm_all_actions"
+        private const val KEY_FAST_LOCAL_MODE = "fast_local_mode"
+        private const val KEY_HANDS_FREE_MODE = "hands_free_mode"
+        private const val KEY_TTS_MUTED = "tts_muted"
     }
 }

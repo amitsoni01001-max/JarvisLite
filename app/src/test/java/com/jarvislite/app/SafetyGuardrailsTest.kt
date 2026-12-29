@@ -55,20 +55,14 @@ class SafetyGuardrailsTest {
     }
 
     @Test
-    fun requiresConfirmationForScreenActionOnRegularApps() {
-        val action = AssistantAction(
-            action = ActionType.SCREEN_ACTION,
-            rawActionName = "screen_action",
-            target = "scroll_down",
-            spokenReply = "Scrolling down",
-            rawJson = "{}"
-        )
-        val decision = SafetyPolicy.evaluate(
-            action = action,
-            foregroundPackage = "com.google.android.youtube",
-            confirmAllActions = false
-        )
-        assertTrue(decision is SafetyDecision.RequireConfirmation)
+    fun requiresConfirmationForScreenActionCallAndWhatsApp() {
+        val scroll = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "scroll_down", "Scrolling", "{}")
+        val call = AssistantAction(ActionType.MAKE_CALL, "make_call", "Mom", "Calling Mom", "{}")
+        val wa = AssistantAction(ActionType.SEND_WHATSAPP, "send_whatsapp", "Rahul|Hi", "Messaging", "{}")
+
+        assertTrue(SafetyPolicy.evaluate(scroll, "com.google.android.youtube", false) is SafetyDecision.RequireConfirmation)
+        assertTrue(SafetyPolicy.evaluate(call, "com.jarvislite.app", false) is SafetyDecision.RequireConfirmation)
+        assertTrue(SafetyPolicy.evaluate(wa, "com.jarvislite.app", false) is SafetyDecision.RequireConfirmation)
     }
 
     @Test
@@ -89,19 +83,10 @@ class SafetyGuardrailsTest {
     }
 
     @Test
-    fun allowsSafeFlashlightToggleWithoutPromptWhenStrictModeOff() {
-        val action = AssistantAction(
-            action = ActionType.TOGGLE_FLASHLIGHT,
-            rawActionName = "toggle_flashlight",
-            target = "on",
-            spokenReply = "Flashlight on.",
-            rawJson = "{}"
-        )
-        val decision = SafetyPolicy.evaluate(
-            action = action,
-            foregroundPackage = "com.jarvislite.app",
-            confirmAllActions = false
-        )
-        assertTrue(decision is SafetyDecision.Allow)
+    fun allowsSafeFlashlightAndBatteryCheckWithoutPromptWhenStrictModeOff() {
+        val torch = AssistantAction(ActionType.TOGGLE_FLASHLIGHT, "toggle_flashlight", "on", "Flashlight on.", "{}")
+        val battery = AssistantAction(ActionType.DEVICE_STATUS, "device_status", "battery", "Battery check", "{}")
+        assertTrue(SafetyPolicy.evaluate(torch, "com.jarvislite.app", false) is SafetyDecision.Allow)
+        assertTrue(SafetyPolicy.evaluate(battery, "com.jarvislite.app", false) is SafetyDecision.Allow)
     }
 }

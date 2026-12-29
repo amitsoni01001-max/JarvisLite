@@ -2,10 +2,11 @@ package com.jarvislite.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,17 +14,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.BubbleChart
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,87 +36,98 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jarvislite.app.ui.theme.OutlineLight
-import com.jarvislite.app.ui.theme.PrimaryCobalt
 import com.jarvislite.app.ui.theme.StatusActiveGreen
 import com.jarvislite.app.ui.theme.StatusActiveGreenBg
 import com.jarvislite.app.ui.theme.StatusWarningAmber
 import com.jarvislite.app.ui.theme.StatusWarningAmberBg
-import com.jarvislite.app.ui.theme.SurfaceLight
-import com.jarvislite.app.ui.theme.TextPrimary
-import com.jarvislite.app.ui.theme.TextSecondary
 
 @Composable
 fun StatusBadgesRow(
     micGranted: Boolean,
     accessibilityActive: Boolean,
     accessibilityEnabledWaitingBind: Boolean,
+    overlayRunning: Boolean,
+    overlayGranted: Boolean,
+    contactsGranted: Boolean,
     sensitiveAppActive: Boolean,
     foregroundPackage: String?,
-    onOpenMicSettings: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
+    onMicClick: () -> Unit,
+    onAccessibilityClick: () -> Unit,
+    onOverlayClick: () -> Unit,
+    onContactsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            StatusBadgeCard(
-                title = "Microphone",
-                statusText = if (micGranted) "Active" else "Inactive",
+            CompactStatusPill(
+                label = if (micGranted) "Mic On" else "Mic Off",
                 active = micGranted,
                 icon = Icons.Rounded.Mic,
-                buttonLabel = "Settings",
-                onActionClick = onOpenMicSettings,
-                modifier = Modifier.weight(1f)
+                onClick = onMicClick
             )
-            val a11yStatusText = when {
-                accessibilityActive -> "Active"
-                accessibilityEnabledWaitingBind -> "Connecting"
-                else -> "Inactive"
-            }
-            StatusBadgeCard(
-                title = "Accessibility",
-                statusText = a11yStatusText,
+            CompactStatusPill(
+                label = when {
+                    accessibilityActive -> "A11y On"
+                    accessibilityEnabledWaitingBind -> "A11y..."
+                    else -> "A11y Off"
+                },
                 active = accessibilityActive,
                 icon = Icons.Rounded.AccessibilityNew,
-                buttonLabel = "Settings",
-                onActionClick = onOpenAccessibilitySettings,
-                modifier = Modifier.weight(1f)
+                onClick = onAccessibilityClick
+            )
+            CompactStatusPill(
+                label = when {
+                    overlayRunning -> "Orb Live"
+                    overlayGranted -> "Orb Off"
+                    else -> "Orb Perm"
+                },
+                active = overlayRunning,
+                icon = Icons.Rounded.BubbleChart,
+                onClick = onOverlayClick
+            )
+            CompactStatusPill(
+                label = if (contactsGranted) "Contacts" else "No Contacts",
+                active = contactsGranted,
+                icon = Icons.Rounded.Contacts,
+                onClick = onContactsClick
             )
         }
 
         if (accessibilityActive) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             val shieldBg = if (sensitiveAppActive) StatusWarningAmberBg else StatusActiveGreenBg
             val shieldColor = if (sensitiveAppActive) StatusWarningAmber else StatusActiveGreen
             val shieldText = if (sensitiveAppActive) {
-                "Shield PAUSED screen actions — sensitive app detected (${foregroundPackage ?: "blocked"})"
+                "Blocklist Shield PAUSED screen control (${foregroundPackage ?: "banking/UPI"})"
             } else {
                 "Banking & UPI Blocklist Shield Active"
             }
             Surface(
                 color = shieldBg,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, shieldColor.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
                         tint = shieldColor,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = shieldText,
                         color = shieldColor,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -126,89 +139,48 @@ fun StatusBadgesRow(
 }
 
 @Composable
-private fun StatusBadgeCard(
-    title: String,
-    statusText: String,
+private fun CompactStatusPill(
+    label: String,
     active: Boolean,
     icon: ImageVector,
-    buttonLabel: String,
-    onActionClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val dotColor: Color = if (active) StatusActiveGreen else StatusWarningAmber
-    val badgeBg: Color = if (active) StatusActiveGreenBg else StatusWarningAmberBg
+    val bg: Color = if (active) StatusActiveGreenBg else StatusWarningAmberBg
 
     Surface(
-        modifier = modifier,
-        color = SurfaceLight,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
-        shadowElevation = 1.dp
+        color = bg,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable { onClick() }
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(badgeBg)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = statusText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = dotColor
-                    )
-                }
-
-                TextButton(
-                    onClick = onActionClick,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(
-                        text = buttonLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PrimaryCobalt
-                    )
-                }
-            }
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = dotColor,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = dotColor,
+                maxLines = 1
+            )
         }
     }
 }

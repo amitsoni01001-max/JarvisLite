@@ -24,8 +24,10 @@ class TimerParserTest {
     }
 
     @Test
-    fun parsesHinglishDurationWords() {
+    fun parsesHinglishAndDevanagariDurations() {
         assertEquals(4500, TimerParser.parse("1 ghanta 15 minute")?.seconds)
+        assertEquals(300, TimerParser.parse("५ मिनट")?.seconds)
+        assertEquals(3660, TimerParser.parse("1 घंटा 1 मिनट")?.seconds)
     }
 
     @Test

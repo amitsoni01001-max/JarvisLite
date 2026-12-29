@@ -1,0 +1,335 @@
+package com.jarvislite.app.ai
+
+import com.jarvislite.app.executor.AlarmParser
+import com.jarvislite.app.executor.AppMatcher
+import com.jarvislite.app.executor.TimerParser
+import com.jarvislite.app.model.ActionType
+import com.jarvislite.app.model.AssistantAction
+
+/**
+ * Pure Kotlin instant on-device parser for clear Hindi, Hinglish, and English commands.
+ * Powers <20ms local fast-path execution and graceful offline / no-API-key fallback.
+ * Returns null for general Q&A or ambiguous utterances so Gemini REST API handles them.
+ */
+object LocalCommandParser {
+
+    fun parse(rawInput: String): AssistantAction? {
+        val input = rawInput.trim()
+        if (input.isEmpty()) return null
+
+        val lower = TimerParser.normalizeDevanagariText(input)
+            .lowercase()
+            .replace("जर्विस", "")
+            .replace("जार्विस", "")
+            .replace("jarvis", "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (lower.isEmpty()) return null
+
+        // 1. Flashlight / Torch
+        parseFlashlight(lower)?.let { return it }
+
+        // 2. Volume
+        parseVolume(lower)?.let { return it }
+
+        // 3. Device status (Battery / Time)
+        parseDeviceStatus(lower)?.let { return it }
+
+        // 4. Screen navigation & click actions
+        parseScreenAction(input, lower)?.let { return it }
+
+        // 5. Settings panels
+        parseSettings(lower)?.let { return it }
+
+        // 6. Timer
+        if (containsAny(lower, "timer", "टाइमर")) {
+            val parsed = TimerParser.parse(lower)
+            if (parsed != null) {
+                return buildAction(
+                    ActionType.SET_TIMER,
+                    "${parsed.seconds}",
+                    "Timer set kar diya ${parsed.seconds} second ke liye."
+                )
+            }
+        }
+
+        // 7. Alarm
+        if (containsAny(lower, "alarm", "अलार्म")) {
+            val parsed = AlarmParser.parse(input)
+            if (parsed != null) {
+                return buildAction(
+                    ActionType.SET_ALARM,
+                    parsed.formatted24h(),
+                    "Alarm set kar raha hoon ${parsed.formatted24h()} ka."
+                )
+            }
+        }
+
+        // 8. YouTube playback / music search
+        parseYouTubePlay(input, lower)?.let { return it }
+
+        // 9. WhatsApp message
+        parseWhatsApp(input, lower)?.let { return it }
+
+        // 10. Phone call
+        parseCall(input, lower)?.let { return it }
+
+        // 11. Google web search
+        parseWebSearch(input, lower)?.let { return it }
+
+        // 12. Open app
+        parseOpenApp(input, lower)?.let { return it }
+
+        return null
+    }
+
+    private fun parseFlashlight(lower: String): AssistantAction? {
+        val mentionsTorch = containsAny(
+            lower, "torch", "flashlight", "flash light", "टॉर्च", "फ्लैशलाइट", "फ्लैश लाइट", "light"
+        )
+        if (!mentionsTorch) return null
+        // Avoid hijacking unrelated sentences containing "light" unless an on/off verb is present.
+        val isOn = containsAny(lower, "on", "jalao", "chalu", "start", "enable", "ऑन", "जलाओ", "चालू", "खोलो")
+        val isOff = containsAny(lower, "off", "band", "bujhao", "stop", "disable", "ऑफ", "बंद", "बुझाओ")
+        if (lower.contains("light") && !containsAny(lower, "torch", "flash", "टॉर्च", "फ्लैश") && !isOn && !isOff) {
+            return null
+        }
+        return when {
+            isOff -> buildAction(ActionType.TOGGLE_FLASHLIGHT, "off", "Torch band kar di.")
+            isOn -> buildAction(ActionType.TOGGLE_FLASHLIGHT, "on", "Torch on kar di.")
+            else -> buildAction(ActionType.TOGGLE_FLASHLIGHT, "toggle", "Torch toggle kar di.")
+        }
+    }
+
+    private fun parseVolume(lower: String): AssistantAction? {
+        val mentionsVol = containsAny(lower, "volume", "awaz", "awaaz", "sound", "वॉल्यूम", "आवाज़", "आवाज")
+        if (lower == "mute" || lower == "silent" || lower == "म्यूट" ||
+            (mentionsVol && containsAny(lower, "mute", "silent", "zero", "म्यूट", "बंद"))
+        ) {
+            return buildAction(ActionType.ADJUST_VOLUME, "mute", "Volume mute kar diya.")
+        }
+        if (lower == "unmute" || (mentionsVol && containsAny(lower, "unmute", "अनम्यूट"))) {
+            return buildAction(ActionType.ADJUST_VOLUME, "unmute", "Volume unmute kar diya.")
+        }
+        if (!mentionsVol) return null
+
+        val pctMatch = Regex("(\\d{1,3})\\s*%?").find(lower)
+        if (pctMatch != null && containsAny(lower, "set", "kar", "karo", "percent", "%", "पर", "करो")) {
+            val pct = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100)
+            if (pct != null) {
+                return buildAction(ActionType.ADJUST_VOLUME, "set:$pct", "Volume $pct percent set kar diya.")
+            }
+        }
+        if (containsAny(lower, "max", "full", "100", "फुल", "मैक्स")) {
+            return buildAction(ActionType.ADJUST_VOLUME, "max", "Volume full kar diya.")
+        }
+        if (containsAny(lower, "up", "increase", "raise", "badhao", "badha", "zyada", "louder", "बढ़ाओ", "बढ़ा", "तेज़", "तेज", "ज़्यादा")) {
+            return buildAction(ActionType.ADJUST_VOLUME, "up", "Volume badha diya.")
+        }
+        if (containsAny(lower, "down", "decrease", "lower", "kam", "dheeme", "quieter", "कम", "धीमे", "घटाओ")) {
+            return buildAction(ActionType.ADJUST_VOLUME, "down", "Volume kam kar diya.")
+        }
+        return null
+    }
+
+    private fun parseDeviceStatus(lower: String): AssistantAction? {
+        if (containsAny(lower, "battery", "बैटरी")) {
+            return buildAction(ActionType.DEVICE_STATUS, "battery", "Battery check kar raha hoon.")
+        }
+        if (containsAny(lower, "time kya", "what time", "what's the time", "samay", "टाइम क्या", "समय क्या", "कितने बजे")) {
+            return buildAction(ActionType.DEVICE_STATUS, "time", "Time bata raha hoon.")
+        }
+        return null
+    }
+
+    private fun parseScreenAction(raw: String, lower: String): AssistantAction? {
+        if (containsAny(lower, "scroll down", "neeche scroll", "niche scroll", "नीचे स्क्रॉल")) {
+            return buildAction(ActionType.SCREEN_ACTION, "scroll_down", "Neeche scroll kar raha hoon.")
+        }
+        if (containsAny(lower, "scroll up", "upar scroll", "ऊपर स्क्रॉल")) {
+            return buildAction(ActionType.SCREEN_ACTION, "scroll_up", "Upar scroll kar raha hoon.")
+        }
+        if (lower in setOf("go back", "back", "back jao", "piche jao", "पीछे जाओ", "वापस जाओ")) {
+            return buildAction(ActionType.SCREEN_ACTION, "go_back", "Back ja raha hoon.")
+        }
+        if (lower in setOf("go home", "home", "home jao", "home screen", "होम जाओ", "होम स्क्रीन")) {
+            return buildAction(ActionType.SCREEN_ACTION, "go_home", "Home screen par ja raha hoon.")
+        }
+        val clickPrefix = Regex("^(?:click|tap|press)\\s+(?:on\\s+)?(.+)$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (clickPrefix != null) {
+            val label = clickPrefix.groupValues[1].trim()
+            if (label.isNotEmpty()) {
+                return buildAction(ActionType.SCREEN_ACTION, "click_text:$label", "$label par click kar raha hoon.")
+            }
+        }
+        val hindiClick = Regex("^(.+?)\\s+(?:par|pe|पर)\\s+(?:click|tap|क्लिक|टैप).*$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (hindiClick != null) {
+            val label = hindiClick.groupValues[1].trim()
+            if (label.isNotEmpty()) {
+                return buildAction(ActionType.SCREEN_ACTION, "click_text:$label", "$label par click kar raha hoon.")
+            }
+        }
+        return null
+    }
+
+    private fun parseSettings(lower: String): AssistantAction? {
+        return when {
+            containsAny(lower, "wifi", "wi-fi", "वाईफाई", "वाई-फाई", "internet setting") &&
+                containsAny(lower, "setting", "open", "kholo", "panel", "खोलो", "सेटिंग") ->
+                buildAction(ActionType.OPEN_SETTINGS, "wifi", "Wi-Fi settings khol raha hoon.")
+            containsAny(lower, "bluetooth", "ब्लूटूथ") &&
+                containsAny(lower, "setting", "open", "kholo", "on", "खोलो", "सेटिंग") ->
+                buildAction(ActionType.OPEN_SETTINGS, "bluetooth", "Bluetooth settings khol raha hoon.")
+            containsAny(lower, "brightness", "ब्राइटनेस", "display setting") ->
+                buildAction(ActionType.OPEN_SETTINGS, "display", "Display brightness settings khol raha hoon.")
+            containsAny(lower, "battery setting", "battery saver") ->
+                buildAction(ActionType.OPEN_SETTINGS, "battery", "Battery settings khol raha hoon.")
+            containsAny(lower, "sound setting") ->
+                buildAction(ActionType.OPEN_SETTINGS, "sound", "Sound settings khol raha hoon.")
+            containsAny(lower, "location setting", "gps setting") ->
+                buildAction(ActionType.OPEN_SETTINGS, "location", "Location settings khol raha hoon.")
+            else -> null
+        }
+    }
+
+    private fun parseYouTubePlay(raw: String, lower: String): AssistantAction? {
+        val playEn = Regex("^play\\s+(.+?)\\s+on\\s+youtube$", RegexOption.IGNORE_CASE).find(lower)
+        if (playEn != null) {
+            val q = playEn.groupValues[1].trim()
+            if (q.isNotEmpty()) return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
+        }
+        val playHi = Regex("(?:youtube|यूट्यूब)\\s+(?:par|pe|पर)\\s+(.+?)\\s*(?:chalao|bajao|play|चलाओ|बजाओ|सर्च|$)", RegexOption.IGNORE_CASE).find(lower)
+        if (playHi != null && containsAny(lower, "chalao", "bajao", "play", "चलाओ", "बजाओ", "song", "gaana", "गाना", "video")) {
+            val q = playHi.groupValues[1].trim()
+            if (q.isNotEmpty()) return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
+        }
+        val gaana = Regex("^(?:play|gaana chalao|song chalao|गाना चलाओ)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
+        if (gaana != null && !containsAny(lower, "video", "music")) {
+            val q = gaana.groupValues[1].trim()
+            if (q.isNotEmpty() && !lower.startsWith("play store")) {
+                return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
+            }
+        }
+        return null
+    }
+
+    private fun parseWhatsApp(raw: String, lower: String): AssistantAction? {
+        val patterns = listOf(
+            Regex("^(?:send\\s+)?whatsapp\\s+(?:to\\s+)?(.+?)\\s+(?:saying|message|msg|ki|:)\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(.+?)\\s+ko\\s+whatsapp\\s+(?:par|pe)?\\s*(?:message|msg|bhejo|likho)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val m = regex.find(raw.trim())
+            if (m != null) {
+                val recipient = m.groupValues[1].trim()
+                val msg = m.groupValues[2].trim()
+                if (recipient.isNotEmpty() && msg.isNotEmpty()) {
+                    return buildAction(
+                        ActionType.SEND_WHATSAPP,
+                        "$recipient|$msg",
+                        "$recipient ko WhatsApp message bhejne ke liye confirm karein."
+                    )
+                }
+            }
+        }
+        if (lower.startsWith("whatsapp message ")) {
+            val msg = raw.trim().substringAfter("message", "").trim()
+            if (msg.isNotEmpty()) {
+                return buildAction(ActionType.SEND_WHATSAPP, "|$msg", "WhatsApp message ready hai, confirm karein.")
+            }
+        }
+        return null
+    }
+
+    private fun parseCall(raw: String, lower: String): AssistantAction? {
+        val en = Regex("^(?:call|dial|phone)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
+        if (en != null) {
+            val who = en.groupValues[1]
+                .replace(Regex("\\b(ko|karo|lagao|please|jarvis)\\b", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (who.isNotEmpty() && !containsAny(lower, "phonepe", "phone settings")) {
+                return buildAction(ActionType.MAKE_CALL, who, "$who ko call karne ke liye confirm karein.")
+            }
+        }
+        val hi = Regex("^(.+?)\\s+(?:ko|को)\\s+(?:call|phone|कॉल|फोन)\\s*(?:karo|lagao|करो|लगाओ)?$", RegexOption.IGNORE_CASE).find(raw.trim())
+        if (hi != null) {
+            val who = hi.groupValues[1].trim()
+            if (who.isNotEmpty()) {
+                return buildAction(ActionType.MAKE_CALL, who, "$who ko call karne ke liye confirm karein.")
+            }
+        }
+        return null
+    }
+
+    private fun parseWebSearch(raw: String, lower: String): AssistantAction? {
+        val en = Regex("^(?:google\\s+)?search\\s+(?:for\\s+)?(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
+        if (en != null) {
+            val q = en.groupValues[1].trim()
+            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "Google par $q search kar raha hoon.")
+        }
+        val hi = Regex("^(?:google|गूगल)\\s+(?:par|pe|पर)\\s+(.+?)\\s*(?:search|सर्च)\\s*(?:karo|करो)?$", RegexOption.IGNORE_CASE).find(raw.trim())
+        if (hi != null) {
+            val q = hi.groupValues[1].trim()
+            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "Google par $q search kar raha hoon.")
+        }
+        if (containsAny(lower, "search karo", "सर्च करो")) {
+            val q = lower.replace("search karo", "").replace("सर्च करो", "").trim()
+            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "Google par $q search kar raha hoon.")
+        }
+        return null
+    }
+
+    private fun parseOpenApp(raw: String, lower: String): AssistantAction? {
+        val enOpen = Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
+        if (enOpen != null) {
+            val appRaw = enOpen.groupValues[1].trim()
+            val cleaned = AppMatcher.translateDevanagariAppName(appRaw)
+                .replace(Regex("\\b(app|please|jarvis|karo|now)\\b", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3) {
+                return buildAction(ActionType.OPEN_APP, cleaned, "$cleaned khol raha hoon.")
+            }
+        }
+
+        val hiOpen = Regex("^(.+?)\\s+(?:kholo|khol|chalu karo|open karo|खोलो|खोल|चालू करो|ओपन करो)$", RegexOption.IGNORE_CASE)
+            .find(lower)
+        if (hiOpen != null) {
+            val appRaw = hiOpen.groupValues[1].trim()
+            val cleaned = AppMatcher.translateDevanagariAppName(appRaw)
+                .replace(Regex("\\b(app|को|ऐप|एप्प|please)\\b", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3) {
+                return buildAction(ActionType.OPEN_APP, cleaned, "$cleaned khol raha hoon.")
+            }
+        }
+        return null
+    }
+
+    private fun containsAny(text: String, vararg tokens: String): Boolean {
+        return tokens.any { text.contains(it) }
+    }
+
+    private fun buildAction(type: ActionType, target: String, reply: String): AssistantAction {
+        val escapedTarget = escapeJson(target)
+        val escapedReply = escapeJson(reply)
+        val json = """{"action":"${type.wireName}","target":"$escapedTarget","spoken_reply":"$escapedReply","source":"local_fast_path"}"""
+        return AssistantAction(
+            action = type,
+            rawActionName = type.wireName,
+            target = target,
+            spokenReply = reply,
+            rawJson = json
+        )
+    }
+
+    private fun escapeJson(value: String): String {
+        return value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+    }
+}

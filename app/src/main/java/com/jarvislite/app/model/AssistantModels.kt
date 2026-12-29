@@ -1,14 +1,20 @@
 package com.jarvislite.app.model
 
 /**
- * Actions supported by the JarvisLite execution layer.
+ * Actions supported by the JarvisLite v2.0 execution layer.
  */
 enum class ActionType(val wireName: String) {
     OPEN_APP("open_app"),
+    PLAY_YOUTUBE("play_youtube"),
     SET_TIMER("set_timer"),
+    SET_ALARM("set_alarm"),
     ADJUST_VOLUME("adjust_volume"),
     TOGGLE_FLASHLIGHT("toggle_flashlight"),
     SEARCH_WEB("search_web"),
+    MAKE_CALL("make_call"),
+    SEND_WHATSAPP("send_whatsapp"),
+    OPEN_SETTINGS("open_settings"),
+    DEVICE_STATUS("device_status"),
     SCREEN_ACTION("screen_action"),
     NONE("none");
 
@@ -21,7 +27,7 @@ enum class ActionType(val wireName: String) {
 }
 
 /**
- * Structured action parsed from Gemini's strict JSON response.
+ * Structured action parsed from Gemini JSON or the instant LocalCommandParser.
  */
 data class AssistantAction(
     val action: ActionType,
@@ -31,9 +37,20 @@ data class AssistantAction(
     val rawJson: String
 )
 
+/**
+ * Compact conversation turn kept for Gemini multi-turn context and UI display.
+ */
+data class ChatTurn(
+    val userText: String,
+    val assistantReply: String,
+    val actionSummary: String,
+    val timestamp: String
+)
+
 enum class LogLevel {
     INFO,
     SPEECH,
+    LOCAL,
     API,
     JSON,
     SAFETY,
@@ -78,7 +95,11 @@ data class PendingConfirmation(
 )
 
 sealed class ExecutionResult {
-    data class Success(val message: String) : ExecutionResult()
+    data class Success(
+        val message: String,
+        val spokenOverride: String? = null
+    ) : ExecutionResult()
+
     data class Blocked(val reason: String) : ExecutionResult()
     data class Error(val message: String) : ExecutionResult()
 }
