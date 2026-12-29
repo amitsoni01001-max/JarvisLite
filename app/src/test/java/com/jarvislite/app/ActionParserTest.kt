@@ -1,0 +1,96 @@
+package com.jarvislite.app
+
+import com.jarvislite.app.ai.ActionParser
+import com.jarvislite.app.ai.ParsedGeminiResult
+import com.jarvislite.app.model.ActionType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ActionParserTest {
+
+    @Test
+    fun parsesStrictJsonActionResponse() {
+        val body = """
+            {
+              "candidates": [{
+                "finishReason": "STOP",
+                "content": {
+                  "parts": [{
+                    "text": "{\"action\":\"open_app\",\"target\":\"YouTube\",\"spoken_reply\":\"YouTube khol raha hoon.\"}"
+                  }]
+                }
+              }]
+            }
+        """.trimIndent()
+
+        val result = ActionParser.parseGeminiResponseBody(body)
+        assertTrue(result is ParsedGeminiResult.Success)
+        val success = result as ParsedGeminiResult.Success
+        assertEquals(ActionType.OPEN_APP, success.action.action)
+        assertEquals("YouTube", success.action.target)
+        assertEquals("YouTube khol raha hoon.", success.action.spokenReply)
+    }
+
+    @Test
+    fun skipsGemini25ThoughtParts() {
+        val body = """
+            {
+              "candidates": [{
+                "finishReason": "STOP",
+                "content": {
+                  "parts": [
+                    { "thought": true, "text": "Let me decide what action to run..." },
+                    { "text": "{\"action\":\"set_timer\",\"target\":\"300|Chai\",\"spoken_reply\":\"5 minute ka timer lag gaya.\"}" }
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+
+        val result = ActionParser.parseGeminiResponseBody(body)
+        assertTrue(result is ParsedGeminiResult.Success)
+        val success = result as ParsedGeminiResult.Success
+        assertEquals(ActionType.SET_TIMER, success.action.action)
+        assertEquals("300|Chai", success.action.target)
+    }
+
+    @Test
+    fun parsesMarkdownFencedJson() {
+        val raw = """
+            ```json
+            {"action":"toggle_flashlight","target":"on","spoken_reply":"Torch on kar di."}
+            ```
+        """.trimIndent()
+
+        val parsed = ActionParser.parseActionJson(raw)
+        assertTrue(parsed.isSuccess)
+        val action = parsed.getOrThrow()
+        assertEquals(ActionType.TOGGLE_FLASHLIGHT, action.action)
+        assertEquals("on", action.target)
+    }
+
+    @Test
+    fun rejectsMalformedJsonAndReportsError() {
+        val result = ActionParser.parseActionJson("not valid json at all")
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun extractsStructuredGeminiHttpError() {
+        val errorBody = """
+            {
+              "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+        """.trimIndent()
+
+        val message = ActionParser.extractErrorMessage(errorBody, 400)
+        assertTrue(message.contains("400"))
+        assertTrue(message.contains("INVALID_ARGUMENT"))
+        assertTrue(message.contains("API key not valid"))
+    }
+}

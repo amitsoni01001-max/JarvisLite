@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JarvisLite</string>
+    <string name="accessibility_service_label">JarvisLite Screen Control</string>
+    <string name="accessibility_service_description">Executes voice-confirmed screen actions (tap text, scroll, go back, go home) for JarvisLite. Automatically ignores all banking, UPI, and payment apps on the built-in blocklist.</string>
+</resources>

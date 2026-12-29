@@ -1,0 +1,197 @@
+package com.jarvislite.app.ai
+
+import com.jarvislite.app.model.ActionType
+import com.jarvislite.app.model.AssistantAction
+import org.json.JSONException
+import org.json.JSONObject
+
+sealed class ParsedGeminiResult {
+    data class Success(
+        val action: AssistantAction,
+        val rawModelText: String
+    ) : ParsedGeminiResult()
+
+    data class Error(
+        val message: String,
+        val rawPreview: String = ""
+    ) : ParsedGeminiResult()
+}
+
+/**
+ * Parses Gemini generateContent REST responses into validated AssistantAction objects.
+ * Skips thinking parts produced by Gemini 2.5 thinking models.
+ */
+object ActionParser {
+
+    fun parseGeminiResponseBody(responseBody: String): ParsedGeminiResult {
+        if (responseBody.isBlank()) {
+            return ParsedGeminiResult.Error("Gemini returned an empty response body.")
+        }
+
+        val root = try {
+            JSONObject(responseBody)
+        } catch (e: JSONException) {
+            return ParsedGeminiResult.Error(
+                message = "Invalid JSON envelope from Gemini API: ${e.message}",
+                rawPreview = responseBody.take(300)
+            )
+        }
+
+        // Surface structured API errors if present inside a 200 payload.
+        if (root.has("error")) {
+            return ParsedGeminiResult.Error(
+                message = extractErrorMessage(responseBody, -1),
+                rawPreview = responseBody.take(300)
+            )
+        }
+
+        val candidates = root.optJSONArray("candidates")
+        if (candidates == null || candidates.length() == 0) {
+            val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+            val detail = if (blockReason.isNotBlank()) {
+                "Prompt blocked by Gemini safety filter (blockReason=$blockReason)."
+            } else {
+                "Gemini returned zero candidates."
+            }
+            return ParsedGeminiResult.Error(detail, responseBody.take(300))
+        }
+
+        val candidate = candidates.optJSONObject(0)
+            ?: return ParsedGeminiResult.Error("Gemini candidate[0] is null.", responseBody.take(300))
+
+        val finishReason = candidate.optString("finishReason").orEmpty()
+        val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
+        if (parts == null || parts.length() == 0) {
+            val reasonText = if (finishReason.isNotBlank()) " (finishReason=$finishReason)" else ""
+            return ParsedGeminiResult.Error(
+                "Gemini candidate has no content parts$reasonText.",
+                responseBody.take(300)
+            )
+        }
+
+        var selectedText: String? = null
+        var fallbackText: String? = null
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val isThought = part.optBoolean("thought", false)
+            val text = part.optString("text", "")
+            if (text.isNotBlank()) {
+                fallbackText = text
+                if (!isThought && selectedText == null) {
+                    selectedText = text
+                }
+            }
+        }
+
+        val modelText = (selectedText ?: fallbackText)?.trim().orEmpty()
+        if (modelText.isEmpty()) {
+            return ParsedGeminiResult.Error(
+                "Gemini content parts contained no text output (finishReason=$finishReason).",
+                responseBody.take(300)
+            )
+        }
+
+        val parsed = parseActionJson(modelText)
+        return parsed.fold(
+            onSuccess = { action -> ParsedGeminiResult.Success(action, modelText) },
+            onFailure = { error ->
+                ParsedGeminiResult.Error(
+                    message = "Failed to parse action JSON: ${error.message}",
+                    rawPreview = modelText.take(300)
+                )
+            }
+        )
+    }
+
+    fun parseActionJson(rawText: String): Result<AssistantAction> {
+        val cleaned = extractJsonObject(rawText)
+            ?: return Result.failure(
+                IllegalArgumentException("No JSON object found in model output: ${rawText.take(160)}")
+            )
+
+        val json = try {
+            JSONObject(cleaned)
+        } catch (e: JSONException) {
+            return Result.failure(
+                IllegalArgumentException("Malformed JSON action: ${e.message}")
+            )
+        }
+
+        val rawAction = json.optString("action", "").trim()
+        if (rawAction.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Missing required 'action' field in JSON."))
+        }
+
+        val target = json.optString("target", "").trim()
+        val spokenReply = json.optString("spoken_reply", "").trim()
+            .ifEmpty { "Okay, done." }
+
+        val actionType = ActionType.fromWireName(rawAction)
+        val prettyJson = try {
+            json.toString(2)
+        } catch (_: JSONException) {
+            cleaned
+        }
+
+        return Result.success(
+            AssistantAction(
+                action = actionType,
+                rawActionName = rawAction,
+                target = target,
+                spokenReply = spokenReply,
+                rawJson = prettyJson
+            )
+        )
+    }
+
+    fun extractErrorMessage(responseBody: String, httpCode: Int): String {
+        val fallback = if (httpCode > 0) {
+            "HTTP $httpCode error from Gemini API"
+        } else {
+            "Unknown Gemini API error"
+        }
+        if (responseBody.isBlank()) return fallback
+
+        return try {
+            val errorObj = JSONObject(responseBody).optJSONObject("error")
+            if (errorObj != null) {
+                val status = errorObj.optString("status").orEmpty()
+                val msg = errorObj.optString("message").orEmpty()
+                buildString {
+                    if (httpCode > 0) append("HTTP $httpCode")
+                    if (status.isNotBlank()) {
+                        if (isNotEmpty()) append(" ")
+                        append("($status)")
+                    }
+                    if (msg.isNotBlank()) {
+                        if (isNotEmpty()) append(": ")
+                        append(msg)
+                    }
+                }.ifEmpty { fallback }
+            } else {
+                "$fallback: ${responseBody.take(240)}"
+            }
+        } catch (_: JSONException) {
+            "$fallback: ${responseBody.take(240)}"
+        }
+    }
+
+    private fun extractJsonObject(rawText: String): String? {
+        var text = rawText.trim()
+        if (text.startsWith("```")) {
+            text = text
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .trim()
+            val closingFence = text.lastIndexOf("```")
+            if (closingFence >= 0) {
+                text = text.substring(0, closingFence).trim()
+            }
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start == -1 || end <= start) return null
+        return text.substring(start, end + 1)
+    }
+}

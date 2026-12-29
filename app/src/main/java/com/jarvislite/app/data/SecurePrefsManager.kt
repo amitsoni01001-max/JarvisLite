@@ -1,0 +1,117 @@
+package com.jarvislite.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import java.io.IOException
+import java.security.GeneralSecurityException
+
+/**
+ * Manages persisted user settings using EncryptedSharedPreferences backed by Android Keystore.
+ * Falls back cleanly to MODE_PRIVATE SharedPreferences only if hardware/software Keystore
+ * initialization fails after clearing a corrupted encrypted store.
+ *
+ * No API key is ever hardcoded in source code.
+ */
+class SecurePrefsManager(context: Context) {
+
+    private val appContext = context.applicationContext
+    private var prefs: SharedPreferences
+    var isEncrypted: Boolean = true
+        private set
+    var storageModeLabel: String = "EncryptedSharedPreferences (AES-256)"
+        private set
+
+    init {
+        prefs = initPreferences()
+    }
+
+    private fun initPreferences(): SharedPreferences {
+        try {
+            return createEncryptedPrefs()
+        } catch (_: GeneralSecurityException) {
+            clearEncryptedPrefsFile()
+        } catch (_: IOException) {
+            clearEncryptedPrefsFile()
+        }
+
+        return try {
+            createEncryptedPrefs()
+        } catch (e: Exception) {
+            isEncrypted = false
+            storageModeLabel = "Private SharedPreferences (Keystore fallback: ${e.javaClass.simpleName})"
+            appContext.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+        }
+    }
+
+    private fun createEncryptedPrefs(): SharedPreferences {
+        val masterKey = MasterKey.Builder(appContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
+            appContext,
+            ENCRYPTED_PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    private fun clearEncryptedPrefsFile() {
+        runCatching {
+            appContext.deleteSharedPreferences(ENCRYPTED_PREFS_NAME)
+        }
+    }
+
+    fun getApiKey(): String {
+        return prefs.getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
+    }
+
+    fun setApiKey(apiKey: String) {
+        prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
+    }
+
+    fun clearApiKey() {
+        prefs.edit().remove(KEY_GEMINI_API_KEY).apply()
+    }
+
+    fun getModelName(): String {
+        val saved = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_MODEL).orEmpty().trim()
+        return saved.ifEmpty { DEFAULT_MODEL }
+    }
+
+    fun setModelName(modelName: String) {
+        val cleaned = modelName.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
+        prefs.edit().putString(KEY_GEMINI_MODEL, cleaned).apply()
+    }
+
+    fun getSpeechLocale(): String {
+        val saved = prefs.getString(KEY_SPEECH_LOCALE, DEFAULT_SPEECH_LOCALE).orEmpty().trim()
+        return saved.ifEmpty { DEFAULT_SPEECH_LOCALE }
+    }
+
+    fun setSpeechLocale(localeTag: String) {
+        prefs.edit().putString(KEY_SPEECH_LOCALE, localeTag.trim()).apply()
+    }
+
+    fun isConfirmAllActionsEnabled(): Boolean {
+        return prefs.getBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
+    }
+
+    fun setConfirmAllActionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CONFIRM_ALL_ACTIONS, enabled).apply()
+    }
+
+    companion object {
+        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_SPEECH_LOCALE = "hi-IN"
+        private const val ENCRYPTED_PREFS_NAME = "jarvislite_secure_prefs"
+        private const val FALLBACK_PREFS_NAME = "jarvislite_private_prefs"
+
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_GEMINI_MODEL = "gemini_model_name"
+        private const val KEY_SPEECH_LOCALE = "speech_locale"
+        private const val KEY_CONFIRM_ALL_ACTIONS = "confirm_all_actions"
+    }
+}
