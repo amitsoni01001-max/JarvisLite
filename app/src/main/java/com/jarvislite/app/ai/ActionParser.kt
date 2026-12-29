@@ -125,6 +125,7 @@ object ActionParser {
         val target = json.optString("target", "").trim()
         val spokenReply = json.optString("spoken_reply", "").trim()
             .ifEmpty { "Okay, done." }
+        val transcript = json.optString("transcript", "").trim()
 
         val actionType = ActionType.fromWireName(rawAction)
         val prettyJson = try {
@@ -139,7 +140,8 @@ object ActionParser {
                 rawActionName = rawAction,
                 target = target,
                 spokenReply = spokenReply,
-                rawJson = prettyJson
+                rawJson = prettyJson,
+                transcript = transcript
             )
         )
     }

@@ -117,9 +117,19 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putBoolean(KEY_TTS_MUTED, muted).apply()
     }
 
+    fun getVoiceCaptureMode(): String {
+        val saved = prefs.getString(KEY_VOICE_CAPTURE_MODE, DEFAULT_VOICE_MODE).orEmpty().trim()
+        return saved.ifEmpty { DEFAULT_VOICE_MODE }
+    }
+
+    fun setVoiceCaptureMode(modeId: String) {
+        prefs.edit().putString(KEY_VOICE_CAPTURE_MODE, modeId.trim()).apply()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-2.5-flash"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
+        const val DEFAULT_VOICE_MODE = "auto"
         private const val ENCRYPTED_PREFS_NAME = "jarvislite_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "jarvislite_private_prefs"
 
@@ -130,5 +140,6 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_FAST_LOCAL_MODE = "fast_local_mode"
         private const val KEY_HANDS_FREE_MODE = "hands_free_mode"
         private const val KEY_TTS_MUTED = "tts_muted"
+        private const val KEY_VOICE_CAPTURE_MODE = "voice_capture_mode"
     }
 }

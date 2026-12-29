@@ -1,12 +1,14 @@
 package com.jarvislite.app
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
@@ -29,8 +31,15 @@ import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.overlay.JarvisOverlayService
 import com.jarvislite.app.ui.screens.HomeScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
+import com.jarvislite.app.ui.screens.UserGuideScreen
 import com.jarvislite.app.ui.theme.JarvisLiteTheme
 import com.jarvislite.app.viewmodel.AssistantViewModel
+
+private enum class AppRoute {
+    HOME,
+    SETTINGS,
+    GUIDE
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -43,20 +52,18 @@ class MainActivity : ComponentActivity() {
             JarvisLiteTheme {
                 val assistantViewModel: AssistantViewModel = viewModel()
                 val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
-                var showSettings by rememberSaveable { mutableStateOf(false) }
+                var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
+                var pendingAutoStartOverlay by rememberSaveable { mutableStateOf(false) }
 
                 val micPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     assistantViewModel.refreshSystemStatuses()
-                    if (granted) {
-                        assistantViewModel.logUiMessage(LogLevel.INFO, "Microphone permission granted.")
-                    } else {
-                        assistantViewModel.logUiMessage(
-                            LogLevel.ERROR,
-                            "Microphone permission denied. Tap Mic badge to enable in Settings."
-                        )
-                    }
+                    assistantViewModel.logUiMessage(
+                        if (granted) LogLevel.INFO else LogLevel.ERROR,
+                        if (granted) "Microphone permission granted."
+                        else "Microphone permission denied. Tap Mic badge to enable in Settings."
+                    )
                 }
 
                 val contactsPermissionLauncher = rememberLauncherForActivityResult(
@@ -72,21 +79,12 @@ class MainActivity : ComponentActivity() {
 
                 val notificationsPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
-                ) { granted ->
-                    if (granted && Settings.canDrawOverlays(this@MainActivity)) {
+                ) { _ ->
+                    if (Settings.canDrawOverlays(this@MainActivity)) {
                         startOverlayService(assistantViewModel)
-                    } else {
-                        assistantViewModel.logUiMessage(
-                            LogLevel.INFO,
-                            "Notification permission updated; starting Floating Orb."
-                        )
-                        if (Settings.canDrawOverlays(this@MainActivity)) {
-                            startOverlayService(assistantViewModel)
-                        }
                     }
                 }
 
-                // Native Google Voice Sheet fallback (works reliably even on strict OEM ROMs)
                 val systemVoiceLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult()
                 ) { result ->
@@ -103,11 +101,13 @@ class MainActivity : ComponentActivity() {
 
                 val requestOverlayToggle: () -> Unit = {
                     if (uiState.isOverlayRunning) {
+                        pendingAutoStartOverlay = false
                         stopOverlayService(assistantViewModel)
                     } else if (!Settings.canDrawOverlays(this@MainActivity)) {
+                        pendingAutoStartOverlay = true
                         assistantViewModel.logUiMessage(
                             LogLevel.INFO,
-                            "Grant 'Display over other apps' permission to launch Floating Jarvis Orb."
+                            "Grant 'Display over other apps' permission — Floating Orb will auto-start when you return."
                         )
                         openOverlayPermissionSettings()
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -141,13 +141,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Refresh all permissions/statuses and track UI visibility for overlay confirmation card
                 DisposableEffect(this) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_RESUME -> {
                                 assistantViewModel.setUiInForeground(true)
                                 assistantViewModel.refreshSystemStatuses()
+                                // Auto-start Floating Orb immediately after returning from overlay permission screen!
+                                if (pendingAutoStartOverlay && Settings.canDrawOverlays(this@MainActivity)) {
+                                    pendingAutoStartOverlay = false
+                                    startOverlayService(assistantViewModel)
+                                }
                             }
                             Lifecycle.Event.ON_PAUSE -> {
                                 assistantViewModel.setUiInForeground(false)
@@ -162,59 +166,88 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = showSettings) {
-                    assistantViewModel.resetApiTestResult()
-                    showSettings = false
+                BackHandler(enabled = currentRoute != AppRoute.HOME) {
+                    if (currentRoute == AppRoute.SETTINGS) {
+                        assistantViewModel.resetApiTestResult()
+                    }
+                    currentRoute = AppRoute.HOME
                 }
 
-                if (showSettings) {
-                    SettingsScreen(
-                        uiState = uiState,
-                        onNavigateBack = { showSettings = false },
-                        onSaveSettings = { key, model, confirmAll ->
-                            assistantViewModel.saveSettings(key, model, confirmAll)
-                        },
-                        onClearApiKey = { assistantViewModel.clearApiKey() },
-                        onTestConnection = { key, model ->
-                            assistantViewModel.testApiConnection(key, model)
-                        },
-                        onResetTestResult = { assistantViewModel.resetApiTestResult() },
-                        onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
-                        onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
-                        onToggleOverlay = requestOverlayToggle,
-                        onClearConversationMemory = { assistantViewModel.clearConversationHistory() }
-                    )
-                } else {
-                    HomeScreen(
-                        uiState = uiState,
-                        onOpenSettings = { showSettings = true },
-                        onToggleOverlay = requestOverlayToggle,
-                        onMicBadgeClick = {
-                            if (uiState.micPermissionGranted) openAppSettings()
-                            else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        },
-                        onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                        onRequestContactsPermission = {
-                            if (uiState.contactsPermissionGranted) openAppSettings()
-                            else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        },
-                        onRequestMicPermission = {
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        },
-                        onOpenGoogleMicPopup = launchGoogleMicPopup,
-                        onLocaleSelected = { assistantViewModel.onLocaleChange(it) },
-                        onToggleHandsFree = { assistantViewModel.toggleHandsFreeMode(it) },
-                        onToggleListening = { assistantViewModel.toggleVoiceListening() },
-                        onToggleMute = { assistantViewModel.toggleMute() },
-                        onReplayReply = { assistantViewModel.replayLatestReply() },
-                        onTextInputChange = { assistantViewModel.onTextInputChange(it) },
-                        onSubmitText = { assistantViewModel.submitTextCommand() },
-                        onRunQuickCommand = { assistantViewModel.runQuickCommand(it) },
-                        onKillSwitchClick = { assistantViewModel.triggerEmergencyKillSwitch() },
-                        onClearLogs = { assistantViewModel.clearLogs() },
-                        onConfirmPendingAction = { assistantViewModel.confirmPendingAction() },
-                        onDismissPendingAction = { assistantViewModel.dismissPendingAction() }
-                    )
+                when (currentRoute) {
+                    AppRoute.GUIDE -> {
+                        UserGuideScreen(
+                            uiState = uiState,
+                            onNavigateBack = { currentRoute = AppRoute.HOME },
+                            onRequestMicPermission = {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onOpenSettings = { currentRoute = AppRoute.SETTINGS },
+                            onToggleOverlay = requestOverlayToggle,
+                            onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
+                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                            onTryCommand = { cmd ->
+                                currentRoute = AppRoute.HOME
+                                assistantViewModel.runQuickCommand(cmd)
+                            }
+                        )
+                    }
+
+                    AppRoute.SETTINGS -> {
+                        SettingsScreen(
+                            uiState = uiState,
+                            onNavigateBack = { currentRoute = AppRoute.HOME },
+                            onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                            onSaveSettings = { key, model, confirmAll ->
+                                assistantViewModel.saveSettings(key, model, confirmAll)
+                            },
+                            onClearApiKey = { assistantViewModel.clearApiKey() },
+                            onTestConnection = { key, model ->
+                                assistantViewModel.testApiConnection(key, model)
+                            },
+                            onResetTestResult = { assistantViewModel.resetApiTestResult() },
+                            onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
+                            onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
+                            onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
+                            onToggleOverlay = requestOverlayToggle,
+                            onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
+                            onClearConversationMemory = { assistantViewModel.clearConversationHistory() }
+                        )
+                    }
+
+                    AppRoute.HOME -> {
+                        HomeScreen(
+                            uiState = uiState,
+                            onOpenSettings = { currentRoute = AppRoute.SETTINGS },
+                            onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                            onToggleOverlay = requestOverlayToggle,
+                            onMicBadgeClick = {
+                                if (uiState.micPermissionGranted) openAppSettings()
+                                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                            onRequestBatteryOptimization = { requestIgnoreBatteryOptimizations(assistantViewModel) },
+                            onRequestContactsPermission = {
+                                if (uiState.contactsPermissionGranted) openAppSettings()
+                                else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            },
+                            onRequestMicPermission = {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onOpenGoogleMicPopup = launchGoogleMicPopup,
+                            onLocaleSelected = { assistantViewModel.onLocaleChange(it) },
+                            onToggleHandsFree = { assistantViewModel.toggleHandsFreeMode(it) },
+                            onToggleListening = { assistantViewModel.toggleVoiceListening() },
+                            onToggleMute = { assistantViewModel.toggleMute() },
+                            onReplayReply = { assistantViewModel.replayLatestReply() },
+                            onTextInputChange = { assistantViewModel.onTextInputChange(it) },
+                            onSubmitText = { assistantViewModel.submitTextCommand() },
+                            onRunQuickCommand = { assistantViewModel.runQuickCommand(it) },
+                            onKillSwitchClick = { assistantViewModel.triggerEmergencyKillSwitch() },
+                            onClearLogs = { assistantViewModel.clearLogs() },
+                            onConfirmPendingAction = { assistantViewModel.confirmPendingAction() },
+                            onDismissPendingAction = { assistantViewModel.dismissPendingAction() }
+                        )
+                    }
                 }
             }
         }
@@ -237,6 +270,30 @@ class MainActivity : ComponentActivity() {
             stopService(Intent(this, JarvisOverlayService::class.java))
         }
         viewModel.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb stopped.")
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations(viewModel: AssistantViewModel) {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm?.isIgnoringBatteryOptimizations(packageName) == true) {
+            viewModel.logUiMessage(LogLevel.INFO, "Unrestricted background is already enabled.")
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            return
+        }
+
+        val directIntent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName")
+        )
+        runCatching {
+            startActivity(directIntent)
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
     }
 
     private fun openAppSettings() {

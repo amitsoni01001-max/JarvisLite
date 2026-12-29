@@ -18,11 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ApiTestResult
+import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.safety.SensitiveAppBlocklist
 import com.jarvislite.app.ui.theme.BackgroundLight
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
@@ -82,13 +85,16 @@ import com.jarvislite.app.ui.theme.TextSecondary
 fun SettingsScreen(
     uiState: AssistantUiState,
     onNavigateBack: () -> Unit,
+    onOpenGuide: () -> Unit,
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
     onTestConnection: (apiKey: String, modelName: String) -> Unit,
     onResetTestResult: () -> Unit,
+    onVoiceModeSelected: (VoiceCaptureMode) -> Unit,
     onToggleFastLocalMode: (Boolean) -> Unit,
     onToggleHandsFreeMode: (Boolean) -> Unit,
     onToggleOverlay: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
     onClearConversationMemory: () -> Unit
 ) {
     var apiKeyInput by rememberSaveable(uiState.savedApiKey) { mutableStateOf(uiState.savedApiKey) }
@@ -127,6 +133,18 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary
                     )
+                },
+                actions = {
+                    TextButton(onClick = onOpenGuide) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = PrimaryCobalt,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Guide", color = PrimaryCobalt, fontSize = 12.sp)
+                    }
                 }
             )
         }
@@ -139,7 +157,7 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Voice & Brain Preferences Card (v2.0)
+            // Voice & Brain Preferences Card (v3.0)
             Surface(
                 color = SurfaceLight,
                 shape = RoundedCornerShape(16.dp),
@@ -159,11 +177,40 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Voice & Brain Preferences",
+                            text = "Voice & Background Engine",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
                     }
+
+                    Text(
+                        text = "Voice Recognition Engine",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        VoiceCaptureMode.entries.forEach { mode ->
+                            val shortLabel = when (mode) {
+                                VoiceCaptureMode.AUTO -> "Auto (Recommended)"
+                                VoiceCaptureMode.GEMINI_AUDIO -> "Gemini Direct Audio"
+                                VoiceCaptureMode.ANDROID_SPEECH -> "Android Speech"
+                            }
+                            FilterChip(
+                                selected = uiState.voiceCaptureMode == mode,
+                                onClick = { onVoiceModeSelected(mode) },
+                                label = { Text(shortLabel, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Gemini Direct Audio records 16kHz WAV via AudioRecord — works best for Hindi/Hinglish and inside the background Floating Orb once an API key is saved.",
+                        fontSize = 11.sp,
+                        color = TextSecondary
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -178,7 +225,7 @@ fun SettingsScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Execute common Hindi/Hinglish commands (<20ms) on-device before calling Gemini.",
+                                text = "Execute typed/Android-speech commands (<20ms) before calling Gemini.",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
@@ -203,7 +250,7 @@ fun SettingsScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "After conversational replies, automatically listen again for follow-up questions.",
+                                text = "After conversational replies, automatically listen again.",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
@@ -216,6 +263,28 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider(color = OutlineLight.copy(alpha = 0.5f))
+
+                    OutlinedButton(
+                        onClick = onRequestBatteryExemption,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = if (uiState.batteryOptimizationIgnored) StatusActiveGreen else StatusWarningAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (uiState.batteryOptimizationIgnored) {
+                                "Unrestricted Background Enabled ✓"
+                            } else {
+                                "Allow Unrestricted Background (Battery)"
+                            },
+                            fontSize = 12.sp
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -345,7 +414,7 @@ fun SettingsScreen(
                         singleLine = true,
                         supportingText = {
                             Text(
-                                text = "Update model anytime without rebuilding the APK. (thinkingBudget=0 auto-applied on 2.5 Flash for speed.)",
+                                text = "Update model anytime without rebuilding the APK. (thinkingBudget=0 auto-applied on 2.5 Flash.)",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )

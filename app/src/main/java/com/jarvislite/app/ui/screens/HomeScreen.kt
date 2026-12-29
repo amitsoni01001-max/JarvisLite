@@ -1,9 +1,12 @@
 package com.jarvislite.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +30,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -56,7 +61,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -70,6 +79,11 @@ import com.jarvislite.app.ui.components.JarvisVoiceOrb
 import com.jarvislite.app.ui.components.SensitiveActionDialog
 import com.jarvislite.app.ui.components.StatusBadgesRow
 import com.jarvislite.app.ui.theme.BackgroundLight
+import com.jarvislite.app.ui.theme.JarvisCyan
+import com.jarvislite.app.ui.theme.JarvisDeepCore
+import com.jarvislite.app.ui.theme.JarvisElectricBlue
+import com.jarvislite.app.ui.theme.JarvisHeroBorder
+import com.jarvislite.app.ui.theme.JarvisHeroTint
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
 import com.jarvislite.app.ui.theme.OutlineLight
 import com.jarvislite.app.ui.theme.PrimaryCobalt
@@ -88,9 +102,11 @@ import com.jarvislite.app.ui.theme.TextSecondary
 fun HomeScreen(
     uiState: AssistantUiState,
     onOpenSettings: () -> Unit,
+    onOpenGuide: () -> Unit,
     onToggleOverlay: () -> Unit,
     onMicBadgeClick: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
     onRequestContactsPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenGoogleMicPopup: () -> Unit,
@@ -127,20 +143,51 @@ fun HomeScreen(
                 ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(modifier = Modifier.size(26.dp)) {
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val outerR = size.minDimension * 0.46f
+                            val coreR = size.minDimension * 0.27f
+                            drawCircle(
+                                color = JarvisCyan.copy(alpha = 0.22f),
+                                radius = outerR,
+                                center = center
+                            )
+                            drawCircle(
+                                color = JarvisElectricBlue.copy(alpha = 0.65f),
+                                radius = outerR - 1.5.dp.toPx(),
+                                center = center,
+                                style = Stroke(width = 1.6.dp.toPx())
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White, JarvisCyan, JarvisElectricBlue, JarvisDeepCore),
+                                    center = Offset(center.x - coreR * 0.28f, center.y - coreR * 0.28f),
+                                    radius = coreR * 1.4f
+                                ),
+                                radius = coreR,
+                                center = center
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "JarvisLite",
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             color = if (uiState.fastLocalMode) StatusActiveGreenBg else PrimaryCobaltContainer,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                (if (uiState.fastLocalMode) StatusActiveGreen else PrimaryCobalt).copy(alpha = 0.28f)
+                            )
                         ) {
                             Text(
-                                text = if (uiState.fastLocalMode) "v2 · Fast" else uiState.modelName,
+                                text = "v3.0",
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = if (uiState.fastLocalMode) StatusActiveGreen else PrimaryCobalt,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -154,7 +201,7 @@ fun HomeScreen(
                         color = if (uiState.isOverlayRunning) StatusActiveGreenBg else PrimaryCobaltContainer,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .padding(end = 4.dp)
+                            .padding(end = 2.dp)
                             .clickable { onToggleOverlay() }
                     ) {
                         Row(
@@ -176,6 +223,13 @@ fun HomeScreen(
                             )
                         }
                     }
+                    IconButton(onClick = onOpenGuide) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "Open User Guide",
+                            tint = PrimaryCobalt
+                        )
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
@@ -192,7 +246,6 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Spacious scrollable main stage (never squished on small screens or with keyboard)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -206,16 +259,17 @@ fun HomeScreen(
                     accessibilityEnabledWaitingBind = uiState.accessibilityEnabledInSettings && !uiState.accessibilityServiceConnected,
                     overlayRunning = uiState.isOverlayRunning,
                     overlayGranted = uiState.overlayPermissionGranted,
+                    batteryOptimizationIgnored = uiState.batteryOptimizationIgnored,
                     contactsGranted = uiState.contactsPermissionGranted,
                     sensitiveAppActive = uiState.sensitiveAppActive,
                     foregroundPackage = uiState.foregroundPackage,
                     onMicClick = onMicBadgeClick,
                     onAccessibilityClick = onOpenAccessibilitySettings,
                     onOverlayClick = onToggleOverlay,
+                    onBatteryClick = onRequestBatteryOptimization,
                     onContactsClick = onRequestContactsPermission
                 )
 
-                // Helpful prompt when API key is missing (local fast commands still work!)
                 if (!uiState.apiKeyConfigured) {
                     Surface(
                         color = StatusWarningAmberBg,
@@ -237,7 +291,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Local commands ready! Tap here to add Gemini key for full AI chat.",
+                                text = "Add Gemini key in Settings to unlock Gemini Direct Audio & AI chat.",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = StatusWarningAmber
@@ -246,7 +300,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Suggest Google Voice Popup fallback if inline recognizer hit an OEM/client error
                 if (uiState.suggestSystemVoicePopup) {
                     Surface(
                         color = PrimaryCobaltContainer,
@@ -267,7 +320,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Inline mic had an error — tap here to use reliable Google Mic popup.",
+                                text = "Voice engine error — tap here for Google Mic popup (or check Guide).",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = PrimaryCobalt
@@ -276,13 +329,14 @@ fun HomeScreen(
                     }
                 }
 
-                // Hero Animated Jarvis Voice Orb
                 JarvisVoiceOrb(
                     isListening = uiState.isListening,
+                    isHearingSpeech = uiState.isHearingSpeech,
                     isProcessing = uiState.isProcessing,
                     micGranted = uiState.micPermissionGranted,
                     voiceRmsLevel = uiState.voiceRmsLevel,
                     partialTranscript = uiState.partialTranscript,
+                    activeEngineLabel = uiState.activeVoiceEngineLabel,
                     selectedLocale = uiState.selectedLocale,
                     handsFreeMode = uiState.handsFreeMode,
                     onLocaleSelected = onLocaleSelected,
@@ -292,7 +346,6 @@ fun HomeScreen(
                     onOpenGoogleMicPopup = onOpenGoogleMicPopup
                 )
 
-                // Conversation card showing latest You -> Jarvis turn + replay/mute controls
                 ConversationSummaryCard(
                     userText = uiState.latestUserText,
                     replyText = uiState.latestAssistantReply,
@@ -302,38 +355,23 @@ fun HomeScreen(
                     onReplay = onReplayReply
                 )
 
-                // 1-Tap Quick Action Chips for instant testing
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QuickChip("Torch On", Icons.Rounded.FlashlightOn) {
-                        onRunQuickCommand("torch on")
-                    }
-                    QuickChip("YouTube", Icons.Rounded.PlayCircle) {
-                        onRunQuickCommand("open youtube")
-                    }
-                    QuickChip("Play Arijit", Icons.Rounded.MusicNote) {
-                        onRunQuickCommand("play Arijit Singh on youtube")
-                    }
-                    QuickChip("5m Timer", Icons.Rounded.Timer) {
-                        onRunQuickCommand("5 minute timer")
-                    }
-                    QuickChip("7am Alarm", Icons.Rounded.Alarm) {
-                        onRunQuickCommand("set alarm for 7 am")
-                    }
-                    QuickChip("Battery", Icons.Rounded.BatteryChargingFull) {
-                        onRunQuickCommand("battery kitni hai")
-                    }
-                    QuickChip("Wi-Fi", Icons.Rounded.Wifi) {
-                        onRunQuickCommand("wifi settings open")
-                    }
+                    QuickChip("Guide", Icons.Rounded.Info) { onOpenGuide() }
+                    QuickChip("Torch On", Icons.Rounded.FlashlightOn) { onRunQuickCommand("torch on") }
+                    QuickChip("YouTube", Icons.Rounded.PlayCircle) { onRunQuickCommand("open youtube") }
+                    QuickChip("Play Arijit", Icons.Rounded.MusicNote) { onRunQuickCommand("play Arijit Singh on youtube") }
+                    QuickChip("5m Timer", Icons.Rounded.Timer) { onRunQuickCommand("5 minute timer") }
+                    QuickChip("7am Alarm", Icons.Rounded.Alarm) { onRunQuickCommand("set alarm for 7 am") }
+                    QuickChip("Battery", Icons.Rounded.BatteryChargingFull) { onRunQuickCommand("battery kitni hai") }
+                    QuickChip("Wi-Fi", Icons.Rounded.Wifi) { onRunQuickCommand("wifi settings open") }
                 }
             }
 
-            // Pinned Bottom Controls: Command Input + Kill Switch + Expandable Debug Console
             Surface(
                 color = SurfaceLight,
                 shadowElevation = 4.dp,
@@ -391,7 +429,6 @@ fun HomeScreen(
                             )
                         }
 
-                        // Compact always-accessible Emergency Stop / Kill Switch
                         FilledIconButton(
                             onClick = onKillSwitchClick,
                             shape = RoundedCornerShape(12.dp),
@@ -432,33 +469,65 @@ private fun ConversationSummaryCard(
 ) {
     Surface(
         color = SurfaceLight,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, JarvisHeroBorder.copy(alpha = 0.85f)),
+        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (actionSummary.isNotBlank()) "JARVIS · $actionSummary" else "JARVIS ASSISTANT",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = PrimaryCobalt,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
-                )
-                Row {
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(JarvisCyan, JarvisElectricBlue)
+                                )
+                            )
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "JARVIS",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
+                        color = PrimaryCobalt
+                    )
+                    if (actionSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = PrimaryCobaltContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = actionSummary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PrimaryCobalt,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (replyText.isNotBlank()) {
                         IconButton(
                             onClick = onReplay,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Replay,
@@ -470,7 +539,7 @@ private fun ConversationSummaryCard(
                     }
                     IconButton(
                         onClick = onToggleMute,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
                             imageVector = if (isMuted) {
@@ -487,33 +556,96 @@ private fun ConversationSummaryCard(
             }
 
             if (userText.isBlank() && replyText.isBlank()) {
-                Text(
-                    text = "Try saying: \"YouTube kholo\", \"Torch on\", \"Play Kesariya on YouTube\", or \"5 minute timer\".",
-                    fontSize = 12.5.sp,
-                    color = TextSecondary
-                )
+                Surface(
+                    color = JarvisHeroTint,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Tap the glowing Orb to speak, or tap the Info icon (top right) for the Hinglish/English User Guide & 5-step setup.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+                    )
+                }
             } else {
                 if (userText.isNotBlank()) {
-                    Surface(
-                        color = SurfaceVariantLight,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Text(
-                            text = "You: $userText",
-                            fontSize = 12.sp,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
+                        Surface(
+                            color = SurfaceVariantLight,
+                            shape = RoundedCornerShape(
+                                topStart = 14.dp,
+                                topEnd = 4.dp,
+                                bottomEnd = 14.dp,
+                                bottomStart = 14.dp
+                            ),
+                            border = BorderStroke(1.dp, OutlineLight.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = "YOU",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.5.sp,
+                                    color = TextSecondary
+                                )
+                                Text(
+                                    text = userText,
+                                    fontSize = 12.5.sp,
+                                    color = TextPrimary,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
                 if (replyText.isNotBlank()) {
-                    Text(
-                        text = replyText,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
+                    Surface(
+                        color = JarvisHeroTint,
+                        shape = RoundedCornerShape(
+                            topStart = 4.dp,
+                            topEnd = 14.dp,
+                            bottomEnd = 14.dp,
+                            bottomStart = 14.dp
+                        ),
+                        border = BorderStroke(1.dp, JarvisHeroBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(end = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(34.dp)
+                                    .padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(JarvisCyan, JarvisElectricBlue)
+                                        )
+                                    )
+                            )
+                            Text(
+                                text = replyText,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

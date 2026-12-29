@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Mic
@@ -48,12 +49,14 @@ fun StatusBadgesRow(
     accessibilityEnabledWaitingBind: Boolean,
     overlayRunning: Boolean,
     overlayGranted: Boolean,
+    batteryOptimizationIgnored: Boolean,
     contactsGranted: Boolean,
     sensitiveAppActive: Boolean,
     foregroundPackage: String?,
     onMicClick: () -> Unit,
     onAccessibilityClick: () -> Unit,
     onOverlayClick: () -> Unit,
+    onBatteryClick: () -> Unit,
     onContactsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -89,6 +92,12 @@ fun StatusBadgesRow(
                 active = overlayRunning,
                 icon = Icons.Rounded.BubbleChart,
                 onClick = onOverlayClick
+            )
+            CompactStatusPill(
+                label = if (batteryOptimizationIgnored) "BG OK" else "Battery Limit",
+                active = batteryOptimizationIgnored,
+                icon = Icons.Rounded.BatteryChargingFull,
+                onClick = onBatteryClick
             )
             CompactStatusPill(
                 label = if (contactsGranted) "Contacts" else "No Contacts",

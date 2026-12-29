@@ -6,6 +6,7 @@ import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.core.JarvisEngine
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.model.SpeechLocaleOption
+import com.jarvislite.app.model.VoiceCaptureMode
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -24,6 +25,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun onTextInputChange(value: String) = engine.onTextInputChange(value)
 
     fun onLocaleChange(locale: SpeechLocaleOption) = engine.onLocaleChange(locale)
+
+    fun setVoiceCaptureMode(mode: VoiceCaptureMode) = engine.setVoiceCaptureMode(mode)
 
     fun toggleFastLocalMode(enabled: Boolean) = engine.toggleFastLocalMode(enabled)
 

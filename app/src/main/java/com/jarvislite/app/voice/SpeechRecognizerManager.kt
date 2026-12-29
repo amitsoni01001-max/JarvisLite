@@ -1,11 +1,15 @@
 package com.jarvislite.app.voice
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.concurrent.atomic.AtomicLong
@@ -13,14 +17,13 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Main-thread-safe Android SpeechRecognizer wrapper supporting hi-IN and en-IN.
  *
- * CRITICAL FIX (v2.0):
- * - Never calls cancel() immediately before startListening() (causes ERROR_CLIENT /
- *   ERROR_RECOGNIZER_BUSY on real Android phones).
- * - Creates a fresh SpeechRecognizer per session and uses sessionId gating so stale
- *   callbacks from previous sessions are cleanly ignored.
- * - Destroys the recognizer after onResults/onError so the next tap always starts cleanly.
- * - Reports shouldOfferSystemPopup=true on OEM/client errors so the user can 1-tap fall
- *   back to Android's native Google Voice Sheet popup.
+ * v3.0 FIXES:
+ * - Queries installed RecognitionService providers and prefers Google Speech Services
+ *   (`com.google.android.tts` or `com.google.android.googlequicksearchbox`), avoiding
+ *   buggy Android System Intelligence (`com.google.android.as`) whenever another exists.
+ * - Removes premature silence extras that cut off Hindi/Hinglish commands on Android 12–14.
+ * - Adds a 4.5-second readiness watchdog so a hung recognizer never freezes the Orb.
+ * - Never calls cancel() immediately before startListening().
  */
 class SpeechRecognizerManager(
     context: Context,
@@ -28,48 +31,71 @@ class SpeechRecognizerManager(
     private val onRmsChanged: (Float) -> Unit,
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
-    private val onError: (message: String, shouldOfferSystemPopup: Boolean) -> Unit
+    private val onError: (message: String, shouldOfferSystemPopup: Boolean) -> Unit,
+    private val onDiagnostic: (String) -> Unit = {}
 ) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionCounter = AtomicLong(0L)
     private var speechRecognizer: SpeechRecognizer? = null
+    private var watchdogRunnable: Runnable? = null
 
     fun startListening(localeTag: String) {
         runOnMain {
             val mySessionId = sessionCounter.incrementAndGet()
+            cancelWatchdog()
             destroyCurrentRecognizer()
 
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
                 onListeningChanged(false)
                 onRmsChanged(0f)
                 onError(
-                    "Inline SpeechRecognizer unavailable on this device. Tap Google Mic popup below.",
+                    "Android SpeechRecognizer unavailable. Use Gemini Direct Audio or Google Mic popup.",
                     true
                 )
                 return@runOnMain
             }
 
+            val chosenService = selectPreferredRecognitionService()
+            onDiagnostic(
+                if (chosenService != null) {
+                    "Android Speech service: ${chosenService.flattenToShortString()}"
+                } else {
+                    "Android Speech service: system default"
+                }
+            )
+
             val recognizer = try {
-                SpeechRecognizer.createSpeechRecognizer(appContext)
+                if (chosenService != null) {
+                    SpeechRecognizer.createSpeechRecognizer(appContext, chosenService)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(appContext)
+                }
             } catch (e: Exception) {
-                onListeningChanged(false)
-                onRmsChanged(0f)
-                onError(
-                    "Could not create SpeechRecognizer: ${e.message ?: e.javaClass.simpleName}",
-                    true
-                )
-                return@runOnMain
+                runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
+                    ?: run {
+                        onListeningChanged(false)
+                        onRmsChanged(0f)
+                        onError(
+                            "Could not create SpeechRecognizer: ${e.message ?: e.javaClass.simpleName}",
+                            true
+                        )
+                        return@runOnMain
+                    }
             }
 
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (mySessionId != sessionCounter.get()) return
+                    cancelWatchdog()
                     onListeningChanged(true)
                 }
 
-                override fun onBeginningOfSpeech() = Unit
+                override fun onBeginningOfSpeech() {
+                    if (mySessionId != sessionCounter.get()) return
+                    cancelWatchdog()
+                }
 
                 override fun onRmsChanged(rmsdB: Float) {
                     if (mySessionId != sessionCounter.get()) return
@@ -87,6 +113,7 @@ class SpeechRecognizerManager(
 
                 override fun onError(error: Int) {
                     if (mySessionId != sessionCounter.get()) return
+                    cancelWatchdog()
                     onRmsChanged(0f)
                     onListeningChanged(false)
                     destroyCurrentRecognizer()
@@ -96,6 +123,7 @@ class SpeechRecognizerManager(
 
                 override fun onResults(results: Bundle?) {
                     if (mySessionId != sessionCounter.get()) return
+                    cancelWatchdog()
                     onRmsChanged(0f)
                     onListeningChanged(false)
                     destroyCurrentRecognizer()
@@ -104,7 +132,7 @@ class SpeechRecognizerManager(
                     if (best.isNotEmpty()) {
                         onFinalResult(best)
                     } else {
-                        onError("No speech text returned. Try speaking clearly or use Google Mic.", false)
+                        onError("No speech text returned. Try speaking clearly or use Gemini Audio.", false)
                     }
                 }
 
@@ -135,17 +163,27 @@ class SpeechRecognizerManager(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(
-                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    1200L
+            }
+
+            // 4.5-second watchdog: recover cleanly if the OEM speech service hangs before onReadyForSpeech.
+            val watchdog = Runnable {
+                if (mySessionId != sessionCounter.get()) return@Runnable
+                destroyCurrentRecognizer()
+                onRmsChanged(0f)
+                onListeningChanged(false)
+                onError(
+                    "Speech engine did not respond in 4.5s. Switch to Gemini Direct Audio in Settings or tap Google Mic.",
+                    true
                 )
             }
+            watchdogRunnable = watchdog
+            mainHandler.postDelayed(watchdog, READY_WATCHDOG_MS)
 
             try {
                 recognizer.startListening(intent)
                 onListeningChanged(true)
             } catch (e: Exception) {
+                cancelWatchdog()
                 destroyCurrentRecognizer()
                 onListeningChanged(false)
                 onRmsChanged(0f)
@@ -166,6 +204,7 @@ class SpeechRecognizerManager(
     fun cancel() {
         runOnMain {
             sessionCounter.incrementAndGet()
+            cancelWatchdog()
             destroyCurrentRecognizer()
             onRmsChanged(0f)
             onListeningChanged(false)
@@ -174,6 +213,37 @@ class SpeechRecognizerManager(
 
     fun destroy() {
         cancel()
+    }
+
+    private fun selectPreferredRecognitionService(): ComponentName? {
+        val pm = appContext.packageManager
+        val intent = Intent(RecognitionService.SERVICE_INTERFACE)
+        val services = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(intent, 0)
+            }
+        }.getOrNull().orEmpty()
+
+        if (services.isEmpty()) return null
+
+        val components = services.mapNotNull { info ->
+            val si = info.serviceInfo ?: return@mapNotNull null
+            ComponentName(si.packageName, si.name)
+        }
+
+        // Priority: Google Speech Recognition & Synthesis > Google Quick Search > anything non-AiAi
+        components.firstOrNull { it.packageName == "com.google.android.tts" }?.let { return it }
+        components.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }?.let { return it }
+        components.firstOrNull { it.packageName != "com.google.android.as" }?.let { return it }
+        return components.firstOrNull()
+    }
+
+    private fun cancelWatchdog() {
+        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        watchdogRunnable = null
     }
 
     private fun destroyCurrentRecognizer() {
@@ -196,9 +266,9 @@ class SpeechRecognizerManager(
     private fun mapError(errorCode: Int): Pair<String, Boolean> {
         return when (errorCode) {
             SpeechRecognizer.ERROR_AUDIO ->
-                "ERROR_AUDIO: Microphone recording failed. Try Google Mic popup." to true
+                "ERROR_AUDIO: Microphone recording failed. Try Gemini Direct Audio or Google Mic." to true
             SpeechRecognizer.ERROR_CLIENT ->
-                "ERROR_CLIENT: Speech engine reset or busy. Try again or tap Google Mic popup." to true
+                "ERROR_CLIENT: Speech service reset/busy. Use Gemini Direct Audio or Google Mic." to true
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                 "ERROR_INSUFFICIENT_PERMISSIONS: Grant Microphone permission first." to false
             SpeechRecognizer.ERROR_NETWORK ->
@@ -208,13 +278,17 @@ class SpeechRecognizerManager(
             SpeechRecognizer.ERROR_NO_MATCH ->
                 "ERROR_NO_MATCH: Could not understand speech. Try speaking closer to mic." to false
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                "ERROR_RECOGNIZER_BUSY: Recognizer busy. Try Google Mic popup." to true
+                "ERROR_RECOGNIZER_BUSY: Recognizer busy. Use Gemini Direct Audio or Google Mic." to true
             SpeechRecognizer.ERROR_SERVER ->
-                "ERROR_SERVER: Speech server error. Try again or tap Google Mic popup." to true
+                "ERROR_SERVER: Speech server error. Try Gemini Direct Audio or Google Mic." to true
             SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                 "ERROR_SPEECH_TIMEOUT: No speech detected." to false
             else ->
-                "SpeechRecognizer error code: $errorCode. Try Google Mic popup." to true
+                "SpeechRecognizer error code: $errorCode. Try Gemini Direct Audio." to true
         }
+    }
+
+    companion object {
+        private const val READY_WATCHDOG_MS = 4500L
     }
 }

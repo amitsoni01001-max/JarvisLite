@@ -93,4 +93,16 @@ class ActionParserTest {
         assertTrue(message.contains("INVALID_ARGUMENT"))
         assertTrue(message.contains("API key not valid"))
     }
+
+    @Test
+    fun parsesAudioTranscriptField() {
+        val raw = """
+            {"transcript":"YouTube kholo","action":"open_app","target":"YouTube","spoken_reply":"YouTube khol raha hoon."}
+        """.trimIndent()
+        val parsed = ActionParser.parseActionJson(raw)
+        assertTrue(parsed.isSuccess)
+        val action = parsed.getOrThrow()
+        assertEquals("YouTube kholo", action.transcript)
+        assertEquals(ActionType.OPEN_APP, action.action)
+    }
 }

@@ -1,5 +1,6 @@
 package com.jarvislite.app.ai
 
+import android.util.Base64
 import com.jarvislite.app.model.ApiTestResult
 import com.jarvislite.app.model.AssistantAction
 import com.jarvislite.app.model.ChatTurn
@@ -33,16 +34,16 @@ sealed class GeminiCallResult {
 
 /**
  * Fast OkHttp client for the Gemini REST API generateContent endpoint.
+ * - Supports BOTH text commands AND direct multimodal WAV audio commands (`inline_data`).
  * - Uses x-goog-api-key header (never logs key or appends to URL).
  * - Disables thinking tokens (thinkingBudget = 0) on gemini-2.5-flash* for snappy voice latency.
- * - Sends recent conversation turns for natural follow-up answers.
  */
 class GeminiApiClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(18, TimeUnit.SECONDS)
         .build()
 
     fun cancelAll() {
@@ -57,16 +58,6 @@ class GeminiApiClient {
         foregroundPackage: String?,
         recentHistory: List<ChatTurn> = emptyList()
     ): GeminiCallResult = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        val cleanModel = sanitizeModelName(model)
-        if (cleanKey.isEmpty()) {
-            return@withContext GeminiCallResult.Error(
-                httpCode = 0,
-                errorMessage = "Gemini API key is empty. Add it in Settings first.",
-                rawBodySnippet = "",
-                latencyMs = 0L
-            )
-        }
         if (userCommand.isBlank()) {
             return@withContext GeminiCallResult.Error(
                 httpCode = 0,
@@ -75,8 +66,7 @@ class GeminiApiClient {
                 latencyMs = 0L
             )
         }
-
-        val url = buildGenerateContentUrl(cleanModel)
+        val cleanModel = sanitizeModelName(model)
         val contextLine = buildString {
             append("User preferred speech locale: $localeTag\n")
             if (!foregroundPackage.isNullOrBlank()) {
@@ -84,8 +74,69 @@ class GeminiApiClient {
             }
             append("User command: $userCommand")
         }
+        val userParts = JSONArray().put(JSONObject().put("text", contextLine))
+        val payload = buildRequestPayload(cleanModel, userParts, recentHistory, requireTranscript = false)
+        executePayload(apiKey, cleanModel, payload)
+    }
 
-        val payload = buildRequestPayload(cleanModel, contextLine, recentHistory)
+    suspend fun interpretAudioCommand(
+        apiKey: String,
+        model: String,
+        wavBytes: ByteArray,
+        localeTag: String,
+        foregroundPackage: String?,
+        recentHistory: List<ChatTurn> = emptyList()
+    ): GeminiCallResult = withContext(Dispatchers.IO) {
+        if (wavBytes.size <= 44) {
+            return@withContext GeminiCallResult.Error(
+                httpCode = 0,
+                errorMessage = "Recorded audio is empty.",
+                rawBodySnippet = "",
+                latencyMs = 0L
+            )
+        }
+        val cleanModel = sanitizeModelName(model)
+        val base64Audio = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val prompt = buildString {
+            append("Listen to the attached audio command (Hindi, Hinglish, or English).\n")
+            append("User preferred speech locale: $localeTag\n")
+            if (!foregroundPackage.isNullOrBlank()) {
+                append("Active foreground app package: $foregroundPackage\n")
+            }
+            append("1. Transcribe the user's speech verbatim into 'transcript'.\n")
+            append("2. Select the matching 'action' and English/Latin 'target'.\n")
+            append("3. Write a very short friendly 'spoken_reply' matching the user's language.")
+        }
+        val userParts = JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject()
+                        .put("mime_type", "audio/wav")
+                        .put("data", base64Audio)
+                )
+            )
+        val payload = buildRequestPayload(cleanModel, userParts, recentHistory, requireTranscript = true)
+        executePayload(apiKey, cleanModel, payload)
+    }
+
+    private fun executePayload(
+        apiKey: String,
+        cleanModel: String,
+        payload: JSONObject
+    ): GeminiCallResult {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return GeminiCallResult.Error(
+                httpCode = 0,
+                errorMessage = "Gemini API key is empty. Add it in Settings first.",
+                rawBodySnippet = "",
+                latencyMs = 0L
+            )
+        }
+
+        val url = buildGenerateContentUrl(cleanModel)
         val request = Request.Builder()
             .url(url)
             .addHeader("x-goog-api-key", cleanKey)
@@ -94,12 +145,12 @@ class GeminiApiClient {
             .build()
 
         val startMs = System.currentTimeMillis()
-        try {
+        return try {
             client.newCall(request).execute().use { response ->
                 val latency = System.currentTimeMillis() - startMs
                 val bodyString = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext GeminiCallResult.Error(
+                    return@use GeminiCallResult.Error(
                         httpCode = response.code,
                         errorMessage = ActionParser.extractErrorMessage(bodyString, response.code),
                         rawBodySnippet = bodyString.take(300),
@@ -183,8 +234,9 @@ class GeminiApiClient {
 
     private fun buildRequestPayload(
         cleanModel: String,
-        promptText: String,
-        recentHistory: List<ChatTurn>
+        userParts: JSONArray,
+        recentHistory: List<ChatTurn>,
+        requireTranscript: Boolean
     ): JSONObject {
         val systemInstruction = JSONObject().put(
             "parts",
@@ -212,7 +264,7 @@ class GeminiApiClient {
         contents.put(
             JSONObject()
                 .put("role", "user")
-                .put("parts", JSONArray().put(JSONObject().put("text", promptText)))
+                .put("parts", userParts)
         )
 
         val actionEnum = JSONArray()
@@ -240,10 +292,20 @@ class GeminiApiClient {
             .put("target", JSONObject().put("type", "STRING"))
             .put("spoken_reply", JSONObject().put("type", "STRING"))
 
+        val required = JSONArray()
+            .put("action")
+            .put("target")
+            .put("spoken_reply")
+
+        if (requireTranscript) {
+            properties.put("transcript", JSONObject().put("type", "STRING"))
+            required.put("transcript")
+        }
+
         val responseSchema = JSONObject()
             .put("type", "OBJECT")
             .put("properties", properties)
-            .put("required", JSONArray().put("action").put("target").put("spoken_reply"))
+            .put("required", required)
 
         val generationConfig = JSONObject()
             .put("temperature", 0.1)
@@ -251,7 +313,6 @@ class GeminiApiClient {
             .put("responseSchema", responseSchema)
 
         // Speed optimization: disable internal thinking tokens ONLY for Gemini 2.5 Flash models.
-        // Never send thinkingBudget to Gemini 2.5 Pro or Gemini 3/4 models.
         if (cleanModel.startsWith("gemini-2.5-flash", ignoreCase = true)) {
             generationConfig.put(
                 "thinkingConfig",
@@ -270,8 +331,9 @@ class GeminiApiClient {
 
         private const val SYSTEM_PROMPT = """
 You are JarvisLite, a sharp, friendly personal Android voice assistant that understands Hindi (Devanagari), Hinglish, and English commands.
-Return ONLY a strict JSON object with exactly these keys:
+Return ONLY a strict JSON object with these keys:
 {"action": "ACTION_NAME", "target": "value", "spoken_reply": "Short Hindi/Hinglish/English reply"}
+(When audio is attached, also include "transcript": "exact words heard".)
 
 CRITICAL: ALWAYS write "action" and "target" in English/Latin characters even if the user spoke Hindi Devanagari (e.g., "यूट्यूब खोलो" -> target "YouTube", "सुबह 7 बजे अलार्म" -> target "07:00").
 
@@ -288,7 +350,7 @@ Supported actions and exact target formats:
 10. open_settings -> target: one of "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
 11. device_status -> target: "battery" or "time"
 12. screen_action -> target: one of "click_text:<exact visible text>", "scroll_down", "scroll_up", "go_back", "go_home"
-13. none -> target: "" (general Q&A, jokes, greetings, or refused unsafe requests)
+13. none -> target: "" (general Q&A, jokes, greetings, or refused unsafe requests; if audio is silent/unclear, reply politely asking user to repeat)
 
 Safety rules:
 - NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). Decline politely with action "none".

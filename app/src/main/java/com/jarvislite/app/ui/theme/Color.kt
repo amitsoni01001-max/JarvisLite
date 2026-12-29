@@ -36,3 +36,12 @@ val ConsoleBlue = Color(0xFF60A5FA)
 val ConsoleAmber = Color(0xFFFBBF24)
 val ConsoleRed = Color(0xFFF87171)
 val ConsoleCyan = Color(0xFF22D3EE)
+
+// Jarvis Arc-Reactor holographic accent tokens
+val JarvisCyan = Color(0xFF06B6D4)
+val JarvisElectricBlue = Color(0xFF2563EB)
+val JarvisDeepCore = Color(0xFF1E3A8A)
+val JarvisIndigo = Color(0xFF4F46E5)
+val JarvisHeroTint = Color(0xFFF0F7FF)
+val JarvisHeroBorder = Color(0xFFBFDBFE)
+

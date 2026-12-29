@@ -1,7 +1,7 @@
 package com.jarvislite.app.model
 
 /**
- * Actions supported by the JarvisLite v2.0 execution layer.
+ * Actions supported by the JarvisLite v3.0 execution layer.
  */
 enum class ActionType(val wireName: String) {
     OPEN_APP("open_app"),
@@ -27,6 +27,22 @@ enum class ActionType(val wireName: String) {
 }
 
 /**
+ * Voice capture engine selection.
+ * GEMINI_AUDIO bypasses buggy Android SpeechRecognizer and works reliably in the background.
+ */
+enum class VoiceCaptureMode(val id: String, val label: String) {
+    AUTO("auto", "Auto (Gemini Audio + Android)"),
+    GEMINI_AUDIO("gemini_audio", "Gemini Direct Audio (Best for Hindi/BG)"),
+    ANDROID_SPEECH("android_speech", "Android SpeechRecognizer");
+
+    companion object {
+        fun fromId(id: String?): VoiceCaptureMode {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
+/**
  * Structured action parsed from Gemini JSON or the instant LocalCommandParser.
  */
 data class AssistantAction(
@@ -34,7 +50,8 @@ data class AssistantAction(
     val rawActionName: String,
     val target: String,
     val spokenReply: String,
-    val rawJson: String
+    val rawJson: String,
+    val transcript: String = ""
 )
 
 /**
