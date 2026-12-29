@@ -147,10 +147,12 @@ class MainActivity : ComponentActivity() {
                             Lifecycle.Event.ON_RESUME -> {
                                 assistantViewModel.setUiInForeground(true)
                                 assistantViewModel.refreshSystemStatuses()
-                                // Auto-start Floating Orb immediately after returning from overlay permission screen!
+                                val liveState = assistantViewModel.uiState.value
                                 if (pendingAutoStartOverlay && Settings.canDrawOverlays(this@MainActivity)) {
                                     pendingAutoStartOverlay = false
                                     startOverlayService(assistantViewModel)
+                                } else if (liveState.isOverlayRunning && !liveState.overlayMicFgsActive && liveState.micPermissionGranted) {
+                                    refreshOverlayServiceFgs()
                                 }
                             }
                             Lifecycle.Event.ON_PAUSE -> {
@@ -184,6 +186,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                             onToggleOverlay = requestOverlayToggle,
                             onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
+                            onOpenOemBgPermissions = { openOemBackgroundPermissions() },
                             onOpenAccessibilitySettings = { openAccessibilitySettings() },
                             onTryCommand = { cmd ->
                                 currentRoute = AppRoute.HOME
@@ -210,6 +213,7 @@ class MainActivity : ComponentActivity() {
                             onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
                             onToggleOverlay = requestOverlayToggle,
                             onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
+                            onOpenOemBgPermissions = { openOemBackgroundPermissions() },
                             onClearConversationMemory = { assistantViewModel.clearConversationHistory() }
                         )
                     }
@@ -265,6 +269,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshOverlayServiceFgs() {
+        val intent = Intent(this, JarvisOverlayService::class.java).apply {
+            action = JarvisOverlayService.ACTION_REFRESH_FGS
+        }
+        runCatching {
+            startService(intent)
+        }.onFailure {
+            runCatching { ContextCompat.startForegroundService(this, intent) }
+        }
+    }
+
     private fun stopOverlayService(viewModel: AssistantViewModel) {
         runCatching {
             stopService(Intent(this, JarvisOverlayService::class.java))
@@ -293,6 +308,23 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
+        }
+    }
+
+    /**
+     * Opens Xiaomi/MIUI/HyperOS Other Permissions editor (for "Display pop-up windows while
+     * running in the background" + Autostart), falling back to standard App Info on other OEMs.
+     */
+    private fun openOemBackgroundPermissions() {
+        val miuiIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+            putExtra("extra_pkgname", packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = runCatching {
+            startActivity(miuiIntent)
+        }.isSuccess
+        if (!launched) {
+            openAppSettings()
         }
     }
 

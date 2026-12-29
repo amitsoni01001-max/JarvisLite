@@ -226,17 +226,17 @@ fun JarvisVoiceOrb(
                         colors = listOf(Color.White, JarvisHeroTint)
                     )
                 )
-                .padding(horizontal = 12.dp, vertical = 14.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Cinematic 178dp Arc-Reactor Holographic Orb
+                // Cinematic 152dp Arc-Reactor Holographic Orb
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(178.dp)
+                        .size(152.dp)
                         .clip(CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -250,7 +250,7 @@ fun JarvisVoiceOrb(
                             }
                         }
                 ) {
-                    Canvas(modifier = Modifier.size(178.dp)) {
+                    Canvas(modifier = Modifier.size(152.dp)) {
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val minDim = size.minDimension
                         val coreR = minDim * 0.255f

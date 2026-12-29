@@ -1,6 +1,8 @@
 package com.jarvislite.app.overlay
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -14,6 +16,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
@@ -27,11 +30,14 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
@@ -53,13 +59,15 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Lightweight WindowManager Floating Jarvis Orb service.
+ * Lightweight WindowManager Floating Jarvis Orb & Expandable Command HUD service.
  *
- * v3.0:
- * - Pure monochrome vector icon R.drawable.ic_stat_jarvis (fixes RemoteServiceException crash).
- * - Direct "Speak" + "Stop Orb" actions inside the persistent notification.
- * - Custom Canvas-drawn animated Arc-Reactor JarvisMiniOrbView reacting live to audio RMS.
- * - Always displays live hearing status, processing status, replies, and exact errors in the pill.
+ * v4.0:
+ * - Supports live FGS microphone upgrade via ACTION_REFRESH_FGS.
+ * - Dynamic persistent notification with Speak, Auto ON/OFF, and Stop Orb actions.
+ * - Magnetic left/right edge-snapping Arc-Reactor orb with persisted dock side & Y position.
+ * - Auto-dims inside JarvisLite's own UI so it never clutters Home.
+ * - Expandable 268dp dark-glass Floating Command HUD (Speak, Auto-Listen, Mute, Kill,
+ *   Torch, Vol+/-, Battery, Back, Home, Scroll Down, Open App, Hide Orb).
  */
 class JarvisOverlayService : Service() {
 
@@ -67,15 +75,31 @@ class JarvisOverlayService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var engine: JarvisEngine
     private lateinit var windowManager: WindowManager
+    private lateinit var layoutParams: WindowManager.LayoutParams
 
     private var rootView: LinearLayout? = null
+    private var orbColumn: LinearLayout? = null
     private var orbView: JarvisMiniOrbView? = null
+    private var hudToggleChip: TextView? = null
     private var statusPill: TextView? = null
+    private var hudPanel: LinearLayout? = null
+    private var hudBadge: TextView? = null
+    private var hudTranscript: TextView? = null
+    private var btnSpeak: TextView? = null
+    private var btnAuto: TextView? = null
+    private var btnMute: TextView? = null
     private var confirmCard: LinearLayout? = null
     private var confirmTitle: TextView? = null
     private var confirmDetail: TextView? = null
 
+    private var snapAnimator: ValueAnimator? = null
+    private var dockedRight: Boolean = true
+    private var hudExpanded: Boolean = false
+    private var micFgsActive: Boolean = false
+
     private var lastShownText: String = ""
+    private var lastNotificationSignature: String = ""
+
     private val hideStatusRunnable = Runnable {
         statusPill?.visibility = View.GONE
     }
@@ -84,8 +108,9 @@ class JarvisOverlayService : Service() {
         super.onCreate()
         engine = JarvisEngine.getInstance(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        dockedRight = engine.isOverlayDockedRight()
         createNotificationChannel()
-        startForegroundSafely()
+        startForegroundSafely(engine.state.value)
 
         if (!Settings.canDrawOverlays(this)) {
             engine.logUiMessage(LogLevel.ERROR, "Overlay permission missing. Floating Jarvis Orb stopped.")
@@ -94,8 +119,11 @@ class JarvisOverlayService : Service() {
         }
 
         attachOverlayView()
-        engine.setOverlayRunning(true)
-        engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb started! Tap orb over any app to speak.")
+        engine.setOverlayRunning(true, micFgsActive)
+        engine.logUiMessage(
+            LogLevel.INFO,
+            "Floating Jarvis HUD started (${if (micFgsActive) "BG Mic FGS active" else "specialUse FGS"}). Tap orb to speak or HUD for controls."
+        )
         observeEngineState()
     }
 
@@ -109,6 +137,17 @@ class JarvisOverlayService : Service() {
             ACTION_LISTEN -> {
                 engine.toggleVoiceListening()
             }
+            ACTION_TOGGLE_AUTOLISTEN -> {
+                engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
+            }
+            ACTION_REFRESH_FGS -> {
+                startForegroundSafely(engine.state.value)
+                engine.setOverlayRunning(true, micFgsActive)
+                engine.logUiMessage(
+                    LogLevel.INFO,
+                    "Refreshed foreground service (BG Mic FGS=${if (micFgsActive) "ON" else "OFF"})."
+                )
+            }
         }
         return START_STICKY
     }
@@ -117,22 +156,24 @@ class JarvisOverlayService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(hideStatusRunnable)
+        snapAnimator?.cancel()
+        snapAnimator = null
         orbView?.stopAnimationLoop()
         scope.cancel()
         detachOverlayView()
         if (::engine.isInitialized) {
-            engine.setOverlayRunning(false)
+            engine.setOverlayRunning(false, false)
         }
         super.onDestroy()
     }
 
-    private fun startForegroundSafely() {
-        val notification = buildNotification()
+    private fun startForegroundSafely(state: AssistantUiState) {
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val notification = buildNotification(state)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val hasMic = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
             val preferredType = if (hasMic) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -141,7 +182,9 @@ class JarvisOverlayService : Service() {
             }
             try {
                 startForeground(NOTIFICATION_ID, notification, preferredType)
+                micFgsActive = hasMic
             } catch (_: SecurityException) {
+                micFgsActive = false
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
@@ -149,6 +192,7 @@ class JarvisOverlayService : Service() {
                 )
             }
         } else {
+            micFgsActive = hasMic
             startForeground(NOTIFICATION_ID, notification)
         }
     }
@@ -165,7 +209,7 @@ class JarvisOverlayService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(state: AssistantUiState): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
         }
@@ -186,6 +230,16 @@ class JarvisOverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val autoIntent = Intent(this, JarvisOverlayService::class.java).apply {
+            action = ACTION_TOGGLE_AUTOLISTEN
+        }
+        val autoPending = PendingIntent.getService(
+            this,
+            3,
+            autoIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val stopIntent = Intent(this, JarvisOverlayService::class.java).apply {
             action = ACTION_STOP
         }
@@ -196,26 +250,53 @@ class JarvisOverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val statusText = when {
+            state.sensitiveAppActive -> "Paused for banking/UPI safety shield"
+            state.isListening && state.isHearingSpeech -> "Hearing your voice..."
+            state.isListening -> "Listening... Speak now"
+            state.isProcessing -> "Thinking with Gemini..."
+            state.handsFreeMode -> "Auto-Listen ON · Tap Speak anytime"
+            micFgsActive -> "Ready (BG Mic active) · Tap Speak"
+            else -> getString(R.string.overlay_notification_body)
+        }
+
+        val autoLabel = if (state.handsFreeMode) "Auto ON" else "Auto OFF"
+        val speakLabel = if (state.isListening) "Stop" else "Speak"
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_jarvis)
             .setContentTitle(getString(R.string.overlay_notification_title))
-            .setContentText(getString(R.string.overlay_notification_body))
+            .setContentText(statusText)
             .setContentIntent(openPending)
             .setOngoing(true)
-            .addAction(0, "Speak", speakPending)
+            .setOnlyAlertOnce(true)
+            .addAction(0, speakLabel, speakPending)
+            .addAction(0, autoLabel, autoPending)
             .addAction(0, "Stop Orb", stopPending)
             .build()
     }
 
+    private fun updateNotificationIfNeeded(state: AssistantUiState) {
+        val signature = "${state.sensitiveAppActive}|${state.isListening}|${state.isHearingSpeech}|${state.isProcessing}|${state.handsFreeMode}|$micFgsActive"
+        if (signature == lastNotificationSignature) return
+        lastNotificationSignature = signature
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIFICATION_ID, buildNotification(state))
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun attachOverlayView() {
+        val dockGravity = if (dockedRight) Gravity.END else Gravity.START
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
+            gravity = dockGravity
             clipChildren = false
             clipToPadding = false
         }
 
+        // Confirmation card for guarded actions
         val confirmBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -225,7 +306,7 @@ class JarvisOverlayService : Service() {
                 cornerRadius = dp(14).toFloat()
                 setStroke(dp(1), Color.parseColor("#BFDBFE"))
             }
-            elevation = dp(8).toFloat()
+            elevation = dp(10).toFloat()
         }
         val cTitle = TextView(this).apply {
             textSize = 12f
@@ -237,7 +318,7 @@ class JarvisOverlayService : Service() {
             setTextColor(Color.parseColor("#475569"))
             maxLines = 3
         }
-        val btnRow = LinearLayout(this).apply {
+        val confirmBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
             setPadding(0, dp(8), 0, 0)
@@ -259,16 +340,21 @@ class JarvisOverlayService : Service() {
             }
             setOnClickListener { engine.confirmPendingAction() }
         }
-        btnRow.addView(cancelBtn)
-        btnRow.addView(okBtn)
+        confirmBtnRow.addView(cancelBtn)
+        confirmBtnRow.addView(okBtn)
         confirmBox.addView(cTitle)
         confirmBox.addView(cDetail)
-        confirmBox.addView(btnRow)
+        confirmBox.addView(confirmBtnRow)
 
+        // Expandable 268dp Floating Command HUD
+        val panel = buildHudPanel()
+
+        // Tappable live status pill
         val pill = TextView(this).apply {
             visibility = View.GONE
-            maxWidth = dp(250)
+            maxWidth = dp(248)
             maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
             textSize = 11.5f
             setTextColor(Color.WHITE)
             setPadding(dp(12), dp(7), dp(12), dp(7))
@@ -278,29 +364,75 @@ class JarvisOverlayService : Service() {
                 setStroke(dp(1), Color.parseColor("#06B6D4"))
             }
             elevation = dp(6).toFloat()
+            setOnClickListener { toggleHudExpanded() }
         }
 
-        // 68dp canvas box provides generous room around the 44dp core sphere for rotating rings & ripples
-        val orbSize = dp(68)
+        // Docked Orb + compact HUD toggle chip
+        val orbSize = dp(60)
+        val orbHolder = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
         val orb = JarvisMiniOrbView(this).apply {
             contentDescription = "Jarvis floating voice orb"
         }
+        val hudChip = TextView(this).apply {
+            text = "HUD"
+            gravity = Gravity.CENTER
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E0F2FE"))
+            setPadding(dp(9), dp(2), dp(9), dp(2))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#DD0F172A"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#06B6D4"))
+            }
+            elevation = dp(4).toFloat()
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                toggleHudExpanded()
+            }
+        }
+        orbHolder.addView(orb, LinearLayout.LayoutParams(orbSize, orbSize))
+        orbHolder.addView(
+            hudChip,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(19)
+            ).apply { topMargin = dp(2) }
+        )
+
+        val confirmParams = LinearLayout.LayoutParams(
+            dp(258),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
+
+        val panelParams = LinearLayout.LayoutParams(
+            dp(268),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
 
         val pillParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(6) }
 
-        val confirmParams = LinearLayout.LayoutParams(
-            dp(252),
+        val orbColParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(6) }
-
-        val orbParams = LinearLayout.LayoutParams(orbSize, orbSize)
+        )
 
         container.addView(confirmBox, confirmParams)
+        container.addView(panel, panelParams)
         container.addView(pill, pillParams)
-        container.addView(orb, orbParams)
+        container.addView(orbHolder, orbColParams)
+
+        val screenH = resources.displayMetrics.heightPixels
+        val initialY = (screenH * engine.getOverlayYRatio()).toInt()
+            .coerceIn(dp(28), screenH - orbSize - dp(48))
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -309,52 +441,71 @@ class JarvisOverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = resources.displayMetrics.widthPixels - dp(80)
-            y = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+            gravity = Gravity.TOP or (if (dockedRight) Gravity.END else Gravity.START)
+            x = dp(6)
+            y = initialY
         }
 
-        var initialX = 0
-        var initialY = 0
-        var touchX = 0f
-        var touchY = 0f
+        var dragStartRawX = 0f
+        var dragStartRawY = 0f
+        var dragStartWinX = 0
+        var dragStartWinY = 0
         var moved = false
         var longPressTriggered = false
         val longPressRunnable = Runnable {
             longPressTriggered = true
+            orb.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             engine.triggerEmergencyKillSwitch()
-            showTemporaryStatus("Emergency STOP! Tap notification to hide orb.", isError = true)
+            showTemporaryStatus("Emergency STOP! Auto-Listen OFF.", isError = true, autoHide = true)
         }
 
         orb.setOnTouchListener { _, event ->
+            val screenW = resources.displayMetrics.widthPixels
+            val curScreenH = resources.displayMetrics.heightPixels
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
+                    snapAnimator?.cancel()
+                    dragStartRawX = event.rawX
+                    dragStartRawY = event.rawY
+                    val curW = container.width.takeIf { it > 0 } ?: orbSize
+                    dragStartWinX = if ((params.gravity and Gravity.END) == Gravity.END) {
+                        screenW - curW - params.x
+                    } else {
+                        params.x
+                    }
+                    dragStartWinY = params.y
                     moved = false
                     longPressTriggered = false
                     mainHandler.postDelayed(longPressRunnable, 750L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchX).toInt()
-                    val dy = (event.rawY - touchY).toInt()
+                    val dx = (event.rawX - dragStartRawX).toInt()
+                    val dy = (event.rawY - dragStartRawY).toInt()
                     if (abs(dx) > dp(8) || abs(dy) > dp(8)) {
-                        moved = true
-                        mainHandler.removeCallbacks(longPressRunnable)
+                        if (!moved) {
+                            moved = true
+                            mainHandler.removeCallbacks(longPressRunnable)
+                            params.gravity = Gravity.TOP or Gravity.START
+                        }
                     }
                     if (moved) {
-                        params.x = (initialX + dx).coerceIn(0, resources.displayMetrics.widthPixels - orbSize)
-                        params.y = (initialY + dy).coerceIn(dp(24), resources.displayMetrics.heightPixels - orbSize - dp(24))
+                        val curW = container.width.takeIf { it > 0 } ?: orbSize
+                        params.x = (dragStartWinX + dx).coerceIn(0, (screenW - curW).coerceAtLeast(0))
+                        params.y = (dragStartWinY + dy).coerceIn(dp(24), (curScreenH - orbSize - dp(32)).coerceAtLeast(dp(24)))
                         runCatching { windowManager.updateViewLayout(container, params) }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     mainHandler.removeCallbacks(longPressRunnable)
-                    if (!moved && !longPressTriggered) {
+                    if (moved) {
+                        val curW = container.width.takeIf { it > 0 } ?: orbSize
+                        val centerX = params.x + curW / 2
+                        val snapToRight = centerX >= screenW / 2
+                        snapToEdge(container, params, snapToRight, screenW, curW, curScreenH, orbSize)
+                    } else if (!longPressTriggered) {
+                        orb.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         engine.toggleVoiceListening()
                     }
                     true
@@ -368,17 +519,308 @@ class JarvisOverlayService : Service() {
         }
 
         rootView = container
+        orbColumn = orbHolder
         orbView = orb
+        hudToggleChip = hudChip
         statusPill = pill
+        hudPanel = panel
         confirmCard = confirmBox
         confirmTitle = cTitle
         confirmDetail = cDetail
+        layoutParams = params
 
         runCatching {
             windowManager.addView(container, params)
         }.onFailure { e ->
             engine.logUiMessage(LogLevel.ERROR, "Failed to attach floating orb: ${e.message}")
             stopSelf()
+        }
+    }
+
+    private fun snapToEdge(
+        container: LinearLayout,
+        params: WindowManager.LayoutParams,
+        snapToRight: Boolean,
+        screenW: Int,
+        viewW: Int,
+        screenH: Int,
+        orbSize: Int
+    ) {
+        dockedRight = snapToRight
+        engine.setOverlayDockedRight(snapToRight)
+        val yRatio = (params.y.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.08f, 0.85f)
+        engine.setOverlayYRatio(yRatio)
+
+        val targetX = if (snapToRight) (screenW - viewW - dp(6)).coerceAtLeast(0) else dp(6)
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                params.x = va.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(container, params) }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    applyDockGravity(container, params, snapToRight)
+                }
+            })
+            start()
+        }
+    }
+
+    private fun applyDockGravity(
+        container: LinearLayout,
+        params: WindowManager.LayoutParams,
+        toRight: Boolean
+    ) {
+        container.gravity = if (toRight) Gravity.END else Gravity.START
+        params.gravity = Gravity.TOP or (if (toRight) Gravity.END else Gravity.START)
+        params.x = dp(6)
+        runCatching { windowManager.updateViewLayout(container, params) }
+    }
+
+    private fun toggleHudExpanded() {
+        hudExpanded = !hudExpanded
+        hudPanel?.visibility = if (hudExpanded) View.VISIBLE else View.GONE
+        hudToggleChip?.text = if (hudExpanded) "▲" else "HUD"
+        if (hudExpanded) {
+            mainHandler.removeCallbacks(hideStatusRunnable)
+            statusPill?.visibility = View.GONE
+        }
+        renderState(engine.state.value)
+        rootView?.let { rv ->
+            if (::layoutParams.isInitialized) {
+                applyDockGravity(rv, layoutParams, dockedRight)
+            }
+        }
+    }
+
+    private fun buildHudPanel(): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20F172A"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#06B6D4"))
+            }
+            elevation = dp(10).toFloat()
+        }
+
+        // Header row
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleTv = TextView(this).apply {
+            text = "JARVIS HUD"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E0F2FE"))
+            letterSpacing = 0.08f
+        }
+        val badgeTv = TextView(this).apply {
+            text = "READY"
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#34D399"))
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2210B981"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#4434D399"))
+            }
+        }
+        val spacer = View(this)
+        val closeTv = TextView(this).apply {
+            text = "✕"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(8), dp(2), dp(4), dp(2))
+            setOnClickListener { toggleHudExpanded() }
+        }
+        header.addView(titleTv)
+        header.addView(
+            badgeTv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) }
+        )
+        header.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+        header.addView(closeTv)
+        card.addView(header)
+
+        // Live transcript / reply box
+        val transcriptTv = TextView(this).apply {
+            text = "Tap Speak or choose a quick action below."
+            textSize = 11f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+        }
+        card.addView(
+            transcriptTv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8); bottomMargin = dp(8) }
+        )
+
+        // Primary 4-button row
+        val primaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val speakBtn = makeHudButton("Speak", "#1D4ED8", "#38BDF8") {
+            engine.toggleVoiceListening()
+        }
+        val autoBtn = makeHudButton("Auto", "#1E293B", "#475569") {
+            engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
+        }
+        val muteBtn = makeHudButton("Sound", "#1E293B", "#475569") {
+            engine.toggleMute()
+        }
+        val killBtn = makeHudButton("KILL", "#991B1B", "#FCA5A5") {
+            engine.triggerEmergencyKillSwitch()
+        }
+        primaryRow.addView(speakBtn, weightParams(endMargin = 4))
+        primaryRow.addView(autoBtn, weightParams(endMargin = 4))
+        primaryRow.addView(muteBtn, weightParams(endMargin = 4))
+        primaryRow.addView(killBtn, weightParams(endMargin = 0))
+        card.addView(primaryRow)
+
+        // Quick Actions Row 1
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row1.addView(makeHudChip("Torch") { engine.runQuickCommand("torch toggle") }, weightParams(endMargin = 4))
+        row1.addView(makeHudChip("Vol +") { engine.runQuickCommand("volume up") }, weightParams(endMargin = 4))
+        row1.addView(makeHudChip("Vol -") { engine.runQuickCommand("volume down") }, weightParams(endMargin = 4))
+        row1.addView(makeHudChip("Battery") { engine.runQuickCommand("battery kitni hai") }, weightParams(endMargin = 0))
+        card.addView(
+            row1,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(7) }
+        )
+
+        // Quick Actions Row 2
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row2.addView(makeHudChip("Back") { engine.runQuickCommand("go back") }, weightParams(endMargin = 4))
+        row2.addView(makeHudChip("Home") { engine.runQuickCommand("go home") }, weightParams(endMargin = 4))
+        row2.addView(makeHudChip("Scroll ↓") { engine.runQuickCommand("scroll down") }, weightParams(endMargin = 4))
+        row2.addView(
+            makeHudChip("Open App") {
+                val launch = Intent(this@JarvisOverlayService, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                runCatching { startActivity(launch) }
+                toggleHudExpanded()
+            },
+            weightParams(endMargin = 0)
+        )
+        card.addView(
+            row2,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(5) }
+        )
+
+        // Hide Orb link
+        val hideBtn = TextView(this).apply {
+            text = "Hide Floating Orb"
+            gravity = Gravity.CENTER
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(8), 0, dp(2))
+            setOnClickListener {
+                engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb hidden from HUD.")
+                stopSelf()
+            }
+        }
+        card.addView(
+            hideBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        hudBadge = badgeTv
+        hudTranscript = transcriptTv
+        btnSpeak = speakBtn
+        btnAuto = autoBtn
+        btnMute = muteBtn
+        return card
+    }
+
+    private fun makeHudButton(
+        label: String,
+        bgHex: String,
+        strokeHex: String,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(4), dp(7), dp(4), dp(7))
+            background = makeRoundedBg(bgHex, strokeHex, 10)
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onClick()
+            }
+        }
+    }
+
+    private fun makeHudChip(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#BAE6FD"))
+            setPadding(dp(2), dp(6), dp(2), dp(6))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            background = makeRoundedBg("#162338", "#334155", 8)
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onClick()
+            }
+        }
+    }
+
+    private fun makeRoundedBg(bgHex: String, strokeHex: String, radiusDp: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(bgHex))
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun weightParams(endMargin: Int): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        ).apply {
+            marginEnd = dp(endMargin)
         }
     }
 
@@ -406,8 +848,14 @@ class JarvisOverlayService : Service() {
             state.lastOverlayError.isNotBlank() && !engine.isUiVisible() -> OrbMode.ALERT
             else -> OrbMode.IDLE
         }
-        orb.updateState(mode, if (state.isListening) state.voiceRmsLevel else 0f)
+        orb.updateState(mode, if (state.isListening) state.voiceRmsLevel else 0f, state.handsFreeMode)
 
+        // Auto-dim inside JarvisLite's own UI so the orb never visually fights the Home screen.
+        orbColumn?.alpha = if (engine.isUiVisible() && !hudExpanded) 0.45f else 1.0f
+
+        updateNotificationIfNeeded(state)
+
+        // Confirmation card
         val pending = state.pendingConfirmation
         if (pending != null && !engine.isUiVisible()) {
             confirmTitle?.text = "Confirm: ${pending.action.rawActionName}"
@@ -417,6 +865,66 @@ class JarvisOverlayService : Service() {
             confirmCard?.visibility = View.GONE
         }
 
+        // Expanded HUD live updates
+        if (hudExpanded) {
+            val badgeLabel = when {
+                state.sensitiveAppActive -> "SHIELD"
+                state.isListening && state.isHearingSpeech -> "HEARING"
+                state.isListening -> "LISTENING"
+                state.isProcessing -> "THINKING"
+                micFgsActive -> "BG MIC OK"
+                else -> "READY"
+            }
+            val badgeColor = when {
+                state.sensitiveAppActive -> "#FCA5A5"
+                state.isListening -> "#34D399"
+                state.isProcessing -> "#FBBF24"
+                else -> "#38BDF8"
+            }
+            hudBadge?.text = badgeLabel
+            hudBadge?.setTextColor(Color.parseColor(badgeColor))
+
+            hudTranscript?.text = when {
+                state.isListening && state.isHearingSpeech ->
+                    state.partialTranscript.ifBlank { "Hearing your voice..." }
+                state.isListening ->
+                    state.partialTranscript.ifBlank { "Listening... Speak now" }
+                state.isProcessing ->
+                    state.partialTranscript.ifBlank { "Sending to Gemini..." }
+                state.lastOverlayError.isNotBlank() ->
+                    "Error: ${state.lastOverlayError}"
+                state.latestUserText.isNotBlank() || state.latestAssistantReply.isNotBlank() -> {
+                    buildString {
+                        if (state.latestUserText.isNotBlank()) append("You: ${state.latestUserText}\n")
+                        if (state.latestAssistantReply.isNotBlank()) append("Jarvis: ${state.latestAssistantReply}")
+                    }.trim()
+                }
+                else -> "Tap Speak or choose a quick action below."
+            }
+
+            btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
+            btnSpeak?.background = makeRoundedBg(
+                if (state.isListening) "#059669" else "#1D4ED8",
+                if (state.isListening) "#6EE7B7" else "#38BDF8",
+                10
+            )
+            btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
+            btnAuto?.background = makeRoundedBg(
+                if (state.handsFreeMode) "#065F46" else "#1E293B",
+                if (state.handsFreeMode) "#34D399" else "#475569",
+                10
+            )
+            btnMute?.text = if (state.isMuted) "Muted" else "Sound"
+            btnMute?.background = makeRoundedBg(
+                if (state.isMuted) "#7F1D1D" else "#1E293B",
+                if (state.isMuted) "#FCA5A5" else "#475569",
+                10
+            )
+            return
+        }
+
+        // Status pill when HUD collapsed
+        val isActive = state.isListening || state.isProcessing
         val isError: Boolean
         val pillText = when {
             state.isListening && state.isHearingSpeech -> {
@@ -429,7 +937,7 @@ class JarvisOverlayService : Service() {
             }
             state.isProcessing -> {
                 isError = false
-                if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Sending audio to Gemini..."
+                if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Thinking with Gemini..."
             }
             state.lastOverlayError.isNotBlank() && !engine.isUiVisible() -> {
                 isError = true
@@ -444,13 +952,13 @@ class JarvisOverlayService : Service() {
                 ""
             }
         }
-        if (pillText.isNotEmpty() && pillText != lastShownText) {
+        if (pillText.isNotEmpty() && (pillText != lastShownText || isActive)) {
             lastShownText = pillText
-            showTemporaryStatus(pillText, isError = isError)
+            showTemporaryStatus(pillText, isError = isError, autoHide = !isActive)
         }
     }
 
-    private fun showTemporaryStatus(text: String, isError: Boolean) {
+    private fun showTemporaryStatus(text: String, isError: Boolean, autoHide: Boolean) {
         val pill = statusPill ?: return
         pill.text = text
         pill.background = GradientDrawable().apply {
@@ -460,7 +968,9 @@ class JarvisOverlayService : Service() {
         }
         pill.visibility = View.VISIBLE
         mainHandler.removeCallbacks(hideStatusRunnable)
-        mainHandler.postDelayed(hideStatusRunnable, if (isError) 6000L else 4500L)
+        if (autoHide) {
+            mainHandler.postDelayed(hideStatusRunnable, if (isError) 6500L else 5500L)
+        }
     }
 
     private fun dp(value: Int): Int {
@@ -487,6 +997,7 @@ class JarvisOverlayService : Service() {
 
         private val density = context.resources.displayMetrics.density
         private var orbMode: OrbMode = OrbMode.IDLE
+        private var isAutoListen: Boolean = false
         private var currentRms: Float = 0f
         private var smoothedRms: Float = 0f
         private var spinDeg: Float = 0f
@@ -496,6 +1007,12 @@ class JarvisOverlayService : Service() {
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
+        }
+        private val autoRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+            pathEffect = DashPathEffect(floatArrayOf(6f * density, 5f * density), 0f)
+            color = Color.argb(190, 52, 211, 153)
         }
         private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -540,9 +1057,10 @@ class JarvisOverlayService : Service() {
         private var midColor = Color.parseColor("#2563EB")
         private var deepColor = Color.parseColor("#1E3A8A")
 
-        fun updateState(mode: OrbMode, rms: Float) {
+        fun updateState(mode: OrbMode, rms: Float, autoListen: Boolean) {
             val modeChanged = mode != orbMode
             orbMode = mode
+            isAutoListen = autoListen
             currentRms = rms.coerceIn(0f, 1f)
             if (modeChanged) {
                 applyPalette(mode)
@@ -695,9 +1213,15 @@ class JarvisOverlayService : Service() {
             val dotR = minDim * 0.448f
             val radPhase = Math.toRadians(spinDeg.toDouble())
 
-            // 1. Soft radial glow halo + reactive ripple
             haloPaint.shader = haloShader
             canvas.drawCircle(cx, cy, minDim * 0.49f, haloPaint)
+
+            if (orbMode == OrbMode.IDLE && isAutoListen) {
+                canvas.save()
+                canvas.rotate(-spinDeg * 0.5f, cx, cy)
+                canvas.drawCircle(cx, cy, minDim * 0.46f, autoRingPaint)
+                canvas.restore()
+            }
 
             if (orbMode == OrbMode.LISTENING || orbMode == OrbMode.HEARING) {
                 val pulse = ((spinDeg % 180f) / 180f)
@@ -712,7 +1236,6 @@ class JarvisOverlayService : Service() {
                 canvas.drawCircle(cx, cy, rippleR, ripplePaint)
             }
 
-            // 2. Rotating plasma arc ring
             outerArcRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
             ringPaint.shader = sweepShader
             ringPaint.strokeWidth = 2.6f * density
@@ -722,7 +1245,6 @@ class JarvisOverlayService : Service() {
             canvas.drawArc(outerArcRect, 200f, 95f, false, ringPaint)
             canvas.restore()
 
-            // 3. 12 orbiting HUD dots
             dotPaint.color = Color.argb(
                 if (orbMode == OrbMode.IDLE) 140 else 210,
                 Color.red(accentColor),
@@ -737,22 +1259,18 @@ class JarvisOverlayService : Service() {
                 canvas.drawCircle(dx, dy, r, dotPaint)
             }
 
-            // 4. 3D glass sphere core
             corePaint.shader = coreShader
             canvas.drawCircle(cx, cy, coreR, corePaint)
 
-            // Crisp dark rim for contrast over bright white apps
             ringPaint.shader = null
             ringPaint.strokeWidth = 1.1f * density
             ringPaint.color = Color.argb(95, Color.red(deepColor), Color.green(deepColor), Color.blue(deepColor))
             canvas.drawCircle(cx, cy, coreR, ringPaint)
 
-            // Top-left specular sheen arc
             val sheenR = coreR * 0.72f
             sheenRect.set(cx - sheenR, cy - sheenR, cx + sheenR, cy + sheenR)
             canvas.drawArc(sheenRect, 208f, 68f, false, sheenPaint)
 
-            // 5. Crisp vector center glyph
             when (orbMode) {
                 OrbMode.IDLE -> {
                     val mw = 3.2f * density
@@ -797,6 +1315,8 @@ class JarvisOverlayService : Service() {
     companion object {
         const val ACTION_STOP = "com.jarvislite.app.overlay.ACTION_STOP"
         const val ACTION_LISTEN = "com.jarvislite.app.overlay.ACTION_LISTEN"
+        const val ACTION_TOGGLE_AUTOLISTEN = "com.jarvislite.app.overlay.ACTION_TOGGLE_AUTOLISTEN"
+        const val ACTION_REFRESH_FGS = "com.jarvislite.app.overlay.ACTION_REFRESH_FGS"
         private const val CHANNEL_ID = "jarvislite_overlay_channel"
         private const val NOTIFICATION_ID = 2001
     }

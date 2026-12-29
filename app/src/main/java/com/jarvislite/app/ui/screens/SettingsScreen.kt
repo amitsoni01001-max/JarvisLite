@@ -76,6 +76,7 @@ import com.jarvislite.app.ui.theme.PrimaryCobalt
 import com.jarvislite.app.ui.theme.StatusActiveGreen
 import com.jarvislite.app.ui.theme.StatusActiveGreenBg
 import com.jarvislite.app.ui.theme.StatusWarningAmber
+import com.jarvislite.app.ui.theme.StatusWarningAmberBg
 import com.jarvislite.app.ui.theme.SurfaceLight
 import com.jarvislite.app.ui.theme.TextPrimary
 import com.jarvislite.app.ui.theme.TextSecondary
@@ -95,6 +96,7 @@ fun SettingsScreen(
     onToggleHandsFreeMode: (Boolean) -> Unit,
     onToggleOverlay: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
+    onOpenOemBgPermissions: () -> Unit,
     onClearConversationMemory: () -> Unit
 ) {
     var apiKeyInput by rememberSaveable(uiState.savedApiKey) { mutableStateOf(uiState.savedApiKey) }
@@ -104,7 +106,7 @@ fun SettingsScreen(
     var savedToastVisible by remember { mutableStateOf(false) }
     var showBlocklist by remember { mutableStateOf(false) }
 
-    val modelPresets = remember { listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash") }
+    val modelPresets = remember { listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash") }
     val blockedApps = remember { SensitiveAppBlocklist.displayList() }
 
     Scaffold(
@@ -157,7 +159,7 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Voice & Brain Preferences Card (v3.0)
+            // Voice & Background Engine Card (v4.0)
             Surface(
                 color = SurfaceLight,
                 shape = RoundedCornerShape(16.dp),
@@ -184,6 +186,22 @@ fun SettingsScreen(
                     }
 
                     Text(
+                        text = "Background Health",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        HealthChip("Mic FGS", uiState.overlayMicFgsActive)
+                        HealthChip("Battery", uiState.batteryOptimizationIgnored)
+                        HealthChip("Notifications", uiState.notificationsPermissionGranted)
+                        HealthChip("Overlay", uiState.overlayPermissionGranted)
+                    }
+
+                    Text(
                         text = "Voice Recognition Engine",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -207,7 +225,7 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = "Gemini Direct Audio records 16kHz WAV via AudioRecord — works best for Hindi/Hinglish and inside the background Floating Orb once an API key is saved.",
+                        text = "Gemini Direct Audio records 16kHz WAV via AudioRecord (MIC source + auto-gain boost + AudioFocus) — best for Hindi/Hinglish and background Floating HUD.",
                         fontSize = 11.sp,
                         color = TextSecondary
                     )
@@ -250,7 +268,7 @@ fun SettingsScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "After conversational replies, automatically listen again.",
+                                text = "After replies, automatically listen again (up to 5 quiet retries).",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
@@ -282,6 +300,24 @@ fun SettingsScreen(
                             } else {
                                 "Allow Unrestricted Background (Battery)"
                             },
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenOemBgPermissions,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = PrimaryCobalt,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "OEM Pop-up & Autostart Permissions",
                             fontSize = 12.sp
                         )
                     }
@@ -410,11 +446,11 @@ fun SettingsScreen(
                             savedToastVisible = false
                         },
                         label = { Text("Gemini Model Name") },
-                        placeholder = { Text("gemini-2.5-flash") },
+                        placeholder = { Text("gemini-3.5-flash-lite") },
                         singleLine = true,
                         supportingText = {
                             Text(
-                                text = "Update model anytime without rebuilding the APK. (thinkingBudget=0 auto-applied on 2.5 Flash.)",
+                                text = "Update anytime without rebuilding APK. Auto-heals retired 404 models & sets fast thinkingLevel for Gemini 3.x.",
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
@@ -682,5 +718,24 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun HealthChip(label: String, active: Boolean) {
+    val tint = if (active) StatusActiveGreen else StatusWarningAmber
+    val bg = if (active) StatusActiveGreenBg else StatusWarningAmberBg
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = if (active) "$label ✓" else "$label !",
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
     }
 }

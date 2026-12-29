@@ -76,7 +76,11 @@ class SecurePrefsManager(context: Context) {
 
     fun getModelName(): String {
         val saved = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_MODEL).orEmpty().trim()
-        return saved.ifEmpty { DEFAULT_MODEL }
+        val migrated = migrateRetiredModel(saved)
+        if (migrated != saved) {
+            prefs.edit().putString(KEY_GEMINI_MODEL, migrated).apply()
+        }
+        return migrated
     }
 
     fun setModelName(modelName: String) {
@@ -126,10 +130,42 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putString(KEY_VOICE_CAPTURE_MODE, modeId.trim()).apply()
     }
 
+    fun getOverlayYRatio(): Float {
+        return prefs.getFloat(KEY_OVERLAY_Y_RATIO, 0.32f).coerceIn(0.08f, 0.85f)
+    }
+
+    fun setOverlayYRatio(ratio: Float) {
+        prefs.edit().putFloat(KEY_OVERLAY_Y_RATIO, ratio.coerceIn(0.08f, 0.85f)).apply()
+    }
+
+    fun isOverlayDockedRight(): Boolean = prefs.getBoolean(KEY_OVERLAY_DOCKED_RIGHT, true)
+
+    fun setOverlayDockedRight(right: Boolean) {
+        prefs.edit().putBoolean(KEY_OVERLAY_DOCKED_RIGHT, right).apply()
+    }
+
     companion object {
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
         const val DEFAULT_VOICE_MODE = "auto"
+
+        private val RETIRED_MODELS = setOf(
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-exp",
+            "gemini-2.0-flash-lite",
+            "gemini-2.0-flash-001",
+            "gemini-1.5-flash",
+            "gemini-1.5-pro",
+            "gemini-1.0-pro",
+            "gemini-flash-latest"
+        )
+
+        fun migrateRetiredModel(raw: String): String {
+            val cleaned = raw.trim().removePrefix("models/")
+            if (cleaned.isEmpty()) return DEFAULT_MODEL
+            return if (cleaned.lowercase() in RETIRED_MODELS) DEFAULT_MODEL else cleaned
+        }
+
         private const val ENCRYPTED_PREFS_NAME = "jarvislite_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "jarvislite_private_prefs"
 
@@ -141,5 +177,7 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_HANDS_FREE_MODE = "hands_free_mode"
         private const val KEY_TTS_MUTED = "tts_muted"
         private const val KEY_VOICE_CAPTURE_MODE = "voice_capture_mode"
+        private const val KEY_OVERLAY_Y_RATIO = "overlay_y_ratio"
+        private const val KEY_OVERLAY_DOCKED_RIGHT = "overlay_docked_right"
     }
 }

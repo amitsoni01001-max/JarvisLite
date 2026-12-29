@@ -75,6 +75,7 @@ fun UserGuideScreen(
     onOpenSettings: () -> Unit,
     onToggleOverlay: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
+    onOpenOemBgPermissions: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onTryCommand: (String) -> Unit
 ) {
@@ -292,27 +293,53 @@ fun UserGuideScreen(
                     TipBlock(
                         title = if (isHinglish) "Mic / Voice command nahi sun raha?" else "Voice command not listening?",
                         body = if (isHinglish) {
-                            "Settings -> Voice Engine me 'Gemini Direct Audio' (ya Auto + saved API key) rakhein. Yeh seedha AudioRecord se 16kHz audio capture karta hai — beep sunte hi bolein, rukne par 1.5s me auto-submit hota hai. Agar API key nahi hai to Home screen ka 'Google Mic' button use karein."
+                            "Settings -> Voice Engine me 'Gemini Direct Audio' (ya Auto + saved API key) rakhein. v4.0 me MIC source + soft-speech auto-gain boost + AudioFocus (YouTube/music pause) lagaya gaya hai. Start beep ke turant baad bolein — rukne par 1.2s me auto-submit hota hai. Model retired (404) ho jaye to app khud gemini-3.5-flash-lite / gemini-3.8-flash par auto-switch kar deta hai."
                         } else {
-                            "Keep Voice Engine set to 'Gemini Direct Audio' (or Auto with a saved API key). It records directly via AudioRecord in both foreground and background: speak after the beep, and it auto-submits after 1.5s of silence. Without an API key, use the 'Google Mic' popup fallback."
+                            "Keep Voice Engine set to 'Gemini Direct Audio' (or Auto with a saved API key). v4.0 uses AudioSource.MIC with auto-gain boost and AudioFocus (pauses music/YouTube while recording). Speak after the beep — it auto-submits after 1.2s silence. Retired 404 models auto-migrate to gemini-3.5-flash-lite / gemini-3.8-flash."
                         }
                     )
 
                     TipBlock(
-                        title = if (isHinglish) "Background me orb band ho jata hai?" else "Floating Orb stops in background?",
+                        title = if (isHinglish) "Naya Floating Command HUD (Background)" else "New Floating Command HUD (Background)",
                         body = if (isHinglish) {
-                            "1) Step 4 se Battery Optimization off karein.\n2) Phone App Info me 'Auto-start' / 'Background activity' ON karein.\n3) Notification shade me JarvisLite notification ke andar 'Speak' button bhi directly use kar sakte hain!"
+                            "Floating Orb ab screen edge par snap hota hai. Orb ke neeche 'HUD' chip dabayein — bina app khole Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Battery, Back, Home, Scroll aur Open App turant milenge!"
                         } else {
-                            "1) Disable battery optimization using Step 4.\n2) Enable 'Auto-start' / 'Allow background activity' in App Info.\n3) You can also tap the 'Speak' button directly inside the persistent JarvisLite notification!"
+                            "The Floating Orb now magnetically snaps to screen edges. Tap the 'HUD' chip below it for Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Battery, Back, Home, Scroll, and Open App without leaving your current app!"
                         }
                     )
+
+                    TipBlock(
+                        title = if (isHinglish) "Xiaomi / HyperOS / Realme / Vivo Background Fix" else "Xiaomi / HyperOS / Realme / Vivo Background Fix",
+                        body = if (isHinglish) {
+                            "1) Step 4 se Battery Optimization off karein.\n2) Neeche button se App Info / Other Permissions khol kar 'Display pop-up windows while running in the background' aur 'Autostart' ON karein.\n3) Notification shade me Speak / Auto ON-OFF / Stop Orb buttons bhi milte hain."
+                        } else {
+                            "1) Disable battery optimization using Step 4.\n2) Tap the button below to enable 'Display pop-up windows while running in the background' and 'Autostart'.\n3) You can also control Speak / Auto ON-OFF / Stop Orb right from the persistent notification."
+                        }
+                    )
+
+                    Button(
+                        onClick = onOpenOemBgPermissions,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryCobalt),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isHinglish) {
+                                "Open OEM Pop-up & Autostart Permissions"
+                            } else {
+                                "Open OEM Pop-up & Autostart Permissions"
+                            },
+                            fontSize = 11.5.sp,
+                            color = Color.White
+                        )
+                    }
 
                     TipBlock(
                         title = if (isHinglish) "Exact error kahan dikhega?" else "Where to see exact errors?",
                         body = if (isHinglish) {
-                            "Background me error red Floating Orb pill par turant dikhta hai. App ke andar neeche 'DEBUG CONSOLE -> Logs' par tap karke poora Speech -> Brain -> JSON -> Exec status dekh sakte hain."
+                            "Background me error red Floating Orb pill ya HUD box par dikhta hai. App ke andar neeche 'DEBUG CONSOLE -> Logs' par tap karke poora Speech -> Brain -> JSON -> Exec status dekh sakte hain."
                         } else {
-                            "In the background, exact errors appear in the red Floating Orb pill. Inside the app, tap 'DEBUG CONSOLE -> Logs' to inspect Speech, Brain, JSON, and Execution steps."
+                            "In the background, exact errors appear in the red Floating Orb pill or HUD box. Inside the app, tap 'DEBUG CONSOLE -> Logs' to inspect Speech, Brain, JSON, and Execution steps."
                         }
                     )
                 }

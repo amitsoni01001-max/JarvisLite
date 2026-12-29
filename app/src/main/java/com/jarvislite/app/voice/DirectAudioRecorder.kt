@@ -17,9 +17,12 @@ import kotlin.math.min
 /**
  * Direct microphone recorder using Android AudioRecord (16kHz, 16-bit mono PCM -> WAV).
  *
- * Works reliably in BOTH foreground AND background (with FOREGROUND_SERVICE_TYPE_MICROPHONE),
- * completely bypassing buggy Android 12–14 SpeechRecognizer services.
- * Includes adaptive ambient-noise calibration and Voice Activity Detection (VAD).
+ * v4.0 FIXES:
+ * - Prefers AudioSource.MIC first (higher gain & compatibility on Xiaomi/HyperOS, Realme, Vivo, Samsung).
+ * - Skips the first 120ms startup transient, then calibrates using minimum ambient RMS floor
+ *   (immune to single loud clicks/beeps).
+ * - Detects OS-zeroed background mic frames (peakAbs == 0 for >= 950ms) and triggers immediate fallback.
+ * - Uses sensitive hysteresis VAD with 250ms pre-roll/post-roll trimming and soft-speech auto-gain boost.
  */
 class DirectAudioRecorder(
     private val onListeningChanged: (Boolean) -> Unit,
@@ -27,7 +30,8 @@ class DirectAudioRecorder(
     private val onSpeechDetectedChanged: (Boolean) -> Unit,
     private val onStatusUpdate: (String) -> Unit,
     private val onAudioCaptured: (wavBytes: ByteArray, durationMs: Long) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onMicSilencedByOs: (String) -> Unit = {}
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -41,7 +45,7 @@ class DirectAudioRecorder(
     fun isRecording(): Boolean = isRecordingActive
 
     @SuppressLint("MissingPermission")
-    fun startRecording() {
+    fun startRecording(noSpeechTimeoutMs: Long = DEFAULT_NO_SPEECH_TIMEOUT_MS) {
         if (isRecordingActive) return
         stopRequested.set(false)
         cancelRequested.set(false)
@@ -85,12 +89,19 @@ class DirectAudioRecorder(
                 }
 
                 val startTimeMs = System.currentTimeMillis()
-                var noiseFloorSum = 0f
-                var noiseSamples = 0
-                var noiseFloor = 0.03f
+                var minCalibRms = Float.MAX_VALUE
+                var minCalibPeak = Int.MAX_VALUE
+                var noiseFloor = 0.015f
+                var noisePeakAbs = 250
+                var maxPeakAbs = 0
+                var maxObservedRms = 0f
+
                 var speechDetected = false
                 var speechStartMs = 0L
+                var speechStartSample = 0
                 var lastLoudMs = 0L
+                var lastLoudSample = 0
+                var silencedByOs = false
 
                 while (!cancelRequested.get() && totalSamples < maxSamples) {
                     val readCount = recorder.read(chunk, 0, chunk.size)
@@ -104,27 +115,58 @@ class DirectAudioRecorder(
                     totalSamples += copyLen
 
                     val rms = WavEncoder.computeRmsNormalized(chunk, readCount)
+                    val chunkPeak = WavEncoder.computePeakAbs(chunk, readCount)
+                    if (chunkPeak > maxPeakAbs) maxPeakAbs = chunkPeak
+                    if (rms > maxObservedRms) maxObservedRms = rms
+
                     val nowMs = System.currentTimeMillis()
                     val elapsedMs = nowMs - startTimeMs
 
                     emitMain { onRmsChanged(rms) }
 
-                    // First 300ms calibrates ambient noise floor.
-                    if (elapsedMs <= NOISE_CALIBRATION_MS) {
-                        noiseFloorSum += rms
-                        noiseSamples++
-                        noiseFloor = (noiseFloorSum / noiseSamples.coerceAtLeast(1)).coerceIn(0.01f, 0.25f)
-                    } else {
-                        val threshold = max(0.08f, noiseFloor * 2.4f)
-                        if (rms >= threshold) {
-                            lastLoudMs = nowMs
-                            if (!speechDetected) {
+                    // Immediate detection of Android/OEM background mic silencing (all-zero frames)
+                    if (elapsedMs >= ZERO_AUDIO_DETECT_MS && maxPeakAbs == 0 && !stopRequested.get()) {
+                        silencedByOs = true
+                        break
+                    }
+
+                    when {
+                        elapsedMs <= STARTUP_SETTLE_MS -> {
+                            // Ignore speaker/hardware startup transient
+                        }
+                        elapsedMs <= CALIBRATION_END_MS -> {
+                            if (rms < minCalibRms) minCalibRms = rms
+                            if (chunkPeak < minCalibPeak) minCalibPeak = chunkPeak
+                            noiseFloor = if (minCalibRms < Float.MAX_VALUE) {
+                                minCalibRms.coerceIn(0.004f, 0.08f)
+                            } else {
+                                0.015f
+                            }
+                            noisePeakAbs = if (minCalibPeak < Int.MAX_VALUE) {
+                                minCalibPeak.coerceIn(80, 1200)
+                            } else {
+                                250
+                            }
+                        }
+                        else -> {
+                            val onsetThreshold = max(0.025f, noiseFloor + 0.020f).coerceAtMost(0.13f)
+                            val sustainThreshold = max(0.016f, noiseFloor + 0.011f).coerceAtMost(0.09f)
+                            val peakOnset = max(650, (noisePeakAbs * 2.2f).toInt()).coerceAtMost(3500)
+                            val peakSustain = (peakOnset * 0.7f).toInt()
+
+                            if (!speechDetected && (rms >= onsetThreshold || chunkPeak >= peakOnset)) {
                                 speechDetected = true
                                 speechStartMs = nowMs
+                                speechStartSample = (totalSamples - copyLen).coerceAtLeast(0)
+                                lastLoudMs = nowMs
+                                lastLoudSample = totalSamples
                                 emitMain {
                                     onSpeechDetectedChanged(true)
                                     onStatusUpdate("Hearing your voice...")
                                 }
+                            } else if (speechDetected && (rms >= sustainThreshold || chunkPeak >= peakSustain)) {
+                                lastLoudMs = nowMs
+                                lastLoudSample = totalSamples
                             }
                         }
                     }
@@ -139,7 +181,7 @@ class DirectAudioRecorder(
                         if (speechDuration >= MIN_SPEECH_MS && silenceDuration >= SILENCE_AUTO_STOP_MS) {
                             break
                         }
-                    } else if (elapsedMs >= NO_SPEECH_TIMEOUT_MS) {
+                    } else if (elapsedMs >= noSpeechTimeoutMs) {
                         break
                     }
                 }
@@ -155,9 +197,23 @@ class DirectAudioRecorder(
                     return@launch
                 }
 
+                if (silencedByOs) {
+                    emitMain {
+                        onMicSilencedByOs(
+                            "Microphone returned silent zeros (blocked by Android/OEM background policy or another app)."
+                        )
+                    }
+                    return@launch
+                }
+
                 val durationMs = System.currentTimeMillis() - startTimeMs
                 val userStopped = stopRequested.get()
-                if (!speechDetected && !userStopped) {
+                val hasManualSpeech = userStopped && totalSamples >= sampleRate / 4 && maxPeakAbs >= 250
+                val hasSoftSpeech = maxPeakAbs >= 750 &&
+                    maxObservedRms >= (noiseFloor + 0.016f) &&
+                    totalSamples >= sampleRate / 2
+
+                if (!speechDetected && !hasManualSpeech && !hasSoftSpeech) {
                     emitMain { onError("No voice detected. Speak closer to mic and try again.") }
                     return@launch
                 }
@@ -166,8 +222,27 @@ class DirectAudioRecorder(
                     return@launch
                 }
 
-                val wavBytes = WavEncoder.encodePcm16Mono(captured, totalSamples, sampleRate)
-                emitMain { onAudioCaptured(wavBytes, durationMs) }
+                // Trim dead leading/trailing silence (keep 250ms pre-roll and 250ms post-roll).
+                val padSamples = sampleRate / 4
+                val trimStart: Int
+                val trimEnd: Int
+                if (speechDetected) {
+                    trimStart = (speechStartSample - padSamples).coerceIn(0, totalSamples)
+                    trimEnd = (lastLoudSample + padSamples).coerceIn(trimStart, totalSamples)
+                } else {
+                    trimStart = 0
+                    trimEnd = totalSamples
+                }
+                val trimLen = (trimEnd - trimStart).coerceAtLeast(0)
+                if (trimLen < sampleRate / 6) {
+                    emitMain { onError("Audio too short. Tap orb and speak your command.") }
+                    return@launch
+                }
+
+                val normalizedPcm = WavEncoder.normalizePcmForSpeech(captured, trimStart, trimLen)
+                val wavBytes = WavEncoder.encodePcm16Mono(normalizedPcm, normalizedPcm.size, sampleRate)
+                val trimmedDurationMs = (normalizedPcm.size * 1000L) / sampleRate
+                emitMain { onAudioCaptured(wavBytes, max(durationMs, trimmedDurationMs)) }
             } catch (e: Exception) {
                 isRecordingActive = false
                 emitMain {
@@ -210,8 +285,9 @@ class DirectAudioRecorder(
         bufferBytes: Int
     ): AudioRecord? {
         val sources = listOf(
+            MediaRecorder.AudioSource.MIC,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
+            MediaRecorder.AudioSource.DEFAULT
         )
         for (source in sources) {
             val rec = runCatching {
@@ -232,11 +308,13 @@ class DirectAudioRecorder(
     }
 
     companion object {
+        const val DEFAULT_NO_SPEECH_TIMEOUT_MS = 6500L
         private const val CHUNK_SAMPLES = 1024 // ~64ms per read at 16kHz
-        private const val NOISE_CALIBRATION_MS = 300L
-        private const val MIN_SPEECH_MS = 350L
-        private const val SILENCE_AUTO_STOP_MS = 1500L
-        private const val NO_SPEECH_TIMEOUT_MS = 6500L
-        private const val MAX_DURATION_SECONDS = 10
+        private const val STARTUP_SETTLE_MS = 120L
+        private const val CALIBRATION_END_MS = 320L
+        private const val ZERO_AUDIO_DETECT_MS = 950L
+        private const val MIN_SPEECH_MS = 280L
+        private const val SILENCE_AUTO_STOP_MS = 1200L
+        private const val MAX_DURATION_SECONDS = 12
     }
 }

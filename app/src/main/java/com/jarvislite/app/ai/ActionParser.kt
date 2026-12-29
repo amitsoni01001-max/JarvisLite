@@ -178,6 +178,21 @@ object ActionParser {
         }
     }
 
+    /**
+     * Parses a recommended replacement model ID from Gemini HTTP 404 deprecation errors.
+     * Example: "...models/gemini-2.0-flash is no longer available. Please update your code to use models/gemini-3.8-flash..."
+     * -> returns "gemini-3.8-flash".
+     */
+    fun extractSuggestedModelFromError(errorMessage: String): String? {
+        if (errorMessage.isBlank()) return null
+        val useRegex = Regex("""(?:use|to)\s+models/(gemini-[a-zA-Z0-9._-]+)""", RegexOption.IGNORE_CASE)
+        useRegex.find(errorMessage)?.groupValues?.getOrNull(1)?.let { return it }
+
+        val anyRegex = Regex("""models/(gemini-[a-zA-Z0-9._-]+)""", RegexOption.IGNORE_CASE)
+        val matches = anyRegex.findAll(errorMessage).toList()
+        return if (matches.size >= 2) matches.last().groupValues[1] else null
+    }
+
     private fun extractJsonObject(rawText: String): String? {
         var text = rawText.trim()
         if (text.startsWith("```")) {

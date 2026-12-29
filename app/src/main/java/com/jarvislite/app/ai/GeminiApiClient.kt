@@ -21,7 +21,9 @@ sealed class GeminiCallResult {
         val action: AssistantAction,
         val httpCode: Int,
         val latencyMs: Long,
-        val rawModelText: String
+        val rawModelText: String,
+        val usedModel: String = "",
+        val autoMigratedFrom: String? = null
     ) : GeminiCallResult()
 
     data class Error(
@@ -36,7 +38,7 @@ sealed class GeminiCallResult {
  * Fast OkHttp client for the Gemini REST API generateContent endpoint.
  * - Supports BOTH text commands AND direct multimodal WAV audio commands (`inline_data`).
  * - Uses x-goog-api-key header (never logs key or appends to URL).
- * - Disables thinking tokens (thinkingBudget = 0) on gemini-2.5-flash* for snappy voice latency.
+ * - Configures thinkingLevel safely for Gemini 3.x models and auto-heals retired 404 model IDs.
  */
 class GeminiApiClient {
 
@@ -75,8 +77,9 @@ class GeminiApiClient {
             append("User command: $userCommand")
         }
         val userParts = JSONArray().put(JSONObject().put("text", contextLine))
-        val payload = buildRequestPayload(cleanModel, userParts, recentHistory, requireTranscript = false)
-        executePayload(apiKey, cleanModel, payload)
+        executeWithAutoFallback(apiKey, cleanModel) { candidateModel ->
+            buildRequestPayload(candidateModel, userParts, recentHistory, requireTranscript = false)
+        }
     }
 
     suspend fun interpretAudioCommand(
@@ -117,8 +120,56 @@ class GeminiApiClient {
                         .put("data", base64Audio)
                 )
             )
-        val payload = buildRequestPayload(cleanModel, userParts, recentHistory, requireTranscript = true)
-        executePayload(apiKey, cleanModel, payload)
+        executeWithAutoFallback(apiKey, cleanModel) { candidateModel ->
+            buildRequestPayload(candidateModel, userParts, recentHistory, requireTranscript = true)
+        }
+    }
+
+    private fun executeWithAutoFallback(
+        apiKey: String,
+        initialModel: String,
+        payloadBuilder: (String) -> JSONObject
+    ): GeminiCallResult {
+        val firstResult = executePayload(apiKey, initialModel, payloadBuilder(initialModel))
+        if (firstResult is GeminiCallResult.Success) {
+            return firstResult.copy(usedModel = initialModel)
+        }
+
+        val firstErr = firstResult as GeminiCallResult.Error
+        val looksRetired = firstErr.httpCode == 404 ||
+            firstErr.errorMessage.contains("no longer available", ignoreCase = true) ||
+            firstErr.errorMessage.contains("not found", ignoreCase = true)
+
+        if (!looksRetired) {
+            return firstErr
+        }
+
+        val candidates = listOfNotNull(
+            ActionParser.extractSuggestedModelFromError(firstErr.errorMessage),
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash"
+        ).distinct().filter { !it.equals(initialModel, ignoreCase = true) }
+
+        var lastError: GeminiCallResult.Error = firstErr
+        for (candidate in candidates) {
+            val retryResult = executePayload(apiKey, candidate, payloadBuilder(candidate))
+            if (retryResult is GeminiCallResult.Success) {
+                return retryResult.copy(
+                    usedModel = candidate,
+                    autoMigratedFrom = initialModel
+                )
+            }
+            if (retryResult is GeminiCallResult.Error) {
+                lastError = retryResult
+                val candidateRetired = retryResult.httpCode == 404 ||
+                    retryResult.errorMessage.contains("no longer available", ignoreCase = true)
+                if (!candidateRetired) {
+                    return retryResult
+                }
+            }
+        }
+        return lastError
     }
 
     private fun executePayload(
@@ -163,7 +214,8 @@ class GeminiApiClient {
                         action = parsed.action,
                         httpCode = response.code,
                         latencyMs = latency,
-                        rawModelText = parsed.rawModelText
+                        rawModelText = parsed.rawModelText,
+                        usedModel = cleanModel
                     )
                     is ParsedGeminiResult.Error -> GeminiCallResult.Error(
                         httpCode = response.code,
@@ -208,7 +260,7 @@ class GeminiApiClient {
         )
         return when (result) {
             is GeminiCallResult.Success -> ApiTestResult.Success(
-                model = sanitizeModelName(model),
+                model = result.usedModel.ifBlank { sanitizeModelName(model) },
                 latencyMs = result.latencyMs,
                 reply = result.action.spokenReply
             )
@@ -219,7 +271,7 @@ class GeminiApiClient {
     private fun sanitizeModelName(rawModel: String): String {
         return rawModel.trim()
             .removePrefix("models/")
-            .ifEmpty { "gemini-2.5-flash" }
+            .ifEmpty { "gemini-3.5-flash-lite" }
     }
 
     private fun buildGenerateContentUrl(model: String): HttpUrl {
@@ -308,16 +360,34 @@ class GeminiApiClient {
             .put("required", required)
 
         val generationConfig = JSONObject()
-            .put("temperature", 0.1)
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
 
-        // Speed optimization: disable internal thinking tokens ONLY for Gemini 2.5 Flash models.
-        if (cleanModel.startsWith("gemini-2.5-flash", ignoreCase = true)) {
-            generationConfig.put(
-                "thinkingConfig",
-                JSONObject().put("thinkingBudget", 0)
-            )
+        // Gemini 2.5 and 3.x models optimize reasoning at default temperature.
+        if (!cleanModel.startsWith("gemini-3", ignoreCase = true) &&
+            !cleanModel.startsWith("gemini-2.5", ignoreCase = true)
+        ) {
+            generationConfig.put("temperature", 0.1)
+        }
+
+        // Safe thinkingLevel configuration per model family (never send "minimal" to 3.8/3.6 Flash).
+        val modelLower = cleanModel.lowercase()
+        when {
+            modelLower.startsWith("gemini-3.5-flash-lite") ||
+                modelLower.startsWith("gemini-3.1-flash-lite") -> {
+                generationConfig.put(
+                    "thinkingConfig",
+                    JSONObject().put("thinkingLevel", "minimal")
+                )
+            }
+            modelLower.startsWith("gemini-3.8-flash") ||
+                modelLower.startsWith("gemini-3.7-flash") ||
+                modelLower.startsWith("gemini-3.6-flash") -> {
+                generationConfig.put(
+                    "thinkingConfig",
+                    JSONObject().put("thinkingLevel", "low")
+                )
+            }
         }
 
         return JSONObject()

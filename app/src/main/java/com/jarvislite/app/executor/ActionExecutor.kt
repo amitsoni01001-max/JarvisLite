@@ -97,6 +97,11 @@ class ActionExecutor(context: Context) {
         }
     }
 
+    private fun startExternalActivity(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        appContext.startActivity(intent)
+    }
+
     private fun openApp(appQuery: String): ExecutionResult {
         val query = appQuery.trim()
         if (query.isEmpty()) {
@@ -139,10 +144,13 @@ class ActionExecutor(context: Context) {
             )
 
         return try {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            appContext.startActivity(launchIntent)
+            startExternalActivity(launchIntent)
             ExecutionResult.Success(
                 "Opened ${match.app.label} (${match.app.packageName}, score=${match.score})."
+            )
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked launching ${match.app.label}: allow 'Display pop-up windows while running in the background' in App Info."
             )
         } catch (e: Exception) {
             ExecutionResult.Error(
@@ -160,22 +168,23 @@ class ActionExecutor(context: Context) {
         val ytSearchIntent = Intent(Intent.ACTION_SEARCH).apply {
             setPackage("com.google.android.youtube")
             putExtra("query", query)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
-            appContext.startActivity(ytSearchIntent)
+            startExternalActivity(ytSearchIntent)
             return ExecutionResult.Success("Opened YouTube search for '$query'.")
         } catch (_: Exception) {
             // Fall through to browser/YouTube URL fallback
         }
 
         val webUri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}")
-        val fallbackIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, webUri)
         return try {
-            appContext.startActivity(fallbackIntent)
+            startExternalActivity(fallbackIntent)
             ExecutionResult.Success("Opened YouTube results for '$query'.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening YouTube: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open YouTube: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -193,17 +202,18 @@ class ActionExecutor(context: Context) {
             if (parsed.label.isNotEmpty()) {
                 putExtra(AlarmClock.EXTRA_MESSAGE, parsed.label)
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
         return try {
-            appContext.startActivity(intent)
+            startExternalActivity(intent)
             val labelSuffix = if (parsed.label.isNotEmpty()) " ('${parsed.label}')" else ""
             ExecutionResult.Success("Timer intent sent for ${parsed.seconds}s$labelSuffix.")
         } catch (_: ActivityNotFoundException) {
             ExecutionResult.Error("No Clock app available to handle AlarmClock.ACTION_SET_TIMER.")
         } catch (e: SecurityException) {
-            ExecutionResult.Error("Permission denied setting timer: ${e.message}")
+            ExecutionResult.Error(
+                "Permission denied setting timer: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to set timer: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -222,17 +232,18 @@ class ActionExecutor(context: Context) {
             if (parsed.label.isNotEmpty()) {
                 putExtra(AlarmClock.EXTRA_MESSAGE, parsed.label)
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
         return try {
-            appContext.startActivity(intent)
+            startExternalActivity(intent)
             val labelSuffix = if (parsed.label.isNotEmpty()) " ('${parsed.label}')" else ""
             ExecutionResult.Success("Alarm set screen opened for ${parsed.formatted24h()}$labelSuffix.")
         } catch (_: ActivityNotFoundException) {
             ExecutionResult.Error("No Clock app available to handle AlarmClock.ACTION_SET_ALARM.")
         } catch (e: SecurityException) {
-            ExecutionResult.Error("Permission denied setting alarm: ${e.message}")
+            ExecutionResult.Error(
+                "Permission denied setting alarm: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to set alarm: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -329,15 +340,17 @@ class ActionExecutor(context: Context) {
         }
 
         val uri = Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}")
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        val intent = Intent(Intent.ACTION_VIEW, uri)
 
         return try {
-            appContext.startActivity(intent)
+            startExternalActivity(intent)
             ExecutionResult.Success("Opened Google Search for '$query'.")
         } catch (_: ActivityNotFoundException) {
             ExecutionResult.Error("No browser app found to open search query '$query'.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening browser: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open search: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -370,12 +383,14 @@ class ActionExecutor(context: Context) {
             lookup.second
         }
 
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$resolvedNumber")).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$resolvedNumber"))
         return try {
-            appContext.startActivity(intent)
+            startExternalActivity(intent)
             ExecutionResult.Success("Opened dialer for $resolvedNumber.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening dialer: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open dialer: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -405,17 +420,14 @@ class ActionExecutor(context: Context) {
                 )
                 val waIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                     setPackage("com.whatsapp")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 try {
-                    appContext.startActivity(waIntent)
+                    startExternalActivity(waIntent)
                     return ExecutionResult.Success("Opened WhatsApp chat with $recipientRaw.")
                 } catch (_: Exception) {
-                    val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
+                    val browserIntent = Intent(Intent.ACTION_VIEW, uri)
                     runCatching {
-                        appContext.startActivity(browserIntent)
+                        startExternalActivity(browserIntent)
                         return ExecutionResult.Success("Opened WhatsApp link for $recipientRaw.")
                     }
                 }
@@ -427,13 +439,16 @@ class ActionExecutor(context: Context) {
             type = "text/plain"
             setPackage("com.whatsapp")
             putExtra(Intent.EXTRA_TEXT, message)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
-            appContext.startActivity(sendIntent)
+            startExternalActivity(sendIntent)
             ExecutionResult.Success("Opened WhatsApp to choose recipient for message.")
         } catch (_: ActivityNotFoundException) {
             ExecutionResult.Error("WhatsApp is not installed on this device.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening WhatsApp: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open WhatsApp: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -457,20 +472,20 @@ class ActionExecutor(context: Context) {
             "apps" -> Intent(Settings.ACTION_APPLICATION_SETTINGS)
             "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             else -> Intent(Settings.ACTION_SETTINGS)
-        }.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
         return try {
-            appContext.startActivity(intent)
+            startExternalActivity(intent)
             ExecutionResult.Success("Opened Android settings ($target).")
         } catch (_: ActivityNotFoundException) {
             runCatching {
-                appContext.startActivity(
-                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                startExternalActivity(Intent(Settings.ACTION_SETTINGS))
             }
             ExecutionResult.Success("Opened main Android Settings.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening Settings: allow 'Display pop-up windows while running in the background' in App Info."
+            )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open settings: ${e.message ?: e.javaClass.simpleName}")
         }

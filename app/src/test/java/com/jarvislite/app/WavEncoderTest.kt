@@ -38,4 +38,30 @@ class WavEncoderTest {
         assertTrue("Expected loud RMS > 0.5, got $rms", rms > 0.5f)
         assertTrue("Expected RMS <= 1.0, got $rms", rms <= 1.0f)
     }
+
+    @Test
+    fun computesPeakAbsSafelyIncludingMinValue() {
+        val samples = shortArrayOf(0, -1200, Short.MIN_VALUE, 5000)
+        assertEquals(32_768, WavEncoder.computePeakAbs(samples, samples.size))
+    }
+
+    @Test
+    fun encodesSliceAndNormalizesSoftSpeechOnly() {
+        val padded = ShortArray(100) { i ->
+            if (i in 20 until 60) 2000 else 0
+        }
+        val sliceWav = WavEncoder.encodePcm16MonoSlice(padded, 20, 40, sampleRate = 16_000)
+        assertEquals(44 + 40 * 2, sliceWav.size)
+        val firstSample = (sliceWav[44].toInt() and 0xFF) or (sliceWav[45].toInt() shl 8)
+        assertEquals(2000, firstSample)
+
+        val boosted = WavEncoder.normalizePcmForSpeech(padded, 20, 40)
+        assertEquals(40, boosted.size)
+        val boostedPeak = WavEncoder.computePeakAbs(boosted, boosted.size)
+        assertTrue("Expected boosted peak near 12000, got $boostedPeak", boostedPeak in 11_000..12_500)
+
+        val nearSilence = ShortArray(40) { 100 }
+        val untouched = WavEncoder.normalizePcmForSpeech(nearSilence, 0, nearSilence.size)
+        assertEquals(100, untouched[0].toInt())
+    }
 }

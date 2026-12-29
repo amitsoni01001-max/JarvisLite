@@ -185,7 +185,7 @@ fun HomeScreen(
                             )
                         ) {
                             Text(
-                                text = "v3.0",
+                                text = "v4.0",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (uiState.fastLocalMode) StatusActiveGreen else PrimaryCobalt,
@@ -194,6 +194,7 @@ fun HomeScreen(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
                 },
                 actions = {
@@ -201,7 +202,7 @@ fun HomeScreen(
                         color = if (uiState.isOverlayRunning) StatusActiveGreenBg else PrimaryCobaltContainer,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .padding(end = 2.dp)
+                            .padding(end = 4.dp)
                             .clickable { onToggleOverlay() }
                     ) {
                         Row(

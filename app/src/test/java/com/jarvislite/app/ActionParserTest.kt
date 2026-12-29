@@ -105,4 +105,11 @@ class ActionParserTest {
         assertEquals("YouTube kholo", action.transcript)
         assertEquals(ActionType.OPEN_APP, action.action)
     }
+
+    @Test
+    fun extractsSuggestedModelFrom404DeprecationError() {
+        val msg = "HTTP 404 (NOT_FOUND): This model models/gemini-2.0-flash is no longer available. " +
+            "Please update your code to use models/gemini-3.8-flash for the latest features and improvements."
+        assertEquals("gemini-3.8-flash", ActionParser.extractSuggestedModelFromError(msg))
+    }
 }
