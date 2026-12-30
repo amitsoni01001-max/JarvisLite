@@ -714,7 +714,7 @@ fun HomeScreen(
                 }
 
                 // Ephemeral compact voice pill ONLY while listening or thinking (idle stays pure!)
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = uiState.isListening || uiState.isProcessing,
                     enter = fadeIn() + slideInVertically { it / 2 },
                     exit = fadeOut() + slideOutVertically { it / 2 },
