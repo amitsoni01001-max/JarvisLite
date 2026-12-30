@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v6.0",
+                        text = "User Guide · v7.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -133,6 +133,15 @@ fun UserGuideScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            GuideCard(
+                title = "0. Mark-85 Gold-Cyan HUD (v7.0)",
+                subtitle = if (isHinglish) {
+                    "Home screen ab pure Iron Man Arc Reactor HUD hai. Center Reactor dabakar bolein. Neeche '▲ COMMAND DECK' (ya top-left 'VOICE LINK' / 'DIAGNOSTICS LOG') tap karke Controls, Chat, aur Logs kholein. Center '⏻' se Kill Switch, top-right triangle se Live Screen Cast, bottom-left Stark emblem se Floating Orb, aur top-right 'J.A.R.V.I.S.' se Settings khulega."
+                } else {
+                    "Home is now the pure full-screen Gold-Cyan Arc Reactor HUD. Tap the center Reactor to speak. Tap '▲ COMMAND DECK' (or 'VOICE LINK' / 'DIAGNOSTICS LOG') to open minimized Controls, Chat, and Telemetry. Center '⏻' triggers Kill Switch, top-right triangle toggles Live Screen Cast, bottom-left emblem toggles the Floating Orb, and 'J.A.R.V.I.S.' opens Settings."
+                }
+            ) {}
+
             // Section 1: Live 5-Step Setup Checklist
             GuideCard(
                 title = "1. Live 5-Step Setup Checklist",

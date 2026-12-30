@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
 
             SideEffect {
                 val barColor = if (uiState.starkHudTheme) {
-                    android.graphics.Color.parseColor("#030914")
+                    android.graphics.Color.parseColor("#020711")
                 } else {
                     android.graphics.Color.parseColor("#F8FAFC")
                 }

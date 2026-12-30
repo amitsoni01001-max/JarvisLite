@@ -33,6 +33,13 @@ class SecurePrefsManager(context: Context) {
                 .putBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, true)
                 .apply()
         }
+        // One-time v7.0 migration: switch upgrading users to the new Gold-Cyan J.A.R.V.I.S. HUD theme.
+        if (!prefs.getBoolean(KEY_V7_HUD_THEME_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_STARK_HUD_THEME, true)
+                .putBoolean(KEY_V7_HUD_THEME_MIGRATED, true)
+                .apply()
+        }
     }
 
     private fun initPreferences(): SharedPreferences {
@@ -230,6 +237,7 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_OVERLAY_Y_RATIO = "overlay_y_ratio"
         private const val KEY_OVERLAY_DOCKED_RIGHT = "overlay_docked_right"
         private const val KEY_STARK_HUD_THEME = "stark_hud_theme"
+        private const val KEY_V7_HUD_THEME_MIGRATED = "v7_hud_theme_migrated"
         private const val KEY_SAVED_NOTES = "stark_saved_notes"
         private const val KEY_SCREEN_CAST_ENABLED = "screen_cast_enabled"
     }

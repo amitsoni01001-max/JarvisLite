@@ -18,6 +18,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
 import android.graphics.RectF
@@ -397,12 +398,12 @@ class JarvisOverlayService : Service() {
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             textSize = 11.5f
-            setTextColor(Color.parseColor("#E6F7FF"))
+            setTextColor(Color.parseColor("#E8FAFF"))
             setPadding(dp(12), dp(7), dp(12), dp(7))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0030B18"))
+                setColor(Color.parseColor("#EE020814"))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#00E5FF"))
+                setStroke(dp(1), Color.parseColor("#4CEEFF"))
             }
             elevation = dp(6).toFloat()
             setOnClickListener { toggleHudExpanded() }
@@ -422,14 +423,15 @@ class JarvisOverlayService : Service() {
         val hudChip = TextView(this).apply {
             text = "HUD"
             gravity = Gravity.CENTER
-            textSize = 9.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#00E5FF"))
+            textSize = 9.0f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#4CEEFF"))
             setPadding(dp(9), dp(2), dp(9), dp(2))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6030B18"))
+                setColor(Color.parseColor("#EC020814"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#00E5FF"))
+                setStroke(dp(1), Color.parseColor("#F3CE7A"))
             }
             elevation = dp(4).toFloat()
             setOnClickListener {
@@ -649,9 +651,9 @@ class JarvisOverlayService : Service() {
             visibility = View.GONE
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F5030B18"))
+                setColor(Color.parseColor("#F5020814"))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#00E5FF"))
+                setStroke(dp(1), Color.parseColor("#4CEEFF"))
             }
             elevation = dp(10).toFloat()
         }
@@ -662,23 +664,23 @@ class JarvisOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleTv = TextView(this).apply {
-            text = "J.A.R.V.I.S · MK-85"
+            text = "J.A.R.V.I.S. · MK-85"
             textSize = 10.5f
             typeface = Typeface.MONOSPACE
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#00E5FF"))
+            setTextColor(Color.parseColor("#F3CE7A"))
             letterSpacing = 0.08f
         }
         val badgeTv = TextView(this).apply {
             text = "READY"
             textSize = 8.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#34D399"))
+            setTextColor(Color.parseColor("#2BF0B8"))
             setPadding(dp(6), dp(2), dp(6), dp(2))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2210B981"))
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.parseColor("#4434D399"))
+                setStroke(dp(1), Color.parseColor("#442BF0B8"))
             }
         }
         val spacer = View(this)
@@ -695,7 +697,7 @@ class JarvisOverlayService : Service() {
             text = "✕"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#7FB3D5"))
+            setTextColor(Color.parseColor("#7FBCD4"))
             setPadding(dp(6), dp(2), dp(4), dp(2))
             setOnClickListener { toggleHudExpanded() }
         }
@@ -716,14 +718,14 @@ class JarvisOverlayService : Service() {
         val transcriptTv = TextView(this).apply {
             text = "Tap Speak or Scan to control this screen."
             textSize = 11f
-            setTextColor(Color.parseColor("#E6F7FF"))
+            setTextColor(Color.parseColor("#E8FAFF"))
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(9), dp(7), dp(9), dp(7))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0B192E"))
+                setColor(Color.parseColor("#061526"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#0E4F73"))
+                setStroke(dp(1), Color.parseColor("#155C7A"))
             }
         }
         card.addView(
@@ -738,7 +740,7 @@ class JarvisOverlayService : Service() {
         val primaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val speakBtn = makeHudButton("Speak", "#0284C7", "#00E5FF") {
+        val speakBtn = makeHudButton("Speak", "#04334C", "#4CEEFF") {
             if (hudExpanded) toggleHudExpanded()
             engine.toggleVoiceListening()
         }
@@ -825,7 +827,7 @@ class JarvisOverlayService : Service() {
             text = "Hide Floating Orb"
             gravity = Gravity.CENTER
             textSize = 10.5f
-            setTextColor(Color.parseColor("#7FB3D5"))
+            setTextColor(Color.parseColor("#7FBCD4"))
             setPadding(0, dp(8), 0, dp(2))
             setOnClickListener {
                 engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb hidden from HUD.")
@@ -876,11 +878,11 @@ class JarvisOverlayService : Service() {
             gravity = Gravity.CENTER
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(Color.parseColor("#7CF0FF"))
             setPadding(dp(2), dp(6), dp(2), dp(6))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            background = makeRoundedBg("#0B192E", "#0E4F73", 8)
+            background = makeRoundedBg("#061526", "#155C7A", 8)
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -999,15 +1001,25 @@ class JarvisOverlayService : Service() {
             state.screenCastEnabled -> "CAST"
             else -> "HUD"
         }
+        hudToggleChip?.setTextColor(
+            Color.parseColor(
+                when {
+                    state.sensitiveAppActive && state.screenCastEnabled -> "#EF4444"
+                    state.screenCastEnabled && !hudExpanded -> "#F3CE7A"
+                    else -> "#4CEEFF"
+                }
+            )
+        )
         hudToggleChip?.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (state.screenCastEnabled && !hudExpanded) "#E6042638" else "#E6030B18"))
+            setColor(Color.parseColor(if (state.screenCastEnabled && !hudExpanded) "#EE041828" else "#EC020814"))
             cornerRadius = dp(10).toFloat()
             setStroke(
                 dp(1),
                 Color.parseColor(
                     when {
-                        state.sensitiveAppActive && state.screenCastEnabled -> "#F59E0B"
-                        else -> "#00E5FF"
+                        state.sensitiveAppActive && state.screenCastEnabled -> "#EF4444"
+                        state.screenCastEnabled && !hudExpanded -> "#4CEEFF"
+                        else -> "#F3CE7A"
                     }
                 )
             )
@@ -1046,9 +1058,9 @@ class JarvisOverlayService : Service() {
             }
             val badgeColor = when {
                 state.sensitiveAppActive -> "#FCA5A5"
-                state.isListening -> "#34D399"
-                state.isProcessing -> "#FBBF24"
-                else -> "#00E5FF"
+                state.isListening -> "#2BF0B8"
+                state.isProcessing -> "#F3CE7A"
+                else -> "#4CEEFF"
             }
             hudBadge?.text = badgeLabel
             hudBadge?.setTextColor(Color.parseColor(badgeColor))
@@ -1066,7 +1078,7 @@ class JarvisOverlayService : Service() {
                 state.latestUserText.isNotBlank() || state.latestAssistantReply.isNotBlank() -> {
                     buildString {
                         if (state.latestUserText.isNotBlank()) append("You: ${state.latestUserText}\n")
-                        if (state.latestAssistantReply.isNotBlank()) append("J.A.R.V.I.S: ${state.latestAssistantReply}")
+                        if (state.latestAssistantReply.isNotBlank()) append("J.A.R.V.I.S.: ${state.latestAssistantReply}")
                     }.trim()
                 }
                 else -> "Tap Speak or Scan to control this screen."
@@ -1074,20 +1086,20 @@ class JarvisOverlayService : Service() {
 
             btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
             btnSpeak?.background = makeRoundedBg(
-                if (state.isListening) "#059669" else "#0284C7",
-                if (state.isListening) "#6EE7B7" else "#00E5FF",
+                if (state.isListening) "#064E3B" else "#04334C",
+                if (state.isListening) "#2BF0B8" else "#4CEEFF",
                 10
             )
             btnCast?.text = if (state.screenCastEnabled) "Cast ON" else "Cast"
             btnCast?.background = makeRoundedBg(
-                if (state.screenCastEnabled) "#042638" else "#0B192E",
-                if (state.screenCastEnabled) "#00E5FF" else "#0E4F73",
+                if (state.screenCastEnabled) "#09253B" else "#061526",
+                if (state.screenCastEnabled) "#F3CE7A" else "#155C7A",
                 10
             )
             btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
             btnAuto?.background = makeRoundedBg(
-                if (state.handsFreeMode) "#065F46" else "#0B192E",
-                if (state.handsFreeMode) "#34D399" else "#0E4F73",
+                if (state.handsFreeMode) "#063D34" else "#061526",
+                if (state.handsFreeMode) "#2BF0B8" else "#155C7A",
                 10
             )
             return
@@ -1137,9 +1149,9 @@ class JarvisOverlayService : Service() {
         val pill = statusPill ?: return
         pill.text = text
         pill.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (isError) "#F0991B1B" else "#EE0F172A"))
+            setColor(Color.parseColor(if (isError) "#F07F1D1D" else "#EE020814"))
             cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), Color.parseColor(if (isError) "#FCA5A5" else "#06B6D4"))
+            setStroke(dp(1), Color.parseColor(if (isError) "#FCA5A5" else "#4CEEFF"))
         }
         pill.visibility = View.VISIBLE
         mainHandler.removeCallbacks(hideStatusRunnable)
@@ -1165,8 +1177,8 @@ class JarvisOverlayService : Service() {
     }
 
     /**
-     * Custom hardware-friendly Arc-Reactor mini orb drawn directly onto Canvas.
-     * Pre-allocates Paint/RectF/Shaders outside onDraw to stay buttery smooth over other apps.
+     * Custom hardware-friendly Gold-and-Cyan notched Arc Reactor mini orb matching the v7.0 HUD.
+     * Pre-allocates all Paint/Path/RectF/Shader objects outside onDraw() for smooth 60fps rendering.
      */
     private class JarvisMiniOrbView(context: Context) : View(context) {
 
@@ -1180,58 +1192,81 @@ class JarvisOverlayService : Service() {
         private var animator: ValueAnimator? = null
 
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#EA020814")
+        }
+        private val bezelGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 3.4f * density
+            color = Color.argb(85, 214, 168, 86)
+        }
+        private val bezelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 1.55f * density
+            color = Color.parseColor("#F3CE7A")
         }
         private val castRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.9f * density
-            color = Color.argb(230, 0, 229, 255)
+            strokeWidth = 1.7f * density
+            color = Color.argb(225, 76, 238, 255)
         }
         private val autoRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.4f * density
-            pathEffect = DashPathEffect(floatArrayOf(6f * density, 5f * density), 0f)
-            color = Color.argb(190, 52, 211, 153)
+            strokeWidth = 1.3f * density
+            pathEffect = DashPathEffect(floatArrayOf(5f * density, 4f * density), 0f)
+            color = Color.argb(200, 43, 240, 184)
         }
         private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.6f * density
         }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+        }
+        private val filamentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+            strokeWidth = 1.1f * density
+            color = Color.argb(215, 242, 254, 255)
+        }
+        private val coilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+            strokeWidth = 3.2f * density
+        }
+        private val goldTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.1f * density
+            color = Color.parseColor("#E8C170")
         }
         private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }
-        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val innerContainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            color = Color.argb(135, 255, 255, 255)
-            strokeWidth = 1.9f * density
+            strokeWidth = 1.15f * density
+            color = Color.argb(215, 184, 250, 255)
         }
         private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = Color.parseColor("#020711")
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeWidth = 2.0f * density
         }
         private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = Color.parseColor("#020711")
             style = Paint.Style.FILL
         }
 
-        private val coilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.BUTT
-            strokeWidth = 2.9f * density
-        }
         private val outerArcRect = RectF()
         private val coilRect = RectF()
-        private val sheenRect = RectF()
-        private val micBodyRect = RectF()
-        private val micStandRect = RectF()
+        private val bezelPath = Path()
+        private val notchAngles = doubleArrayOf(0.0, 45.0, 135.0, 180.0, 225.0, 315.0)
 
         private var shaderWidth = 0
         private var shaderHeight = 0
@@ -1240,9 +1275,10 @@ class JarvisOverlayService : Service() {
         private var coreShader: RadialGradient? = null
         private var haloShader: RadialGradient? = null
 
-        private var accentColor = Color.parseColor("#00E5FF")
-        private var midColor = Color.parseColor("#0284C7")
-        private var deepColor = Color.parseColor("#0C2D57")
+        private var accentColor = Color.parseColor("#4CEEFF")
+        private var midColor = Color.parseColor("#00A8E8")
+        private var deepColor = Color.parseColor("#032A4D")
+        private var bezelGoldColor = Color.parseColor("#F3CE7A")
 
         fun updateState(mode: OrbMode, rms: Float, autoListen: Boolean, screenCast: Boolean) {
             val modeChanged = mode != orbMode
@@ -1261,40 +1297,47 @@ class JarvisOverlayService : Service() {
         private fun applyPalette(mode: OrbMode) {
             when (mode) {
                 OrbMode.IDLE -> {
-                    accentColor = Color.parseColor("#00E5FF")
-                    midColor = Color.parseColor("#0284C7")
-                    deepColor = Color.parseColor("#0C2D57")
+                    accentColor = Color.parseColor("#4CEEFF")
+                    midColor = Color.parseColor("#00A8E8")
+                    deepColor = Color.parseColor("#032A4D")
+                    bezelGoldColor = Color.parseColor("#F3CE7A")
                 }
                 OrbMode.LISTENING -> {
-                    accentColor = Color.parseColor("#34D399")
+                    accentColor = Color.parseColor("#2BF0B8")
                     midColor = Color.parseColor("#059669")
-                    deepColor = Color.parseColor("#065F46")
+                    deepColor = Color.parseColor("#064E3B")
+                    bezelGoldColor = Color.parseColor("#F3CE7A")
                 }
                 OrbMode.HEARING -> {
-                    accentColor = Color.parseColor("#6EE7B7")
+                    accentColor = Color.parseColor("#5CFFE0")
                     midColor = Color.parseColor("#10B981")
                     deepColor = Color.parseColor("#047857")
+                    bezelGoldColor = Color.parseColor("#FFE6A8")
                 }
                 OrbMode.PROCESSING -> {
-                    accentColor = Color.parseColor("#FBBF24")
-                    midColor = Color.parseColor("#D97706")
-                    deepColor = Color.parseColor("#92400E")
+                    accentColor = Color.parseColor("#FFE6A8")
+                    midColor = Color.parseColor("#D6A856")
+                    deepColor = Color.parseColor("#6B4E1B")
+                    bezelGoldColor = Color.parseColor("#FFE6A8")
                 }
                 OrbMode.ALERT -> {
                     accentColor = Color.parseColor("#FCA5A5")
                     midColor = Color.parseColor("#DC2626")
                     deepColor = Color.parseColor("#7F1D1D")
+                    bezelGoldColor = Color.parseColor("#EF4444")
                 }
             }
+            bezelPaint.color = bezelGoldColor
+            goldTickPaint.color = bezelGoldColor
         }
 
         private fun adjustAnimatorSpeed(mode: OrbMode) {
             val targetDuration = when (mode) {
-                OrbMode.HEARING -> 1400L
-                OrbMode.LISTENING -> 2200L
-                OrbMode.PROCESSING -> 1700L
+                OrbMode.HEARING -> 1600L
+                OrbMode.LISTENING -> 2600L
+                OrbMode.PROCESSING -> 1900L
                 OrbMode.ALERT -> 2400L
-                OrbMode.IDLE -> 5400L
+                OrbMode.IDLE -> 7600L
             }
             val anim = animator ?: return
             if (anim.duration != targetDuration) {
@@ -1320,7 +1363,7 @@ class JarvisOverlayService : Service() {
         private fun startAnimationLoop() {
             if (animator != null) return
             animator = ValueAnimator.ofFloat(0f, 360f).apply {
-                duration = 5400L
+                duration = 7600L
                 interpolator = LinearInterpolator()
                 repeatCount = ValueAnimator.INFINITE
                 repeatMode = ValueAnimator.RESTART
@@ -1348,26 +1391,52 @@ class JarvisOverlayService : Service() {
             val cx = w / 2f
             val cy = h / 2f
             val minDim = minOf(w, h).toFloat()
-            val coreR = minDim * 0.305f
-            val haloR = minDim * 0.49f
+            val coreR = minDim * 0.24f
+            val haloR = minDim * 0.495f
+
+            // Pre-build notched 6-lug champagne-gold armor bezel path outside onDraw()
+            val baseR = minDim * 0.405f
+            val notchOut = minDim * 0.036f
+            val notchHalfDeg = 9.0
+            bezelPath.reset()
+            val steps = 120
+            for (i in 0..steps) {
+                val deg = (i * 360.0) / steps
+                var r = baseR
+                for (na in notchAngles) {
+                    var diff = abs(deg - na)
+                    if (diff > 180.0) diff = 360.0 - diff
+                    if (diff <= notchHalfDeg) {
+                        val edge = notchHalfDeg * 0.6
+                        val factor = if (diff <= edge) 1f else ((notchHalfDeg - diff) / (notchHalfDeg - edge)).toFloat()
+                        r = baseR + notchOut * factor.coerceIn(0f, 1f)
+                        break
+                    }
+                }
+                val rad = Math.toRadians(deg)
+                val px = cx + (cos(rad) * r).toFloat()
+                val py = cy + (sin(rad) * r).toFloat()
+                if (i == 0) bezelPath.moveTo(px, py) else bezelPath.lineTo(px, py)
+            }
+            bezelPath.close()
 
             sweepShader = SweepGradient(
                 cx,
                 cy,
                 intArrayOf(
-                    Color.argb(28, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                    Color.argb(65, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
                     accentColor,
                     midColor,
-                    Color.argb(28, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                    Color.argb(65, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
                 ),
-                floatArrayOf(0f, 0.32f, 0.68f, 1f)
+                floatArrayOf(0f, 0.35f, 0.72f, 1f)
             )
             coreShader = RadialGradient(
-                cx - coreR * 0.28f,
-                cy - coreR * 0.30f,
-                coreR * 1.48f,
-                intArrayOf(Color.argb(235, 255, 255, 255), accentColor, midColor, deepColor),
-                floatArrayOf(0f, 0.22f, 0.62f, 1f),
+                cx,
+                cy,
+                coreR * 1.45f,
+                intArrayOf(Color.WHITE, Color.parseColor("#B8FAFF"), accentColor, midColor, deepColor),
+                floatArrayOf(0f, 0.25f, 0.52f, 0.78f, 1f),
                 Shader.TileMode.CLAMP
             )
             haloShader = RadialGradient(
@@ -1375,11 +1444,11 @@ class JarvisOverlayService : Service() {
                 cy,
                 haloR,
                 intArrayOf(
-                    Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
-                    Color.argb(35, Color.red(midColor), Color.green(midColor), Color.blue(midColor)),
+                    Color.argb(130, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                    Color.argb(38, Color.red(midColor), Color.green(midColor), Color.blue(midColor)),
                     Color.TRANSPARENT
                 ),
-                floatArrayOf(0f, 0.62f, 1f),
+                floatArrayOf(0f, 0.68f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
@@ -1396,29 +1465,37 @@ class JarvisOverlayService : Service() {
             val cx = w / 2f
             val cy = h / 2f
             val minDim = minOf(w, h).toFloat()
-            val coreR = minDim * (0.295f + smoothedRms * 0.03f)
-            val ringR = minDim * 0.395f
-            val dotR = minDim * 0.448f
+            val coreR = minDim * (0.205f + smoothedRms * 0.035f)
+            val coilR = minDim * 0.33f
+            val spokeIn = minDim * 0.225f
+            val spokeOut = minDim * 0.305f
             val radPhase = Math.toRadians(spinDeg.toDouble())
 
+            // Outer ambient halo
             haloPaint.shader = haloShader
-            canvas.drawCircle(cx, cy, minDim * 0.49f, haloPaint)
+            canvas.drawCircle(cx, cy, minDim * 0.495f, haloPaint)
 
+            // Deep midnight navy glass backdrop disc so mini reactor pops on light & dark apps
+            canvas.drawCircle(cx, cy, minDim * 0.44f, backdropPaint)
+
+            // Cast LIVE outer ring
             if (isScreenCast && orbMode != OrbMode.ALERT) {
-                canvas.drawCircle(cx, cy, minDim * 0.482f, castRingPaint)
+                canvas.drawCircle(cx, cy, minDim * 0.468f, castRingPaint)
             }
 
+            // Auto-Listen dashed emerald ring
             if (orbMode == OrbMode.IDLE && isAutoListen) {
                 canvas.save()
-                canvas.rotate(-spinDeg * 0.5f, cx, cy)
-                canvas.drawCircle(cx, cy, minDim * 0.46f, autoRingPaint)
+                canvas.rotate(-spinDeg * 0.45f, cx, cy)
+                canvas.drawCircle(cx, cy, minDim * 0.458f, autoRingPaint)
                 canvas.restore()
             }
 
+            // Expanding ripple when listening / hearing
             if (orbMode == OrbMode.LISTENING || orbMode == OrbMode.HEARING) {
                 val pulse = ((spinDeg % 180f) / 180f)
-                val rippleR = coreR + (ringR * 1.18f - coreR) * pulse + smoothedRms * 3.5f * density
-                val alpha = ((1f - pulse) * (110f + smoothedRms * 100f)).toInt().coerceIn(0, 220)
+                val rippleR = coreR + (minDim * 0.45f - coreR) * pulse + smoothedRms * 2.8f * density
+                val alpha = ((1f - pulse) * (130f + smoothedRms * 90f)).toInt().coerceIn(0, 220)
                 ripplePaint.color = Color.argb(
                     alpha,
                     Color.red(accentColor),
@@ -1428,99 +1505,74 @@ class JarvisOverlayService : Service() {
                 canvas.drawCircle(cx, cy, rippleR, ripplePaint)
             }
 
-            outerArcRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
-            ringPaint.shader = sweepShader
-            ringPaint.strokeWidth = 2.6f * density
+            // Prebuilt champagne-gold notched armor bezel
+            canvas.drawPath(bezelPath, bezelGlowPaint)
+            canvas.drawPath(bezelPath, bezelPaint)
+
+            // Rotating 6-segment ice-cyan energy ring + bright white-cyan inner filament
+            coilRect.set(cx - coilR, cy - coilR, cx + coilR, cy + coilR)
+            coilPaint.shader = sweepShader
             canvas.save()
             canvas.rotate(spinDeg, cx, cy)
-            canvas.drawArc(outerArcRect, 0f, 165f, false, ringPaint)
-            canvas.drawArc(outerArcRect, 200f, 95f, false, ringPaint)
-            canvas.restore()
-
-            val coilR = ringR * 0.84f
-            coilRect.set(cx - coilR, cy - coilR, cx + coilR, cy + coilR)
-            coilPaint.color = Color.argb(
-                if (orbMode == OrbMode.IDLE) 185 else 230,
-                Color.red(accentColor),
-                Color.green(accentColor),
-                Color.blue(accentColor)
-            )
-            canvas.save()
-            canvas.rotate(-spinDeg * 0.35f, cx, cy)
             for (c in 0 until 6) {
-                canvas.drawArc(coilRect, c * 60f + 9f, 42f, false, coilPaint)
+                val startDeg = c * 60f + 8f
+                canvas.drawArc(coilRect, startDeg, 44f, false, coilPaint)
+                canvas.drawArc(coilRect, startDeg + 2f, 40f, false, filamentPaint)
             }
             canvas.restore()
+            coilPaint.shader = null
 
-            dotPaint.color = Color.argb(
-                if (orbMode == OrbMode.IDLE) 140 else 210,
-                Color.red(accentColor),
-                Color.green(accentColor),
-                Color.blue(accentColor)
-            )
-            for (i in 0 until 12) {
-                val ang = Math.toRadians((i * 30.0) - (spinDeg * 0.45))
-                val dx = cx + (cos(ang) * dotR).toFloat()
-                val dy = cy + (sin(ang) * dotR).toFloat()
-                val r = if (i % 3 == 0) 1.7f * density else 1.0f * density
-                canvas.drawCircle(dx, dy, r, dotPaint)
+            // Counter-rotating 8-spoke brushed-gold filigree ticks
+            for (i in 0 until 8) {
+                val ang = Math.toRadians((i * 45.0) - (spinDeg * 0.35))
+                val sx = cx + (cos(ang) * spokeIn).toFloat()
+                val sy = cy + (sin(ang) * spokeIn).toFloat()
+                val ex = cx + (cos(ang) * spokeOut).toFloat()
+                val ey = cy + (sin(ang) * spokeOut).toFloat()
+                canvas.drawLine(sx, sy, ex, ey, goldTickPaint)
             }
 
+            // Luminous white-cyan plasma core + containment ring
+            outerArcRect.set(cx - coreR, cy - coreR, cx + coreR, cy + coreR)
             corePaint.shader = coreShader
             canvas.drawCircle(cx, cy, coreR, corePaint)
+            canvas.drawCircle(cx, cy, coreR * 0.96f, innerContainPaint)
 
-            ringPaint.shader = null
-            ringPaint.strokeWidth = 1.1f * density
-            ringPaint.color = Color.argb(95, Color.red(deepColor), Color.green(deepColor), Color.blue(deepColor))
-            canvas.drawCircle(cx, cy, coreR, ringPaint)
-
-            val sheenR = coreR * 0.72f
-            sheenRect.set(cx - sheenR, cy - sheenR, cx + sheenR, cy + sheenR)
-            canvas.drawArc(sheenRect, 208f, 68f, false, sheenPaint)
-
+            // Clean state indicator (IDLE stays pure glowing reactor core!)
             when (orbMode) {
                 OrbMode.IDLE -> {
-                    val mw = 3.2f * density
-                    val mh = 5.4f * density
-                    micBodyRect.set(cx - mw, cy - mh - 1.2f * density, cx + mw, cy + mh - 2.6f * density)
-                    canvas.drawRoundRect(micBodyRect, mw, mw, glyphFillPaint)
-
-                    val sw = 5.8f * density
-                    micStandRect.set(cx - sw, cy - 3.0f * density, cx + sw, cy + 4.8f * density)
-                    canvas.drawArc(micStandRect, 0f, 180f, false, glyphPaint)
-                    canvas.drawLine(cx, cy + 4.8f * density, cx, cy + 7.8f * density, glyphPaint)
-                    canvas.drawLine(cx - 3.4f * density, cy + 7.8f * density, cx + 3.4f * density, cy + 7.8f * density, glyphPaint)
+                    canvas.drawCircle(cx, cy, coreR * 0.42f, innerContainPaint)
                 }
 
                 OrbMode.LISTENING, OrbMode.HEARING -> {
-                    val barSpacing = 5.2f * density
+                    val barSpacing = 3.8f * density
                     for (idx in -1..1) {
                         val bx = cx + idx * barSpacing
                         val wave = (sin(radPhase * 2.0 + idx * 1.1) * 0.5 + 0.5).toFloat()
-                        val halfH = (3.0f + smoothedRms * 5.2f + wave * 3.8f) * density
+                        val halfH = (2.2f + smoothedRms * 3.8f + wave * 2.5f) * density
                         canvas.drawLine(bx, cy - halfH, bx, cy + halfH, glyphPaint)
                     }
                 }
 
                 OrbMode.PROCESSING -> {
                     for (idx in -1..1) {
-                        val bx = cx + idx * 5.8f * density
+                        val bx = cx + idx * 4.2f * density
                         val wave = (sin(radPhase * 2.2 - idx * 0.9) * 0.5 + 0.5).toFloat()
-                        val by = cy - (wave - 0.5f) * 4.5f * density
-                        canvas.drawCircle(bx, by, (1.8f + wave * 0.9f) * density, glyphFillPaint)
+                        val by = cy - (wave - 0.5f) * 3.2f * density
+                        canvas.drawCircle(bx, by, (1.4f + wave * 0.7f) * density, glyphFillPaint)
                     }
                 }
 
                 OrbMode.ALERT -> {
-                    canvas.drawLine(cx, cy - 6.8f * density, cx, cy + 1.8f * density, glyphPaint)
-                    canvas.drawCircle(cx, cy + 5.8f * density, 1.6f * density, glyphFillPaint)
+                    canvas.drawLine(cx, cy - 4.8f * density, cx, cy + 1.2f * density, glyphPaint)
+                    canvas.drawCircle(cx, cy + 4.0f * density, 1.3f * density, glyphFillPaint)
                 }
             }
         }
     }
 
     /**
-     * Holographic Mark-85 cyan tap reticle flashed wherever Accessibility taps on screen.
+     * Holographic Mark-85 Gold-and-Cyan tap reticle flashed wherever Accessibility taps on screen.
      * Pre-allocates all paints to avoid allocations inside onDraw().
      */
     private class StarkTapReticleView(context: Context) : View(context) {
@@ -1530,18 +1582,18 @@ class JarvisOverlayService : Service() {
             style = Paint.Style.STROKE
             strokeWidth = 2.6f * density
             strokeCap = Paint.Cap.SQUARE
-            color = Color.parseColor("#00E5FF")
+            color = Color.parseColor("#F3CE7A")
         }
 
         private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2.0f * density
-            color = Color.parseColor("#00E5FF")
+            color = Color.parseColor("#4CEEFF")
         }
 
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#00E5FF")
+            color = Color.parseColor("#4CEEFF")
         }
 
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1605,9 +1657,9 @@ class JarvisOverlayService : Service() {
             val maxR = minOf(w, h) * 0.48f
             val fade = (1f - progress).coerceIn(0f, 1f)
 
-            // Expanding cyan energy ripple
+            // Expanding ice-cyan energy ripple
             val rippleR = maxR * (0.18f + progress * 0.80f)
-            ripplePaint.alpha = (fade * 210f).toInt().coerceIn(0, 255)
+            ripplePaint.alpha = (fade * 215f).toInt().coerceIn(0, 255)
             canvas.drawCircle(cx, cy, rippleR, ripplePaint)
 
             // Subtle central glow halo
@@ -1615,14 +1667,14 @@ class JarvisOverlayService : Service() {
             haloPaint.alpha = (fade * 78f).toInt().coerceIn(0, 255)
             canvas.drawCircle(cx, cy, haloR, haloPaint)
 
-            // Contracting 4 corner targeting brackets
+            // Contracting 4 corner champagne-gold targeting brackets
             val boxHalf = maxR * (0.86f - progress * 0.40f)
             val arm = boxHalf * 0.46f
             val left = cx - boxHalf
             val right = cx + boxHalf
             val top = cy - boxHalf
             val bottom = cy + boxHalf
-            bracketPaint.alpha = (fade * 245f).toInt().coerceIn(0, 255)
+            bracketPaint.alpha = (fade * 250f).toInt().coerceIn(0, 255)
 
             // Top-left
             canvas.drawLine(left, top, left + arm, top, bracketPaint)
