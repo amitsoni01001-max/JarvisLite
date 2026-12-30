@@ -9,8 +9,9 @@ import android.speech.tts.Voice
 import java.util.Locale
 
 /**
- * Android TextToSpeech wrapper supporting Hindi (Devanagari), Hinglish, and Indian English,
- * selecting the clearest local voice with natural speech cadence.
+ * Android TextToSpeech wrapper supporting Hindi (Devanagari), Hinglish, and Indian English.
+ * Prioritizes verified natural female voices with calibrated Iron Man J.A.R.V.I.S. cadence,
+ * smooth Hinglish pronunciation polish, and an in-app female voice switcher.
  */
 class TextToSpeechManager(
     context: Context,
@@ -19,6 +20,8 @@ class TextToSpeechManager(
 
     private var tts: TextToSpeech? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var hindiVoices: List<Voice> = emptyList()
+    private var englishVoices: List<Voice> = emptyList()
     private var bestHindiVoice: Voice? = null
     private var bestEnglishVoice: Voice? = null
 
@@ -32,10 +35,19 @@ class TextToSpeechManager(
     var preferredLocaleTag: String = "hi-IN"
 
     @Volatile
+    var savedHindiVoiceName: String = ""
+
+    @Volatile
+    var savedEnglishVoiceName: String = ""
+
+    @Volatile
     var onUtteranceStart: ((String) -> Unit)? = null
 
     @Volatile
     var onUtteranceDone: ((String) -> Unit)? = null
+
+    @Volatile
+    var onActiveVoiceChanged: ((String) -> Unit)? = null
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -43,11 +55,12 @@ class TextToSpeechManager(
                 runCatching {
                     isReady = true
                     val engine = tts
-                    engine?.setSpeechRate(0.96f)
-                    engine?.setPitch(1.0f)
                     if (engine != null) {
-                        bestHindiVoice = selectBestVoice(engine, Locale("hi", "IN"))
-                        bestEnglishVoice = selectBestVoice(engine, Locale("en", "IN"))
+                        hindiVoices = collectRankedVoices(engine, Locale("hi", "IN"))
+                        englishVoices = collectRankedVoices(engine, Locale("en", "IN"))
+                        bestHindiVoice = resolvePreferredVoice(hindiVoices, savedHindiVoiceName)
+                        bestEnglishVoice = resolvePreferredVoice(englishVoices, savedEnglishVoiceName)
+                        applyVoiceParameters(engine, bestHindiVoice ?: bestEnglishVoice)
                     }
                     engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -71,7 +84,11 @@ class TextToSpeechManager(
                             mainHandler.post { onUtteranceDone?.invoke(id) }
                         }
                     })
-                    onStatus("TextToSpeech ready (hi-IN=${bestHindiVoice != null}, en-IN=${bestEnglishVoice != null}).")
+                    val activeLabel = getActiveVoiceLabel(preferredLocaleTag.startsWith("hi", ignoreCase = true))
+                    mainHandler.post { onActiveVoiceChanged?.invoke(activeLabel) }
+                    onStatus(
+                        "TextToSpeech ready (hiFemale=${bestHindiVoice?.name ?: "fallback"}, enFemale=${bestEnglishVoice?.name ?: "fallback"}, active=$activeLabel)."
+                    )
                 }.onFailure { err ->
                     isReady = false
                     onStatus("TextToSpeech init warning: ${err.message ?: err.javaClass.simpleName}")
@@ -98,7 +115,7 @@ class TextToSpeechManager(
         val useHindi = containsDevanagari(raw) ||
             (preferredLocaleTag.startsWith("hi", ignoreCase = true) && looksHinglish(raw))
         val targetLocale = if (useHindi) Locale("hi", "IN") else Locale("en", "IN")
-        val message = cleanForSpeech(raw, isHindi = useHindi)
+        val message = JarvisVoiceSelector.polishTextForSpeech(raw, isHindi = useHindi)
         if (message.isEmpty()) return null
 
         val cachedVoice = if (useHindi) bestHindiVoice else bestEnglishVoice
@@ -110,10 +127,59 @@ class TextToSpeechManager(
         } else {
             applyLocaleFallback(engine, targetLocale)
         }
+        applyVoiceParameters(engine, cachedVoice)
 
         val utteranceId = "jarvislite-${System.currentTimeMillis()}"
         engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         return utteranceId
+    }
+
+    /**
+     * Cycles through installed non-male voices for the active language (falling back
+     * to all locale voices if the device exposes none). Returns (voiceName, friendlyLabel).
+     */
+    fun cycleFemaleVoice(isHindi: Boolean): Pair<String, String>? {
+        val allVoices = if (isHindi) hindiVoices else englishVoices
+        if (allVoices.isEmpty()) return null
+
+        val pool = allVoices.filter { voice ->
+            JarvisVoiceSelector.classifyVoiceGender(
+                voice.name.orEmpty(),
+                voice.features.orEmpty()
+            ) != VoiceGender.MALE
+        }.ifEmpty { allVoices }
+
+        val currentVoice = if (isHindi) bestHindiVoice else bestEnglishVoice
+        val currentIdx = pool.indexOfFirst { it.name == currentVoice?.name }
+        val nextVoice = pool[(currentIdx + 1) % pool.size]
+
+        if (isHindi) {
+            bestHindiVoice = nextVoice
+            savedHindiVoiceName = nextVoice.name.orEmpty()
+        } else {
+            bestEnglishVoice = nextVoice
+            savedEnglishVoiceName = nextVoice.name.orEmpty()
+        }
+
+        val gender = JarvisVoiceSelector.classifyVoiceGender(
+            nextVoice.name.orEmpty(),
+            nextVoice.features.orEmpty()
+        )
+        val label = JarvisVoiceSelector.friendlyVoiceLabel(nextVoice.name.orEmpty(), gender, isHindi)
+        tts?.let { applyVoiceParameters(it, nextVoice) }
+        mainHandler.post { onActiveVoiceChanged?.invoke(label) }
+        onStatus("Switched TTS voice -> ${nextVoice.name} ($label)")
+        return nextVoice.name.orEmpty() to label
+    }
+
+    fun getActiveVoiceLabel(isHindi: Boolean): String {
+        val active = if (isHindi) bestHindiVoice else bestEnglishVoice
+        if (active == null) return "Auto Female"
+        val gender = JarvisVoiceSelector.classifyVoiceGender(
+            active.name.orEmpty(),
+            active.features.orEmpty()
+        )
+        return JarvisVoiceSelector.friendlyVoiceLabel(active.name.orEmpty(), gender, isHindi)
     }
 
     fun stop() {
@@ -126,6 +192,8 @@ class TextToSpeechManager(
             tts?.shutdown()
         }
         tts = null
+        hindiVoices = emptyList()
+        englishVoices = emptyList()
         bestHindiVoice = null
         bestEnglishVoice = null
         isReady = false
@@ -140,38 +208,50 @@ class TextToSpeechManager(
         }
     }
 
-    private fun selectBestVoice(engine: TextToSpeech, targetLocale: Locale): Voice? {
-        return runCatching {
-            val voices = engine.voices.orEmpty()
-            val matching = voices.filter { v ->
-                v.locale.language.equals(targetLocale.language, ignoreCase = true) &&
-                    !v.features.contains("notInstalled")
-            }
-            val preferredCountry = matching.filter {
-                it.locale.country.equals(targetLocale.country, ignoreCase = true)
-            }.ifEmpty { matching }
-
-            val localFirst = preferredCountry.filterNot { it.isNetworkConnectionRequired }
-                .ifEmpty { preferredCountry }
-
-            localFirst.maxByOrNull { it.quality }
-        }.getOrNull()
+    private fun applyVoiceParameters(engine: TextToSpeech, voice: Voice?) {
+        val gender = if (voice != null) {
+            JarvisVoiceSelector.classifyVoiceGender(voice.name.orEmpty(), voice.features.orEmpty())
+        } else {
+            VoiceGender.FEMALE
+        }
+        val (pitch, rate) = JarvisVoiceSelector.recommendedPitchAndRate(gender)
+        runCatching {
+            engine.setPitch(pitch)
+            engine.setSpeechRate(rate)
+        }
     }
 
-    private fun cleanForSpeech(raw: String, isHindi: Boolean): String {
-        var s = raw
-            .replace(Regex("[*_`#]+"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        s = s.replace("Vol+", if (isHindi) "आवाज़ बढ़ा दी" else "volume up")
-        s = s.replace("Vol-", if (isHindi) "आवाज़ कम कर दी" else "volume down")
-        s = s.replace("Rec Stop", if (isHindi) "रिकॉर्डिंग सेव" else "recording stopped")
-        s = s.replace("Cast ON", if (isHindi) "स्क्रीन कास्ट चालू" else "screen cast on")
-        s = s.replace("Cast OFF", if (isHindi) "स्क्रीन कास्ट बंद" else "screen cast off")
-        s = Regex("\\((\\d+)\\s*/\\s*(\\d+)\\)").replace(s) { m ->
-            if (isHindi) "${m.groupValues[2]} में से ${m.groupValues[1]}" else "${m.groupValues[1]} of ${m.groupValues[2]}"
+    private fun collectRankedVoices(engine: TextToSpeech, targetLocale: Locale): List<Voice> {
+        return runCatching {
+            val allVoices = engine.voices.orEmpty().toList()
+            val byName = LinkedHashMap<String, Voice>()
+            val candidates = allVoices.mapNotNull { voice ->
+                val vName = voice.name ?: return@mapNotNull null
+                val vLocale = voice.locale ?: return@mapNotNull null
+                byName[vName] = voice
+                VoiceCandidate(
+                    name = vName,
+                    language = vLocale.language.orEmpty(),
+                    country = vLocale.country.orEmpty(),
+                    quality = voice.quality,
+                    isNetwork = voice.isNetworkConnectionRequired,
+                    features = voice.features.orEmpty().toSet()
+                )
+            }
+            JarvisVoiceSelector.rankFemaleVoices(
+                candidates = candidates,
+                targetLanguage = targetLocale.language.orEmpty(),
+                targetCountry = targetLocale.country.orEmpty()
+            ).mapNotNull { byName[it.name] }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun resolvePreferredVoice(ranked: List<Voice>, savedName: String): Voice? {
+        if (ranked.isEmpty()) return null
+        if (savedName.isNotBlank()) {
+            ranked.firstOrNull { it.name.equals(savedName, ignoreCase = true) }?.let { return it }
         }
-        return s.trim()
+        return ranked.firstOrNull()
     }
 
     private fun containsDevanagari(text: String): Boolean {

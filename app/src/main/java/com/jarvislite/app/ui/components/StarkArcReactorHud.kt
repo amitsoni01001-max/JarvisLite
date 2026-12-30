@@ -128,12 +128,13 @@ fun HudCornerBracketBox(
 }
 
 /**
- * Electric Arc Plasma HUD Reactor (v9.5).
- * Faithfully matches the user's attached reference photo: concentric precision circuit/tech rings,
- * outer graduation ruler ticks, 4 stepped diagonal caliper brackets, double-walled inner plasma
- * containment ring, 16 glowing perimeter nodes, 8 radiating crackling electric lightning bolts
- * (with forked tendrils & ring intersection flares), and a blinding white-hot singularity star core.
- * Shifts smoothly across 8 fixed, intuitive basic colors so every processing state is clear at a glance.
+ * Enhanced 3D Electric Arc Plasma HUD Reactor (v9.6).
+ * Matches the user's reference photo with concentric precision circuit/tech rings,
+ * 4 stepped diagonal caliper brackets, double-walled inner plasma containment ring,
+ * 8 half-length crackling electric lightning bolts docked cleanly to the mid ring,
+ * brushed Stark Gold coil plates, tilted 3D gyro halo, rotating liquid-plasma shimmer,
+ * glass sphere specular depth, 36-bar voice equalizer, 4-point starburst lens flare,
+ * 24 micro-sparks, and an outer Gemini Task Progress Halo Arc.
  */
 @Composable
 fun StarkGiantArcReactor(
@@ -147,6 +148,8 @@ fun StarkGiantArcReactor(
     isSpeaking: Boolean = false,
     isStopped: Boolean = false,
     visualPhase: JarvisVisualPhase? = null,
+    taskProgress: Float = 0f,
+    isTaskActive: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -271,8 +274,22 @@ fun StarkGiantArcReactor(
         label = "arc_rms"
     )
 
+    val taskProgressAnim by animateFloatAsState(
+        targetValue = taskProgress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 360),
+        label = "arc_task_progress"
+    )
+
     val mainBoltPath = remember { Path() }
     val auxPath = remember { Path() }
+    val gyroPath = remember { Path() }
+    val microSparks = remember {
+        Array(24) { idx ->
+            val angleDeg = idx * 15.0 + if (idx % 2 == 0) 4.0 else -5.0
+            val distFrac = if (idx % 2 == 0) 0.40f else 0.73f
+            Triple(Math.toRadians(angleDeg).toFloat(), distFrac, idx % 3 == 0)
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -297,13 +314,13 @@ fun StarkGiantArcReactor(
             val energyPulse = computeSafeArcEnergyPulse(pulseWave01, 0f)
             val goldScale = if (resolvedPhase == JarvisVisualPhase.SHIELD_ALERT) 0.42f else 1.0f
 
-            // 1. Ambient radial halo
+            // 1. Ambient radial halo + 3D volumetric glass sphere shading
             val ambientRadius = (minDim * 0.50f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        coreColor.copy(alpha = (if (resolvedPhase == JarvisVisualPhase.READY) 0.26f else 0.34f).coerceIn(0f, 1f)),
-                        deepGlow.copy(alpha = 0.18f),
+                        coreColor.copy(alpha = (if (resolvedPhase == JarvisVisualPhase.READY) 0.28f else 0.36f).coerceIn(0f, 1f)),
+                        deepGlow.copy(alpha = 0.20f),
                         Color.Transparent
                     ),
                     center = center,
@@ -312,6 +329,42 @@ fun StarkGiantArcReactor(
                 radius = ambientRadius,
                 center = center
             )
+
+            // Dark volumetric glass lens body for crisp 3D depth
+            val glassR = (radius * 0.845f).coerceAtLeast(1f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        deepGlow.copy(alpha = 0.40f),
+                        Color(0xFF040A14).copy(alpha = 0.72f),
+                        Color(0xFF010308).copy(alpha = 0.90f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx - radius * 0.14f, cy - radius * 0.16f),
+                    radius = glassR
+                ),
+                radius = glassR,
+                center = center
+            )
+
+            // Back half of 3D tilted golden-plasma gyroscope halo (-18 deg)
+            val gyroMajor = radius * 0.95f
+            val gyroMinor = radius * 0.24f
+            rotate(degrees = -18f, pivot = center) {
+                gyroPath.reset()
+                val segs = 36
+                for (s in 0..segs) {
+                    val t = PI.toFloat() + (s.toFloat() / segs) * PI.toFloat()
+                    val gx = cx + cos(t) * gyroMajor
+                    val gy = cy + sin(t) * gyroMinor
+                    if (s == 0) gyroPath.moveTo(gx, gy) else gyroPath.lineTo(gx, gy)
+                }
+                drawPath(
+                    path = gyroPath,
+                    color = StarkMarkGold.copy(alpha = (0.28f * goldScale).coerceIn(0f, 1f)),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
 
             // 2. Outer graduation ruler & 4 stepped diagonal caliper brackets
             rotate(degrees = outerSpinDeg * 0.25f, pivot = center) {
@@ -683,16 +736,122 @@ fun StarkGiantArcReactor(
                 )
             }
 
-            // 5. Phase-specific kinetic cues
+            // 5a. Rotating liquid-plasma sweep shimmer on 0.81*R and 0.555*R
+            val geminiViolet = Color(0xFFA78BFA)
+            val useGeminiSweep = resolvedPhase == JarvisVisualPhase.AI_THINKING ||
+                resolvedPhase == JarvisVisualPhase.EXECUTING ||
+                isTaskActive
+            val sweepColors = if (useGeminiSweep) {
+                listOf(
+                    Color.Transparent,
+                    coreColor.copy(alpha = 0.55f),
+                    geminiViolet.copy(alpha = 0.72f),
+                    StarkMarkGoldGlow.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f)),
+                    Color.White.copy(alpha = 0.65f),
+                    Color.Transparent
+                )
+            } else {
+                listOf(
+                    Color.Transparent,
+                    coreColor.copy(alpha = 0.42f),
+                    accentColor.copy(alpha = 0.68f),
+                    StarkMarkGold.copy(alpha = (0.50f * goldScale).coerceIn(0f, 1f)),
+                    Color.Transparent
+                )
+            }
+            rotate(degrees = dialSpinDeg * 1.15f, pivot = center) {
+                drawCircle(
+                    brush = Brush.sweepGradient(colors = sweepColors, center = center),
+                    radius = radius * 0.81f,
+                    center = center,
+                    style = Stroke(width = 2.4.dp.toPx())
+                )
+            }
+            rotate(degrees = -dialSpinDeg * 1.45f, pivot = center) {
+                drawCircle(
+                    brush = Brush.sweepGradient(colors = sweepColors, center = center),
+                    radius = radius * 0.555f,
+                    center = center,
+                    style = Stroke(width = 2.8.dp.toPx())
+                )
+            }
+
+            // 5b. 8 Segmented brushed Stark Gold turbine coil plates around 0.365*R..0.42*R
+            val rCoilMid = radius * 0.392f
+            val coilTL = Offset(cx - rCoilMid, cy - rCoilMid)
+            val coilSz = Size(rCoilMid * 2f, rCoilMid * 2f)
+            val coilStroke = (radius * 0.052f).coerceAtLeast(2f)
+            for (c in 0 until 8) {
+                val startDeg = c * 45f + 7f
+                drawArc(
+                    color = StarkGoldMid.copy(alpha = (0.28f * goldScale).coerceIn(0f, 1f)),
+                    startAngle = startDeg,
+                    sweepAngle = 31f,
+                    useCenter = false,
+                    topLeft = coilTL,
+                    size = coilSz,
+                    style = Stroke(width = coilStroke, cap = StrokeCap.Butt)
+                )
+                drawArc(
+                    color = StarkMarkGoldGlow.copy(alpha = (0.62f * goldScale).coerceIn(0f, 1f)),
+                    startAngle = startDeg + 3f,
+                    sweepAngle = 25f,
+                    useCenter = false,
+                    topLeft = Offset(cx - radius * 0.415f, cy - radius * 0.415f),
+                    size = Size(radius * 0.83f, radius * 0.83f),
+                    style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // 5c. 24 Deterministic twinkling ambient micro-sparks (alternating gold & plasma)
+            for (idx in microSparks.indices) {
+                val (ang, distFrac, isGold) = microSparks[idx]
+                val spPulse = computeSafeArcEnergyPulse(pulseWave01, idx * 0.58f)
+                val rotAng = ang + if (isGold) outerSpinDeg * 0.008f else dialSpinDeg * 0.011f
+                val sr = radius * distFrac
+                val spCenter = Offset(cx + cos(rotAng) * sr, cy + sin(rotAng) * sr)
+                val sparkColor = if (isGold) {
+                    StarkMarkGoldGlow.copy(alpha = ((0.38f + 0.52f * spPulse) * goldScale).coerceIn(0f, 1f))
+                } else {
+                    accentColor.copy(alpha = (0.35f + 0.50f * spPulse).coerceIn(0f, 1f))
+                }
+                drawCircle(
+                    color = sparkColor,
+                    radius = (if (isGold) 1.45f else 1.2f).dp.toPx() * (0.75f + 0.35f * spPulse),
+                    center = spCenter
+                )
+            }
+
+            // 5d. Phase-specific kinetic cues + 36-bar reactive voice equalizer ring
             if (resolvedPhase == JarvisVisualPhase.LISTENING || resolvedPhase == JarvisVisualPhase.SPEAKING) {
                 for (rIdx in 0..1) {
                     val p = (pulseWave01 + rIdx * 0.5f) % 1f
                     val ripR = radius * (0.30f + p * 0.66f + rmsAnim * 0.04f)
                     drawCircle(
-                        color = accentColor.copy(alpha = ((1f - p) * (0.50f + rmsAnim * 0.28f)).coerceIn(0f, 1f)),
+                        color = accentColor.copy(alpha = ((1f - p) * (0.48f + rmsAnim * 0.28f)).coerceIn(0f, 1f)),
                         radius = ripR,
                         center = center,
-                        style = Stroke(width = 1.8.dp.toPx())
+                        style = Stroke(width = 1.7.dp.toPx())
+                    )
+                }
+                // 36-bar reactive voice equalizer orbiting 0.555*R
+                val eqBaseR = radius * 0.562f
+                for (b in 0 until 36) {
+                    val bRad = Math.toRadians(b * 10.0).toFloat()
+                    val bWave = sin(pulseWave01 * PI.toFloat() * 4f + b * 0.62f) * 0.5f + 0.5f
+                    val barLen = radius * (0.018f + (0.048f * rmsAnim + 0.022f) * bWave)
+                    val ca = cos(bRad)
+                    val sa = sin(bRad)
+                    drawLine(
+                        color = if (b % 3 == 0) {
+                            StarkMarkGoldGlow.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f))
+                        } else {
+                            accentColor.copy(alpha = (0.58f + 0.32f * bWave).coerceIn(0f, 1f))
+                        },
+                        start = Offset(cx + ca * eqBaseR, cy + sa * eqBaseR),
+                        end = Offset(cx + ca * (eqBaseR + barLen), cy + sa * (eqBaseR + barLen)),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
             }
@@ -750,7 +909,7 @@ fun StarkGiantArcReactor(
                 }
             }
 
-            // 6. 8 Radiating crackling electric lightning bolts (4 cardinal longer + 4 diagonal)
+            // 6. 8 Half-Length radiating electric lightning bolts (docking cleanly on mid double-ring)
             for (boltIdx in 0 until 8) {
                 val isCardinal = boltIdx % 2 == 0
                 val angleDeg = boltIdx * 45.0
@@ -761,15 +920,15 @@ fun StarkGiantArcReactor(
                 val perpY = dirX
 
                 val boltLen = if (isCardinal) {
-                    radius * (1.04f + rmsAnim * 0.03f)
+                    radius * (0.555f + rmsAnim * 0.025f)
                 } else {
-                    radius * (0.95f + rmsAnim * 0.025f)
+                    radius * (0.485f + rmsAnim * 0.02f)
                 }
-                val segCount = if (isCardinal) 22 else 20
+                val segCount = if (isCardinal) 14 else 12
                 val boltAmp = if (isCardinal) {
-                    radius * (0.048f + rmsAnim * 0.022f)
+                    radius * (0.028f + rmsAnim * 0.014f)
                 } else {
-                    radius * (0.038f + rmsAnim * 0.018f)
+                    radius * (0.022f + rmsAnim * 0.011f)
                 }
 
                 drawElectricLightningBolt(
@@ -791,14 +950,14 @@ fun StarkGiantArcReactor(
                     auxPath = auxPath
                 )
 
-                // Localized starburst flares where each bolt crosses the inner plasma ring & outer dial ring
-                val flareRadii = floatArrayOf(rPlasma, rNodeRing)
+                // Localized starburst flares at the inner plasma ring and exact bolt docking tip
+                val flareRadii = floatArrayOf(rPlasma, boltLen)
                 for ((fIdx, fDist) in flareRadii.withIndex()) {
                     val fx = cx + dirX * fDist
                     val fy = cy + dirY * fDist
                     val fCenter = Offset(fx, fy)
                     val flarePulse = computeSafeArcEnergyPulse(pulseWave01, boltIdx * 0.7f + fIdx * 1.4f)
-                    val flareGlowR = ((if (isCardinal) 10.5f else 8.2f) * (0.85f + 0.25f * flarePulse)).dp.toPx().coerceAtLeast(1f)
+                    val flareGlowR = ((if (isCardinal) 9.0f else 7.0f) * (0.85f + 0.25f * flarePulse)).dp.toPx().coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -815,11 +974,80 @@ fun StarkGiantArcReactor(
                     )
                     drawCircle(
                         color = Color.White,
-                        radius = (if (isCardinal) 2.1f else 1.65f).dp.toPx(),
+                        radius = (if (isCardinal) 1.95f else 1.5f).dp.toPx(),
                         center = fCenter
                     )
                 }
             }
+
+            // Front half of 3D tilted golden-plasma gyroscope halo (-18 deg) + 2 orbiting photon beads
+            rotate(degrees = -18f, pivot = center) {
+                gyroPath.reset()
+                val segs = 36
+                for (s in 0..segs) {
+                    val t = (s.toFloat() / segs) * PI.toFloat()
+                    val gx = cx + cos(t) * gyroMajor
+                    val gy = cy + sin(t) * gyroMinor
+                    if (s == 0) gyroPath.moveTo(gx, gy) else gyroPath.lineTo(gx, gy)
+                }
+                drawPath(
+                    path = gyroPath,
+                    color = StarkMarkGold.copy(alpha = (0.36f * goldScale).coerceIn(0f, 1f)),
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPath(
+                    path = gyroPath,
+                    color = StarkMarkGoldGlow.copy(alpha = (0.88f * goldScale).coerceIn(0f, 1f)),
+                    style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+                )
+                for (beadIdx in 0..1) {
+                    val bt = (pulseWave01 * PI.toFloat() * 2f + beadIdx * PI.toFloat())
+                    val bx = cx + cos(bt) * gyroMajor
+                    val by = cy + sin(bt) * gyroMinor
+                    val beadCenter = Offset(bx, by)
+                    val beadGlowR = 6.5.dp.toPx().coerceAtLeast(1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White,
+                                StarkMarkGoldGlow.copy(alpha = (0.86f * goldScale).coerceIn(0f, 1f)),
+                                coreColor.copy(alpha = 0.28f),
+                                Color.Transparent
+                            ),
+                            center = beadCenter,
+                            radius = beadGlowR
+                        ),
+                        radius = beadGlowR,
+                        center = beadCenter
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 1.8.dp.toPx(),
+                        center = beadCenter
+                    )
+                }
+            }
+
+            // Crisp top-left glass specular crescent (208..252 deg at 0.79*R)
+            val rSpec = radius * 0.79f
+            drawArc(
+                color = Color.White.copy(alpha = 0.22f),
+                startAngle = 208f,
+                sweepAngle = 44f,
+                useCenter = false,
+                topLeft = Offset(cx - rSpec, cy - rSpec),
+                size = Size(rSpec * 2f, rSpec * 2f),
+                style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = accentColor.copy(alpha = 0.30f),
+                startAngle = 216f,
+                sweepAngle = 28f,
+                useCenter = false,
+                topLeft = Offset(cx - rSpec * 0.96f, cy - rSpec * 0.96f),
+                size = Size(rSpec * 1.92f, rSpec * 1.92f),
+                style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+            )
 
             // Extra outer halo when Screen Cast Vision is LIVE
             if (screenCastEnabled && resolvedPhase != JarvisVisualPhase.SHIELD_ALERT) {
@@ -831,7 +1059,55 @@ fun StarkGiantArcReactor(
                 )
             }
 
-            // 7. Blinding white-hot singularity star core at center
+            // Outer Gemini Task Progress Halo Arc (visible during active step-by-step tasks)
+            if (isTaskActive || taskProgressAnim > 0.01f) {
+                val rProg = minDim * 0.488f
+                val progTL = Offset(cx - rProg, cy - rProg)
+                val progSz = Size(rProg * 2f, rProg * 2f)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.14f),
+                    radius = rProg,
+                    center = center,
+                    style = Stroke(width = 2.8.dp.toPx())
+                )
+                val sweepDeg = (360f * taskProgressAnim.coerceIn(0f, 1f)).coerceAtLeast(if (isTaskActive) 18f else 0f)
+                val progBrush = Brush.sweepGradient(
+                    colors = listOf(
+                        coreColor.copy(alpha = 0.92f),
+                        geminiViolet.copy(alpha = 0.95f),
+                        StarkMarkGoldGlow.copy(alpha = 0.96f),
+                        coreColor.copy(alpha = 0.92f)
+                    ),
+                    center = center
+                )
+                drawArc(
+                    brush = progBrush,
+                    startAngle = -90f,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = progTL,
+                    size = progSz,
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+                val tipRad = Math.toRadians((-90f + sweepDeg).toDouble()).toFloat()
+                val tipCenter = Offset(cx + cos(tipRad) * rProg, cy + sin(tipRad) * rProg)
+                val tipGlowR = 7.dp.toPx().coerceAtLeast(1f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White,
+                            StarkMarkGoldGlow.copy(alpha = 0.90f),
+                            Color.Transparent
+                        ),
+                        center = tipCenter,
+                        radius = tipGlowR
+                    ),
+                    radius = tipGlowR,
+                    center = tipCenter
+                )
+            }
+
+            // 7. Blinding white-hot singularity star core + 4-point optical starburst lens flare
             drawCircle(
                 color = accentColor.copy(alpha = 0.56f),
                 radius = radius * 0.135f,
@@ -845,7 +1121,7 @@ fun StarkGiantArcReactor(
                 style = Stroke(width = 0.8.dp.toPx())
             )
             val coreR = radius * 0.115f * coreBreath * (1f + rmsAnim * 0.24f)
-            val coreGlowR = (coreR * 2.75f).coerceAtLeast(1f)
+            val coreGlowR = (coreR * 2.85f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -860,6 +1136,38 @@ fun StarkGiantArcReactor(
                 ),
                 radius = coreGlowR,
                 center = center
+            )
+            // 4-point optical lens flare spikes at center
+            val spikeMain = radius * 0.21f * coreBreath
+            val spikeCross = radius * 0.15f * coreBreath
+            drawLine(
+                color = Color.White.copy(alpha = 0.82f),
+                start = Offset(cx - spikeMain, cy),
+                end = Offset(cx + spikeMain, cy),
+                strokeWidth = 1.6.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.82f),
+                start = Offset(cx, cy - spikeMain),
+                end = Offset(cx, cy + spikeMain),
+                strokeWidth = 1.6.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            val diagSpike = spikeCross * 0.707f
+            drawLine(
+                color = StarkMarkGoldGlow.copy(alpha = (0.55f * goldScale).coerceIn(0f, 1f)),
+                start = Offset(cx - diagSpike, cy - diagSpike),
+                end = Offset(cx + diagSpike, cy + diagSpike),
+                strokeWidth = 1.05.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = StarkMarkGoldGlow.copy(alpha = (0.55f * goldScale).coerceIn(0f, 1f)),
+                start = Offset(cx - diagSpike, cy + diagSpike),
+                end = Offset(cx + diagSpike, cy - diagSpike),
+                strokeWidth = 1.05.dp.toPx(),
+                cap = StrokeCap.Round
             )
             drawCircle(
                 color = Color.White,
@@ -898,9 +1206,9 @@ private fun DrawScope.drawElectricLightningBolt(
     mainPath: Path,
     auxPath: Path
 ) {
-    // Primary jagged bolt path
+    // Primary jagged bolt path (half-length, docking crisply on mid double-ring)
     mainPath.reset()
-    val branchFracs = floatArrayOf(0.26f, 0.56f, 0.78f)
+    val branchFracs = floatArrayOf(0.42f, 0.74f)
     val branchX = FloatArray(branchFracs.size)
     val branchY = FloatArray(branchFracs.size)
     val branchCaptured = BooleanArray(branchFracs.size)
@@ -928,12 +1236,12 @@ private fun DrawScope.drawElectricLightningBolt(
         }
     }
 
-    // 3 stacked plasma strokes for the main electric bolt
+    // 3 stacked plasma strokes scaled cleanly for the tighter half-length arc
     drawPath(
         path = mainPath,
         color = coreColor.copy(alpha = if (isCardinal) 0.36f else 0.28f),
         style = Stroke(
-            width = (if (isCardinal) 6.5f else 4.8f).dp.toPx(),
+            width = (if (isCardinal) 5.2f else 4.0f).dp.toPx(),
             cap = StrokeCap.Round,
             join = StrokeJoin.Round
         )
@@ -942,7 +1250,7 @@ private fun DrawScope.drawElectricLightningBolt(
         path = mainPath,
         color = accentColor.copy(alpha = if (isCardinal) 0.90f else 0.80f),
         style = Stroke(
-            width = (if (isCardinal) 2.5f else 2.0f).dp.toPx(),
+            width = (if (isCardinal) 2.1f else 1.7f).dp.toPx(),
             cap = StrokeCap.Round,
             join = StrokeJoin.Round
         )
@@ -951,7 +1259,7 @@ private fun DrawScope.drawElectricLightningBolt(
         path = mainPath,
         color = Color.White.copy(alpha = if (isCardinal) 0.96f else 0.90f),
         style = Stroke(
-            width = (if (isCardinal) 1.15f else 0.95f).dp.toPx(),
+            width = (if (isCardinal) 1.0f else 0.85f).dp.toPx(),
             cap = StrokeCap.Round,
             join = StrokeJoin.Round
         )
@@ -977,18 +1285,18 @@ private fun DrawScope.drawElectricLightningBolt(
         drawPath(
             path = auxPath,
             color = accentColor.copy(alpha = 0.62f),
-            style = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawPath(
             path = auxPath,
             color = Color.White.copy(alpha = 0.78f),
-            style = Stroke(width = 0.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 0.42.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 
-    // 3 delicate forked micro-tendrils branching at alternating ±24 degrees
+    // 2 tight forked micro-tendrils branching at alternating ±24 degrees
     val baseAngle = kotlin.math.atan2(dirY.toDouble(), dirX.toDouble())
-    val tendrilLen = length * (if (isCardinal) 0.145f else 0.12f)
+    val tendrilLen = length * (if (isCardinal) 0.16f else 0.135f)
     for (b in branchFracs.indices) {
         if (!branchCaptured[b]) continue
         val sign = if ((b + boltIndex) % 2 == 0) 1.0 else -1.0
@@ -1018,12 +1326,12 @@ private fun DrawScope.drawElectricLightningBolt(
         drawPath(
             path = auxPath,
             color = accentColor.copy(alpha = 0.62f),
-            style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawPath(
             path = auxPath,
             color = Color.White.copy(alpha = 0.72f),
-            style = Stroke(width = 0.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 0.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }

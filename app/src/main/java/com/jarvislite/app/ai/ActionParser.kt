@@ -130,6 +130,7 @@ object ActionParser {
         val isSensitiveScreenTarget = json.optBoolean("sensitive_target", false)
         var actionType = ActionType.fromWireName(rawAction)
 
+        val taskTitle = json.optString("task_title", "").trim()
         val stepsArray = json.optJSONArray("steps")
         val parsedSteps = mutableListOf<PlannedStep>()
         if (stepsArray != null) {
@@ -147,7 +148,8 @@ object ActionParser {
                         target = obj.optString("target", "").trim(),
                         spokenReply = obj.optString("spoken_reply", "").trim(),
                         isSensitiveScreenTarget = obj.optBoolean("sensitive_target", false),
-                        delayAfterMs = obj.optLong("delay_ms", 700L).coerceIn(0L, 4000L)
+                        delayAfterMs = obj.optLong("delay_ms", 700L).coerceIn(0L, 4000L),
+                        title = obj.optString("title", "").trim()
                     )
                 )
             }
@@ -181,7 +183,8 @@ object ActionParser {
                 transcript = transcript,
                 isLowConfidence = isLowConfidence,
                 isSensitiveScreenTarget = isSensitiveScreenTarget,
-                steps = parsedSteps
+                steps = parsedSteps,
+                taskTitle = taskTitle
             )
         )
     }

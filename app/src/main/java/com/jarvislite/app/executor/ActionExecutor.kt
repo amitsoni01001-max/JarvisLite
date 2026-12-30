@@ -46,7 +46,8 @@ class ActionExecutor(
     },
     private val onScreenRecord: (String) -> ExecutionResult = {
         ExecutionResult.Error("Screen recorder unavailable.")
-    }
+    },
+    private val getLocaleTag: () -> String = { "hi-IN" }
 ) {
 
     private val appContext = context.applicationContext
@@ -660,40 +661,59 @@ class ActionExecutor(
         val dateText = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.US).format(now)
         val pctLabel = if (batteryPct in 0..100) "$batteryPct%" else "unknown"
 
+        val isHindi = getLocaleTag().trim().lowercase(Locale.US).startsWith("hi")
+
         return when {
             target.contains("date") -> {
                 ExecutionResult.Success(
                     message = "Date: $dateText",
-                    spokenOverride = "$dateText."
+                    spokenOverride = if (isHindi) {
+                        "जी सर, आज की तारीख $dateText है।"
+                    } else {
+                        "Today's date is $dateText, Sir."
+                    }
                 )
             }
             target.contains("system") || target.contains("status") || target.contains("report") -> {
                 val notesCount = onReadNotes().size
                 val chargeNote = if (charging) " (charging)" else ""
+                val spokenHi = if (charging) {
+                    "जी सर, सभी सिस्टम ऑनलाइन हैं। बैटरी $pctLabel है और चार्ज हो रही है। अभी समय $timeText है।"
+                } else {
+                    "जी सर, सभी सिस्टम ऑनलाइन हैं। बैटरी $pctLabel है और समय $timeText है।"
+                }
                 ExecutionResult.Success(
                     message = "MK-85 Systems Online | Battery: $pctLabel$chargeNote | $timeText | $dateText | Notes: $notesCount",
-                    spokenOverride = "Online. Battery $pctLabel, $timeText."
+                    spokenOverride = if (isHindi) spokenHi else "All systems online, Sir. Battery is at $pctLabel and the time is $timeText."
                 )
             }
             target.contains("battery") -> {
                 val chargeNote = if (charging) " (charging)" else ""
                 val spoken = if (batteryPct in 0..100) {
-                    "Battery $pctLabel${if (charging) " charging" else ""}."
+                    if (isHindi) {
+                        if (charging) "जी सर, बैटरी $pctLabel है और चार्ज हो रही है।" else "जी सर, बैटरी $pctLabel है।"
+                    } else {
+                        "Battery is at $pctLabel${if (charging) " and charging" else ""}, Sir."
+                    }
                 } else {
-                    "Battery unavailable."
+                    if (isHindi) "माफ़ कीजिए सर, बैटरी की जानकारी उपलब्ध नहीं है।" else "Battery status is unavailable, Sir."
                 }
                 ExecutionResult.Success("Battery: $pctLabel$chargeNote", spokenOverride = spoken)
             }
             target.contains("time") -> {
                 ExecutionResult.Success(
                     message = "Current time: $timeText",
-                    spokenOverride = "$timeText."
+                    spokenOverride = if (isHindi) "जी सर, अभी समय $timeText है।" else "The time is $timeText, Sir."
                 )
             }
             else -> {
                 ExecutionResult.Success(
                     message = "Battery: $pctLabel | Time: $timeText | $dateText",
-                    spokenOverride = "Battery $pctLabel, $timeText."
+                    spokenOverride = if (isHindi) {
+                        "जी सर, बैटरी $pctLabel है और समय $timeText है।"
+                    } else {
+                        "Battery is at $pctLabel and the time is $timeText, Sir."
+                    }
                 )
             }
         }

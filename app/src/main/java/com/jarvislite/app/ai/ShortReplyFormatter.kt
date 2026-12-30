@@ -10,7 +10,7 @@ import com.jarvislite.app.model.PlannedStep
 object ShortReplyFormatter {
 
     private val FILLER_PREFIX_REGEX = Regex(
-        "^(?:okay|ok|sure|alright|got it|ji sir|yes sir|done sir|ji)\\s*[,!.:\\-]*\\s*",
+        "^(?:okay|ok|sure|alright|got it)\\s*[,!.:\\-]*\\s*",
         RegexOption.IGNORE_CASE
     )
 
@@ -81,15 +81,16 @@ object ShortReplyFormatter {
             ActionType.MAKE_CALL -> "Dialer open."
             ActionType.SEND_WHATSAPP -> "WhatsApp open."
             ActionType.QUICK_NOTE,
-            ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 10, maxChars = 65)
-            ActionType.NONE -> compress(fallbackReply, maxWords = 14, maxChars = 95)
+            ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 14, maxChars = 96, maxSentences = 2)
+            ActionType.NONE -> compress(fallbackReply, maxWords = 20, maxChars = 135, maxSentences = 2)
         }
     }
 
     fun compress(
         text: String,
         maxWords: Int = 10,
-        maxChars: Int = 72
+        maxChars: Int = 72,
+        maxSentences: Int = 1
     ): String {
         val cleaned = text
             .replace(Regex("\\s+"), " ")
@@ -98,18 +99,21 @@ object ShortReplyFormatter {
             .trim()
         if (cleaned.isEmpty()) return ""
 
-        val firstSentence = cleaned
+        val sentences = cleaned
             .split(Regex("(?<=[.!?।])\\s+"))
-            .firstOrNull()
-            ?.trim()
-            .orEmpty()
-            .ifEmpty { cleaned }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val selectedText = if (sentences.isNotEmpty()) {
+            sentences.take(maxSentences.coerceAtLeast(1)).joinToString(" ")
+        } else {
+            cleaned
+        }
 
-        val words = firstSentence.split(' ').filter { it.isNotBlank() }
+        val words = selectedText.split(' ').filter { it.isNotBlank() }
         val wordTrimmed = if (words.size > maxWords) {
             words.take(maxWords).joinToString(" ").trimEnd(',', ';', ':') + "."
         } else {
-            firstSentence
+            selectedText
         }
 
         return if (wordTrimmed.length > maxChars) {
@@ -211,125 +215,128 @@ object ShortReplyFormatter {
         val base = if (isHindi) {
             when (action) {
                 ActionType.TOGGLE_FLASHLIGHT -> when (lower) {
-                    "on" -> "टॉर्च चालू हो गई।"
-                    "off" -> "टॉर्च बंद हो गई।"
-                    else -> "टॉर्च बदल दी।"
+                    "on" -> "जी सर, टॉर्च चालू कर दी है।"
+                    "off" -> "जी सर, टॉर्च बंद कर दी है।"
+                    else -> "जी सर, टॉर्च बदल दी है।"
                 }
                 ActionType.ADJUST_VOLUME -> when {
-                    lower == "up" -> "आवाज़ बढ़ा दी।"
-                    lower == "down" -> "आवाज़ कम कर दी।"
-                    lower == "mute" -> "आवाज़ म्यूट कर दी।"
-                    lower == "unmute" -> "आवाज़ फिर से चालू कर दी।"
-                    lower == "max" -> "आवाज़ पूरी कर दी।"
+                    lower == "up" -> "जी सर, आवाज़ बढ़ा दी है।"
+                    lower == "down" -> "जी सर, आवाज़ कम कर दी है।"
+                    lower == "mute" -> "जी सर, आवाज़ म्यूट कर दी है।"
+                    lower == "unmute" -> "जी सर, आवाज़ फिर से चालू कर दी है।"
+                    lower == "max" -> "जी सर, आवाज़ पूरी कर दी है।"
                     lower.startsWith("set:") -> {
                         val pct = lower.substringAfter("set:").trim()
-                        "आवाज़ $pct प्रतिशत कर दी।"
+                        "जी सर, आवाज़ $pct प्रतिशत पर सेट कर दी है।"
                     }
-                    else -> "आवाज़ सेट हो गई।"
+                    else -> "जी सर, आवाज़ अपडेट कर दी है।"
                 }
-                ActionType.OPEN_APP -> "$appLabel खोल दिया।"
-                ActionType.PLAY_YOUTUBE -> "यूट्यूब चला दिया।"
+                ActionType.OPEN_APP -> "जी सर, $appLabel खोल दिया है।"
+                ActionType.PLAY_YOUTUBE -> "बिल्कुल सर, यूट्यूब चला दिया है।"
                 ActionType.MEDIA_CONTROL -> when (lower) {
-                    "next" -> "अगला गाना चला दिया।"
-                    "previous", "prev" -> "पिछला गाना चला दिया।"
-                    "pause" -> "रोक दिया।"
-                    "stop" -> "बंद कर दिया।"
-                    else -> "चला दिया।"
+                    "next" -> "जी सर, अगला गाना चला दिया है।"
+                    "previous", "prev" -> "जी सर, पिछला गाना चला दिया है।"
+                    "pause" -> "जी सर, प्लेबैक रोक दिया है।"
+                    "stop" -> "जी सर, मीडिया बंद कर दिया है।"
+                    else -> "जी सर, प्लेबैक चालू कर दिया है।"
                 }
-                ActionType.SET_TIMER -> "टाइमर लग गया।"
+                ActionType.SET_TIMER -> "जी सर, टाइमर सेट कर दिया है।"
                 ActionType.SET_ALARM -> {
                     val time = t.substringBefore('|').trim()
-                    if (time.isNotEmpty()) "$time का अलार्म लग गया।" else "अलार्म लग गया।"
+                    if (time.isNotEmpty()) "जी सर, $time का अलार्म लगा दिया है।" else "जी सर, अलार्म सेट कर दिया है।"
                 }
-                ActionType.SEARCH_WEB -> "गूगल सर्च खोल दिया।"
-                ActionType.NAVIGATE_MAPS -> "मैप्स पर रास्ता खोल दिया।"
-                ActionType.OPEN_CAMERA -> "कैमरा खोल दिया।"
-                ActionType.OPEN_SETTINGS -> "सेटिंग्स खोल दी।"
+                ActionType.SEARCH_WEB -> "जी सर, गूगल सर्च खोल दिया है।"
+                ActionType.NAVIGATE_MAPS -> "जी सर, मैप्स पर रास्ता शुरू कर दिया है।"
+                ActionType.OPEN_CAMERA -> "जी सर, कैमरा तैयार है।"
+                ActionType.OPEN_SETTINGS -> "जी सर, सेटिंग्स खोल दी हैं।"
                 ActionType.SCREEN_CAST -> when (lower) {
-                    "off" -> "स्क्रीन कास्ट बंद कर दिया।"
-                    else -> "स्क्रीन कास्ट चालू हो गया।"
+                    "off" -> "जी सर, स्क्रीन कास्ट बंद कर दिया है।"
+                    else -> "जी सर, स्क्रीन कास्ट सक्रिय है।"
                 }
-                ActionType.TAKE_SCREENSHOT -> "स्क्रीनशॉट सेव हो गया।"
+                ActionType.TAKE_SCREENSHOT -> "बिल्कुल सर, स्क्रीनशॉट सेव कर लिया है।"
                 ActionType.SCREEN_RECORD -> when (lower) {
-                    "stop" -> "रिकॉर्डिंग सेव हो गई।"
-                    else -> "शुरू करने के लिए स्टार्ट नाउ दबाएँ।"
+                    "stop" -> "जी सर, स्क्रीन रिकॉर्डिंग सेव हो गई है।"
+                    else -> "जी सर, रिकॉर्डिंग शुरू करने के लिए स्टार्ट नाउ पर टैप करें।"
                 }
                 ActionType.SCREEN_ACTION -> when {
-                    lower == "scroll_down" -> "नीचे स्क्रॉल कर दिया।"
-                    lower == "scroll_up" -> "ऊपर स्क्रॉल कर दिया।"
-                    lower == "swipe_left" -> "बाएँ स्वाइप कर दिया।"
-                    lower == "swipe_right" -> "दाएँ स्वाइप कर दिया।"
-                    lower == "go_back" || lower == "back" -> "पीछे आ गए।"
-                    lower == "go_home" || lower == "home" -> "होम स्क्रीन पर आ गए।"
-                    lower == "open_recents" -> "रीसेंट ऐप्स खोल दिए।"
-                    lower == "open_notifications" -> "नोटिफिकेशन खोल दिए।"
-                    lower == "open_quick_settings" -> "क्विक सेटिंग्स खोल दी।"
-                    lower.startsWith("type_") -> "टाइप कर दिया।"
-                    lower.startsWith("click_text:") || lower.startsWith("tap_") -> "टैप कर दिया।"
-                    else -> "हो गया।"
+                    lower == "scroll_down" -> "जी सर, नीचे स्क्रॉल कर दिया है।"
+                    lower == "scroll_up" -> "जी सर, ऊपर स्क्रॉल कर दिया है।"
+                    lower == "swipe_left" -> "जी सर, बाईं ओर स्वाइप कर दिया है।"
+                    lower == "swipe_right" -> "जी सर, दाईं ओर स्वाइप कर दिया है।"
+                    lower == "go_back" || lower == "back" -> "जी सर, पिछली स्क्रीन पर आ गई हूँ।"
+                    lower == "go_home" || lower == "home" -> "जी सर, होम स्क्रीन तैयार है।"
+                    lower == "open_recents" -> "जी सर, रीसेंट ऐप्स खोल दिए हैं।"
+                    lower == "open_notifications" -> "जी सर, नोटिफिकेशन खोल दिए हैं।"
+                    lower == "open_quick_settings" -> "जी सर, क्विक सेटिंग्स खोल दी हैं।"
+                    lower.startsWith("type_") -> "जी सर, टाइप कर दिया है।"
+                    lower.startsWith("click_text:") || lower.startsWith("tap_") -> "हो गया सर, टैप कर दिया है।"
+                    else -> "हो गया सर।"
                 }
-                ActionType.MAKE_CALL -> "डायलर खोल दिया।"
-                ActionType.SEND_WHATSAPP -> "व्हाट्सएप खोल दिया।"
+                ActionType.MAKE_CALL -> "जी सर, डायलर तैयार है।"
+                ActionType.SEND_WHATSAPP -> "जी सर, व्हाट्सएप खोल दिया है।"
                 ActionType.QUICK_NOTE,
-                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 16, maxChars = 110)
-                ActionType.NONE -> compress(fallbackReply, maxWords = 18, maxChars = 120)
+                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 20, maxChars = 140, maxSentences = 2)
+                ActionType.NONE -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
             }
         } else {
             when (action) {
                 ActionType.TOGGLE_FLASHLIGHT -> when (lower) {
-                    "on" -> "Torch is on."
-                    "off" -> "Torch is off."
-                    else -> "Torch toggled."
+                    "on" -> "Right away, Sir. Torch is on."
+                    "off" -> "Torch is off, Sir."
+                    else -> "Torch toggled, Sir."
                 }
                 ActionType.ADJUST_VOLUME -> when {
-                    lower == "up" -> "Volume increased."
-                    lower == "down" -> "Volume lowered."
-                    lower == "mute" -> "Sound muted."
-                    lower == "unmute" -> "Sound unmuted."
-                    lower == "max" -> "Volume set to max."
+                    lower == "up" -> "Volume increased, Sir."
+                    lower == "down" -> "Volume lowered, Sir."
+                    lower == "mute" -> "Audio muted, Sir."
+                    lower == "unmute" -> "Audio restored, Sir."
+                    lower == "max" -> "Volume set to maximum, Sir."
                     lower.startsWith("set:") -> {
                         val pct = lower.substringAfter("set:").trim()
-                        "Volume set to $pct percent."
+                        "Volume set to $pct percent, Sir."
                     }
-                    else -> "Volume updated."
+                    else -> "Volume updated, Sir."
                 }
-                ActionType.OPEN_APP -> "Opened $appLabel."
-                ActionType.PLAY_YOUTUBE -> "Playing on YouTube."
+                ActionType.OPEN_APP -> "Certainly, Sir. Opening $appLabel."
+                ActionType.PLAY_YOUTUBE -> "Right away, Sir. Playing on YouTube."
                 ActionType.MEDIA_CONTROL -> when (lower) {
-                    "next" -> "Playing next track."
-                    "previous", "prev" -> "Playing previous track."
-                    "pause" -> "Playback paused."
-                    "stop" -> "Playback stopped."
-                    else -> "Playback resumed."
+                    "next" -> "Playing the next track, Sir."
+                    "previous", "prev" -> "Returning to the previous track, Sir."
+                    "pause" -> "Playback paused, Sir."
+                    "stop" -> "Playback stopped, Sir."
+                    else -> "Resuming playback, Sir."
                 }
-                ActionType.SET_TIMER -> "Timer is set."
+                ActionType.SET_TIMER -> "Timer is set, Sir."
                 ActionType.SET_ALARM -> {
                     val time = t.substringBefore('|').trim()
-                    if (time.isNotEmpty()) "Alarm set for $time." else "Alarm is set."
+                    if (time.isNotEmpty()) "Alarm set for $time, Sir." else "Alarm is set, Sir."
                 }
-                ActionType.SEARCH_WEB -> "Search results opened."
-                ActionType.NAVIGATE_MAPS -> "Navigation started."
-                ActionType.OPEN_CAMERA -> "Camera opened."
-                ActionType.OPEN_SETTINGS -> "Settings opened."
-                ActionType.SCREEN_CAST -> if (lower == "off") "Screen cast turned off." else "Screen cast is on."
-                ActionType.TAKE_SCREENSHOT -> "Screenshot saved."
-                ActionType.SCREEN_RECORD -> if (lower == "stop") "Recording saved." else "Tap Start Now to begin recording."
+                ActionType.SEARCH_WEB -> "Search results are ready, Sir."
+                ActionType.NAVIGATE_MAPS -> "Navigation engaged, Sir."
+                ActionType.OPEN_CAMERA -> "Camera is ready, Sir."
+                ActionType.OPEN_SETTINGS -> "Settings opened, Sir."
+                ActionType.SCREEN_CAST -> if (lower == "off") "Screen cast offline, Sir." else "Screen cast is now online, Sir."
+                ActionType.TAKE_SCREENSHOT -> "Screenshot captured and saved, Sir."
+                ActionType.SCREEN_RECORD -> if (lower == "stop") "Recording saved, Sir." else "Tap Start Now to begin recording, Sir."
                 ActionType.SCREEN_ACTION -> when {
-                    lower == "scroll_down" -> "Scrolled down."
-                    lower == "scroll_up" -> "Scrolled up."
-                    lower == "swipe_left" -> "Swiped left."
-                    lower == "swipe_right" -> "Swiped right."
-                    lower == "go_back" || lower == "back" -> "Went back."
-                    lower == "go_home" || lower == "home" -> "Back on home screen."
-                    lower.startsWith("type_") -> "Typed."
-                    lower.startsWith("click_text:") || lower.startsWith("tap_") -> "Tapped."
-                    else -> "Done."
+                    lower == "scroll_down" -> "Scrolled down, Sir."
+                    lower == "scroll_up" -> "Scrolled up, Sir."
+                    lower == "swipe_left" -> "Swiped left, Sir."
+                    lower == "swipe_right" -> "Swiped right, Sir."
+                    lower == "go_back" || lower == "back" -> "Stepped back, Sir."
+                    lower == "go_home" || lower == "home" -> "Back on the home screen, Sir."
+                    lower == "open_recents" -> "Recent apps opened, Sir."
+                    lower == "open_notifications" -> "Notifications opened, Sir."
+                    lower == "open_quick_settings" -> "Quick settings opened, Sir."
+                    lower.startsWith("type_") -> "Entered as requested, Sir."
+                    lower.startsWith("click_text:") || lower.startsWith("tap_") -> "Tapped, Sir."
+                    else -> "Done, Sir."
                 }
-                ActionType.MAKE_CALL -> "Dialer opened."
-                ActionType.SEND_WHATSAPP -> "WhatsApp opened."
+                ActionType.MAKE_CALL -> "Dialer is ready, Sir."
+                ActionType.SEND_WHATSAPP -> "WhatsApp is ready, Sir."
                 ActionType.QUICK_NOTE,
-                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 16, maxChars = 110)
-                ActionType.NONE -> compress(fallbackReply, maxWords = 18, maxChars = 120)
+                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 20, maxChars = 140, maxSentences = 2)
+                ActionType.NONE -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
             }
         }
         return applyNaturalAddress(base, preferredAddress)
@@ -426,22 +433,22 @@ object ShortReplyFormatter {
     ): String {
         val isHindi = resolveUseHindi(localeTag, preferredLanguage)
         if (completedSteps.isEmpty()) {
-            return applyNaturalAddress(if (isHindi) "हो गया।" else "Done.", preferredAddress)
+            return applyNaturalAddress(if (isHindi) "हो गया सर।" else "Done, Sir.", preferredAddress)
         }
         val labels = completedSteps.take(4).joinToString(", ") { summarizeStepLabelNatural(it, isHindi) }
         val base = if (isHindi) {
             val suffix = if (completedSteps.size > 4) " आदि" else ""
             if (completedSteps.size >= totalRequested) {
-                "सभी $totalRequested काम हो गए: $labels$suffix।"
+                "जी सर, सभी $totalRequested काम पूरे हो गए हैं: $labels$suffix।"
             } else {
-                "$totalRequested में से ${completedSteps.size} काम हो गए: $labels$suffix।"
+                "जी सर, $totalRequested में से ${completedSteps.size} काम पूरे हो गए हैं: $labels$suffix।"
             }
         } else {
             val suffix = if (completedSteps.size > 4) ", and more" else ""
             if (completedSteps.size >= totalRequested) {
-                "All $totalRequested steps done: $labels$suffix."
+                "All $totalRequested steps complete, Sir: $labels$suffix."
             } else {
-                "${completedSteps.size} of $totalRequested steps done: $labels$suffix."
+                "${completedSteps.size} of $totalRequested steps complete, Sir: $labels$suffix."
             }
         }
         return applyNaturalAddress(base, preferredAddress)

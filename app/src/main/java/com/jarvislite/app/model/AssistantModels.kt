@@ -58,7 +58,8 @@ data class PlannedStep(
     val target: String,
     val spokenReply: String,
     val isSensitiveScreenTarget: Boolean = false,
-    val delayAfterMs: Long = 700L
+    val delayAfterMs: Long = 700L,
+    val title: String = ""
 )
 
 /**
@@ -73,7 +74,8 @@ data class AssistantAction(
     val transcript: String = "",
     val isLowConfidence: Boolean = false,
     val isSensitiveScreenTarget: Boolean = false,
-    val steps: List<PlannedStep> = emptyList()
+    val steps: List<PlannedStep> = emptyList(),
+    val taskTitle: String = ""
 )
 
 /**

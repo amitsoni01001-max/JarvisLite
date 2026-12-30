@@ -236,7 +236,7 @@ class V93UpgradesTest {
             fallbackReply = "Torch ON.",
             localeTag = "en-IN"
         )
-        assertEquals("Torch is on.", enTorch)
+        assertTrue(enTorch.contains("Torch is on") && enTorch.contains("Sir"))
 
         val hiMulti = ShortReplyFormatter.formatNaturalMultiStepSummary(
             completedSteps = listOf(
@@ -247,7 +247,7 @@ class V93UpgradesTest {
             totalRequested = 3,
             localeTag = "hi-IN"
         )
-        assertTrue(hiMulti.contains("सभी 3 काम हो गए"))
+        assertTrue(hiMulti.contains("सभी 3 काम") && hiMulti.contains("सर"))
         assertTrue(hiMulti.contains("टॉर्च चालू"))
         assertTrue(hiMulti.contains("आवाज़ 50 प्रतिशत"))
     }

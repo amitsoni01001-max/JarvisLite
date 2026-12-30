@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.5.0",
+                        text = "User Guide · v9.6.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,9 +134,18 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "New in v9.5: Electric Arc Plasma + Gold Core & 8 Simple Colors",
+                title = "New in v9.6: Iron Man Female Voice, Gemini Step-by-Step Tasks & Enhanced 3D Orb",
                 subtitle = if (isHinglish) {
-                    "• Naya Central Design & Floating Mini Orb: Aapke photo jaisa Electric Arc Plasma HUD Reactor (8 radiating bijli arcs, concentric circuit rings, 4 stepped caliper brackets, glowing inner plasma ring) aur brushed Stark Gold hardware trim.\n• 8 Aasan Fixed Colors (Ab koi manual setting ya customize ki zaroorat nahi — dekhte hi samajh aayega kya chal raha hai):\n  1. Cyan (Aasmani) = Ready / Taiyaar\n  2. Green (Hara) = Sun raha hoon (Listening)\n  3. Blue (Neela) = Awaaz samajh raha hoon (Voice AI)\n  4. Purple (Baingani) = AI Soch raha hai (Thinking)\n  5. Yellow (Peela) = Screen dekh raha hoon (Screen Scan)\n  6. Orange (Narangi) = Kaam kar raha hoon (Executing)\n  7. Pink (Gulabi) = Bol raha hoon (Speaking)\n  8. Red (Laal) = Shield / Stopped / Error"
+                    "• Iron Man Movie-Style Female J.A.R.V.I.S. Voice & Language: Ab Jarvis Iron Man movie ke jaise shaant, smart aur aadarbhari bhasha ('जी सर', 'बिल्कुल सर', 'हो गया सर') me ladki ki awaaz (Female TTS) me bolegi. English words jaise YouTube, Settings, 50% smoothly bole jayenge. Settings → 'J.A.R.V.I.S. Female Voice' se 'Test Voice' aur 'Switch Female Voice' try karein!\n• Gemini-Style Step-by-Step Tasks: Koi bhi multi-step ya goal task bolein ya Home par '✦ Task' button dabaiye (jaise 'YouTube khol kar Arijit search karo'). Jarvis live Task Card par har charan (✓ Done, ◉ Running, ○ Pending) dikhati hai — aur doosre apps ke upar Floating Step Tracker bhi!\n• Adaptive Vision Recovery: Agar koi UI tap/type step fail ho jaye, to Jarvis screen dekh kar (banking/payment apps ko chhodkar) khud sahi button dhoondh kar step poora karti hai.\n• Enhanced 3D Plasma-Gold Orb + Half-Length Lightning: Central bijli tar ko aadha karke mid double-ring par clean dock kiya hai. Naye 3D glass sphere shine, tilted gold gyroscope ring, rotating plasma shimmer, 8 gold coil plates, 24 micro-sparks, 36-bar voice equalizer, 4-point center starburst, aur live outer Task Progress Ring ke saath!"
+                } else {
+                    "• Iron Man Movie-Style Female J.A.R.V.I.S. Voice & Language: Verified female Android TTS voice selection with calibrated pitch/rate, fluid Hinglish pronunciation polish, and respectful, composed Iron Man J.A.R.V.I.S. phrasing ('Right away, Sir', 'जी सर'). Includes Test Voice & Switch Female Voice buttons inside Settings.\n• Gemini-Style Step-by-Step Tasks: Speak any multi-step/goal command or tap '✦ Task' on Home (e.g., 'Open YouTube and search Arijit'). Live expandable Task Card shows each step (✓ Done, ◉ Running, ○ Pending) with a matching Floating Step Tracker over other apps and Recent Tasks history inside Controls.\n• Adaptive Live-Screen Vision Recovery: When a UI step fails mid-task, Jarvis inspects the live screen (always excluding banking/UPI & payment websites) to locate the right control and finish the step.\n• Enhanced 3D Plasma-Gold Orb + Half-Length Lightning Arcs: Lightning rays shortened to half length docking cleanly on the mid ring, plus 3D glass depth & specular crescent, tilted golden gyroscope ring, rotating liquid-plasma sweep, 8 Stark Gold coil plates, 24 micro-sparks, 36-bar voice equalizer, 4-point starburst lens flare, and outer live Task Progress Arc on both Central and Floating Mini Orbs."
+                }
+            ) {}
+
+            GuideCard(
+                title = "Earlier in v9.5: Electric Arc Plasma + Gold Core & 8 Simple Colors",
+                subtitle = if (isHinglish) {
+                    "• Naya Central Design & Floating Mini Orb: Aapke photo jaisa Electric Arc Plasma HUD Reactor (8 radiating bijli arcs, concentric circuit rings, 4 stepped caliper brackets, glowing inner plasma ring) aur brushed Stark Gold hardware trim.\n• 8 Aasan Fixed Colors (Ab koi manual setting ya customize ki zaroorat nahi — dekhte hi samajh aayega kya chal raha hai):\n  1. Cyan (Aasmani) = Ready / Taiyaar\n  2. Green (Hara) = Sun rahi hoon (Listening)\n  3. Blue (Neela) = Awaaz samajh rahi hoon (Voice AI)\n  4. Purple (Baingani) = Vishleshan kar rahi hoon (Thinking)\n  5. Yellow (Peela) = Screen dekh rahi hoon (Screen Scan)\n  6. Orange (Narangi) = Kaam kar rahi hoon (Executing)\n  7. Pink (Gulabi) = Bol rahi hoon (Speaking)\n  8. Red (Laal) = Shield / Stopped / Error"
                 } else {
                     "• New Electric Arc Plasma + Gold Core & Matching Mini Orb: Photo-matched 8-bolt radial plasma reactor with precision concentric circuit rings, 4 stepped outer caliper brackets, glowing inner plasma containment ring, and brushed Stark Gold hardware trim.\n• 8 Simple Fixed Stage Colors (Color customization removed for clarity — know the live stage at a glance):\n  1. Cyan = Ready\n  2. Green = Listening\n  3. Blue = Voice AI (decoding speech)\n  4. Purple = AI Thinking\n  5. Yellow = Screen Scan (vision)\n  6. Orange = Executing / Multi-Step\n  7. Pink = Speaking\n  8. Red = Shield / Stopped / Error"
                 }
@@ -181,7 +190,7 @@ fun UserGuideScreen(
             GuideCard(
                 title = "0b. Apple-Clean HUD, 5-Color Orb & Custom Rules",
                 subtitle = if (isHinglish) {
-                    "Home screen par sirf aapka Gold-Cyan Central Arc Reactor hai. Neeche '⌃ Controls' dabakar Apple Control Center kholein aur 'Minimize ⌄' se wapas chhupa dein.\n\nBackground Orb Colors:\n• Cyan/Gold = Ready\n• Green = Listening (aawaz sun raha hai)\n• Orange = Thinking (processing ho rahi hai)\n• Purple = Output (jawab bol raha hai)\n• Red = Stopped / Shield / Error\n\nCustom Instructions: Controls → Custom Instructions me apne rules save karein (Gemini Saved Info jaise) — Jarvis unhe har command me follow karega."
+                    "Home screen par sirf aapka Gold-Cyan Central Arc Reactor hai. Neeche '⌃ Controls' dabakar Apple Control Center kholein aur 'Minimize ⌄' se wapas chhupa dein.\n\nBackground Orb Colors:\n• Cyan/Gold = Ready\n• Green = Listening (aawaz sun rahi hai)\n• Orange = Thinking (processing ho rahi hai)\n• Purple = Output (jawab bol rahi hai)\n• Red = Stopped / Shield / Error\n\nCustom Instructions: Controls → Custom Instructions me apne rules save karein (Gemini Saved Info jaise) — Jarvis unhe har command me follow karegi."
                 } else {
                     "Home displays only the clean Central Gold-Cyan Arc Reactor. Tap '⌃ Controls' to open the Apple-style Control Center and 'Minimize ⌄' to collapse it back.\n\nBackground Orb Colors:\n• Cyan/Gold = Ready\n• Green = Listening\n• Orange = Thinking / Processing\n• Purple = Speaking / Output\n• Red = Stopped / Shield / Error\n\nCustom Instructions: Save personal rules inside Controls → Custom Instructions (like Gemini Saved Info) and Jarvis will follow them on every command."
                 }

@@ -279,7 +279,7 @@ class DirectAudioRecorder(
                                     lastReportedSec = 0
                                     emitMain {
                                         onSpeechDetectedChanged(true)
-                                        onStatusUpdate(if (enrollmentMode) "Capturing sample..." else "Sun raha hoon... bolte rahiye")
+                                        onStatusUpdate(if (enrollmentMode) "Capturing sample..." else "जी सर, सुन रही हूँ... बोलिए")
                                     }
                                 }
                             } else {
@@ -302,7 +302,7 @@ class DirectAudioRecorder(
                             val sec = (speechDuration / 1000L).toInt()
                             if (sec >= 2 && sec != lastReportedSec) {
                                 lastReportedSec = sec
-                                emitMain { onStatusUpdate("Sun raha hoon (${sec}s)... bolte rahiye") }
+                                emitMain { onStatusUpdate("जी सर, सुन रही हूँ (${sec}s)... बोलिए") }
                             }
                         }
                         // Adaptive silence window: allow natural breaths in long Hindi/Hinglish multi-step sentences.

@@ -411,7 +411,9 @@ class MainActivity : ComponentActivity() {
                                     openOemBackgroundPermissions()
                                 },
                                 onClearConversationMemory = { assistantViewModel.clearConversationHistory() },
-                                onClearSavedNotes = { assistantViewModel.clearSavedNotes() }
+                                onClearSavedNotes = { assistantViewModel.clearSavedNotes() },
+                                onTestJarvisVoice = { assistantViewModel.testJarvisVoice() },
+                                onCycleFemaleVoice = { assistantViewModel.cycleFemaleTtsVoice() }
                             )
                         }
 
@@ -478,7 +480,10 @@ class MainActivity : ComponentActivity() {
                                 onClearLogs = { assistantViewModel.clearLogs() },
                                 onConfirmPendingAction = { assistantViewModel.confirmPendingAction() },
                                 onDisableConfirmAllAndRun = { assistantViewModel.disableConfirmAllAndExecutePending() },
-                                onDismissPendingAction = { assistantViewModel.dismissPendingAction() }
+                                onDismissPendingAction = { assistantViewModel.dismissPendingAction() },
+                                onStartGuidedTask = { assistantViewModel.startGuidedTask(it) },
+                                onDismissTaskPlan = { assistantViewModel.dismissActiveTaskPlan() },
+                                onRerunTaskPlan = { assistantViewModel.rerunTaskPlan(it) }
                             )
                         }
                     }

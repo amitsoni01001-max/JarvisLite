@@ -17,6 +17,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -52,7 +53,10 @@ import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.core.JarvisEngine
 import com.jarvislite.app.model.JarvisVisualPhase
+import com.jarvislite.app.model.ActiveTaskPlan
 import com.jarvislite.app.model.LogLevel
+import com.jarvislite.app.model.TaskRunStatus
+import com.jarvislite.app.model.TaskStepStatus
 import com.jarvislite.app.model.TapVisualEvent
 import com.jarvislite.app.model.computeLightningLateralOffset
 import kotlinx.coroutines.CoroutineScope
@@ -102,6 +106,17 @@ class JarvisOverlayService : Service() {
     private var confirmTitle: TextView? = null
     private var confirmDetail: TextView? = null
     private var confirmAllowSafeBtn: Button? = null
+    private var taskCard: LinearLayout? = null
+    private var taskCardTitle: TextView? = null
+    private var taskCardBadge: TextView? = null
+    private var taskCardChevron: TextView? = null
+    private var taskCardProgressFill: View? = null
+    private var taskCardStepsBox: LinearLayout? = null
+    private var taskCardActionBtn: TextView? = null
+    private var taskCardExpanded: Boolean = true
+    private var lastTaskCardKey: String = ""
+    private var lastAutoHideTaskKey: String = ""
+    private var dismissedTaskId: Long = -1L
 
     private var reticleView: StarkTapReticleView? = null
     private var reticleParams: WindowManager.LayoutParams? = null
@@ -119,6 +134,10 @@ class JarvisOverlayService : Service() {
 
     private val hideStatusRunnable = Runnable {
         statusPill?.visibility = View.GONE
+    }
+
+    private val hideTaskCardRunnable = Runnable {
+        taskCard?.visibility = View.GONE
     }
 
     override fun onCreate() {
@@ -182,6 +201,7 @@ class JarvisOverlayService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(hideStatusRunnable)
+        mainHandler.removeCallbacks(hideTaskCardRunnable)
         snapAnimator?.cancel()
         snapAnimator = null
         orbView?.stopAnimationLoop()
@@ -415,6 +435,9 @@ class JarvisOverlayService : Service() {
         // Expandable 268dp Floating Command HUD
         val panel = buildHudPanel()
 
+        // Floating Gemini-style Step-by-Step Task Tracker Card (v9.6)
+        val tCard = buildFloatingTaskCard()
+
         // Tappable live status pill
         val pill = TextView(this).apply {
             visibility = View.GONE
@@ -434,7 +457,7 @@ class JarvisOverlayService : Service() {
         }
 
         // Docked Orb + compact HUD toggle chip
-        val orbSize = dp(60)
+        val orbSize = dp(64)
         val orbHolder = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -538,6 +561,11 @@ class JarvisOverlayService : Service() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(6) }
 
+        val taskCardParams = LinearLayout.LayoutParams(
+            dp(256),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
+
         val pillParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -550,6 +578,7 @@ class JarvisOverlayService : Service() {
 
         container.addView(confirmBox, confirmParams)
         container.addView(panel, panelParams)
+        container.addView(tCard, taskCardParams)
         container.addView(pill, pillParams)
         container.addView(orbHolder, orbColParams)
 
@@ -1063,6 +1092,260 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    private fun buildFloatingTaskCard(): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(11), dp(9), dp(11), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2091220"))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#7C4CEEFF"))
+            }
+            elevation = dp(10).toFloat()
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                taskCardExpanded = !taskCardExpanded
+                lastTaskCardKey = ""
+                renderFloatingTaskCard(engine.state.value)
+            }
+        }
+        val titleTv = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#ECF8FF"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val badgeTv = TextView(this).apply {
+            textSize = 9f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#00E5FF"))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            background = makeRoundedBg("#092236", "#F3CE7A", 8)
+        }
+        val chevTv = TextView(this).apply {
+            text = "▾"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94C7DC"))
+            setPadding(dp(6), 0, dp(2), 0)
+        }
+        header.addView(titleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(
+            badgeTv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) }
+        )
+        header.addView(chevTv)
+        card.addView(header)
+
+        // Thin proportional progress bar
+        val track = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#24FFFFFF"))
+                cornerRadius = dp(4).toFloat()
+            }
+        }
+        val fill = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#00E5FF"))
+                cornerRadius = dp(4).toFloat()
+            }
+        }
+        track.addView(fill, LinearLayout.LayoutParams(0, dp(4), 0.15f))
+        track.addView(View(this), LinearLayout.LayoutParams(0, dp(4), 0.85f))
+        card.addView(
+            track,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(4)
+            ).apply { topMargin = dp(6); bottomMargin = dp(6) }
+        )
+
+        val stepsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        card.addView(stepsBox)
+
+        val footerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(5), 0, 0)
+        }
+        val actionBtn = TextView(this).apply {
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = makeRoundedBg("#1B0D18", "#FF6B6B", 8)
+            setTextColor(Color.parseColor("#FFE4E6"))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                val plan = engine.state.value.activeTaskPlan
+                if (plan?.isActive == true) {
+                    engine.cancelCurrentCommand()
+                } else {
+                    dismissedTaskId = plan?.id ?: -1L
+                    mainHandler.removeCallbacks(hideTaskCardRunnable)
+                    taskCard?.visibility = View.GONE
+                    engine.dismissActiveTaskPlan()
+                }
+            }
+        }
+        footerRow.addView(actionBtn)
+        card.addView(footerRow)
+
+        taskCard = card
+        taskCardTitle = titleTv
+        taskCardBadge = badgeTv
+        taskCardChevron = chevTv
+        taskCardProgressFill = fill
+        taskCardStepsBox = stepsBox
+        taskCardActionBtn = actionBtn
+        return card
+    }
+
+    private fun renderFloatingTaskCard(state: AssistantUiState) {
+        val card = taskCard ?: return
+        val plan: ActiveTaskPlan? = state.activeTaskPlan
+        if (plan == null || plan.id == dismissedTaskId || engine.isUiVisible() || hudExpanded) {
+            mainHandler.removeCallbacks(hideTaskCardRunnable)
+            card.visibility = View.GONE
+            return
+        }
+
+        val phasePair = JarvisVisualPhase.resolve(
+            sensitiveAppActive = state.sensitiveAppActive,
+            isStopped = state.killSwitchBanner != null,
+            hasOverlayError = state.lastOverlayError.isNotBlank() && !engine.isUiVisible(),
+            isListening = state.isListening,
+            isHearingSpeech = state.isHearingSpeech,
+            processingStage = state.processingStage,
+            isProcessing = state.isProcessing,
+            isMultiStepRunning = state.totalStepsCount > 1 && state.activeStepIndex > 0,
+            isSpeaking = state.isSpeaking
+        ).colors
+        val accentArgb = when (plan.status) {
+            TaskRunStatus.COMPLETED -> Color.parseColor("#10F088")
+            TaskRunStatus.FAILED, TaskRunStatus.BLOCKED -> Color.parseColor("#FF4D5E")
+            TaskRunStatus.CANCELLED -> Color.parseColor("#94A3B8")
+            else -> phasePair.accentArgb.toInt()
+        }
+
+        val renderKey = "${plan.id}|${plan.status}|${plan.completedCount}|${plan.totalCount}|${plan.activeStep?.stepNumber}|${plan.activeStep?.status}|$taskCardExpanded|${state.showCancelCommandButton}"
+        if (renderKey != lastTaskCardKey) {
+            lastTaskCardKey = renderKey
+            card.background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2091220"))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), withAlphaArgb(accentArgb, 185))
+            }
+            taskCardTitle?.text = "✦ ${plan.title}"
+            taskCardBadge?.text = when (plan.status) {
+                TaskRunStatus.PLANNING -> "PLAN"
+                TaskRunStatus.COMPLETED -> "✓ ${plan.totalCount}/${plan.totalCount}"
+                else -> "${plan.completedCount}/${plan.totalCount}"
+            }
+            taskCardBadge?.setTextColor(accentArgb)
+            taskCardChevron?.text = if (taskCardExpanded) "▾" else "▸"
+
+            val fill = taskCardProgressFill
+            if (fill != null) {
+                val track = fill.parent as? LinearLayout
+                val frac = plan.progressFraction.coerceIn(0f, 1f).let {
+                    if (plan.isActive && it < 0.08f) 0.08f else it
+                }
+                fill.background = GradientDrawable().apply {
+                    setColor(accentArgb)
+                    cornerRadius = dp(4).toFloat()
+                }
+                (fill.layoutParams as? LinearLayout.LayoutParams)?.weight = frac
+                (track?.getChildAt(1)?.layoutParams as? LinearLayout.LayoutParams)?.weight = (1f - frac).coerceAtLeast(0.001f)
+                track?.requestLayout()
+            }
+
+            val box = taskCardStepsBox
+            box?.removeAllViews()
+            if (taskCardExpanded && box != null) {
+                val steps = plan.steps
+                val rowsToShow = if (steps.size <= 4) {
+                    steps
+                } else {
+                    val activeIdx = steps.indexOfFirst {
+                        it.status == TaskStepStatus.RUNNING || it.status == TaskStepStatus.AWAITING_CONFIRMATION
+                    }.takeIf { it >= 0 } ?: (steps.size - 1)
+                    val start = (activeIdx - 1).coerceIn(0, (steps.size - 4).coerceAtLeast(0))
+                    steps.subList(start, (start + 4).coerceAtMost(steps.size))
+                }
+                for (step in rowsToShow) {
+                    val symbol = when (step.status) {
+                        TaskStepStatus.COMPLETED -> "✓"
+                        TaskStepStatus.RUNNING -> "◉"
+                        TaskStepStatus.AWAITING_CONFIRMATION -> "?"
+                        TaskStepStatus.FAILED, TaskStepStatus.BLOCKED -> "✕"
+                        TaskStepStatus.SKIPPED -> "–"
+                        TaskStepStatus.PENDING -> "○"
+                    }
+                    val rowColor = when (step.status) {
+                        TaskStepStatus.COMPLETED -> Color.parseColor("#6EE7B7")
+                        TaskStepStatus.RUNNING -> Color.parseColor("#7CF7FF")
+                        TaskStepStatus.AWAITING_CONFIRMATION -> Color.parseColor("#FFE6A3")
+                        TaskStepStatus.FAILED, TaskStepStatus.BLOCKED -> Color.parseColor("#FCA5A5")
+                        else -> Color.parseColor("#94A3B8")
+                    }
+                    val tv = TextView(this).apply {
+                        text = "$symbol  ${step.stepNumber}. ${step.title}"
+                        textSize = 10f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTextColor(rowColor)
+                        setPadding(0, dp(2), 0, dp(2))
+                    }
+                    box.addView(tv)
+                }
+            }
+
+            val actionBtn = taskCardActionBtn
+            if (actionBtn != null) {
+                if (plan.isActive) {
+                    actionBtn.visibility = if (state.showCancelCommandButton) View.VISIBLE else View.GONE
+                    actionBtn.text = "✕ Stop"
+                    actionBtn.setTextColor(Color.parseColor("#FFE4E6"))
+                    actionBtn.background = makeRoundedBg("#3B0D14", "#FF6B6B", 8)
+                } else {
+                    actionBtn.visibility = View.VISIBLE
+                    actionBtn.text = "Band Karein"
+                    actionBtn.setTextColor(Color.parseColor("#E6F7FF"))
+                    actionBtn.background = makeRoundedBg("#092236", "#4CEEFF", 8)
+                }
+            }
+        }
+
+        card.visibility = View.VISIBLE
+        if (!plan.isActive) {
+            val finishKey = "${plan.id}:${plan.status}"
+            if (finishKey != lastAutoHideTaskKey) {
+                lastAutoHideTaskKey = finishKey
+                mainHandler.removeCallbacks(hideTaskCardRunnable)
+                mainHandler.postDelayed(hideTaskCardRunnable, 5000L)
+            }
+        } else {
+            mainHandler.removeCallbacks(hideTaskCardRunnable)
+        }
+    }
+
+    private fun withAlphaArgb(argb: Int, alpha: Int): Int {
+        return Color.argb(alpha.coerceIn(0, 255), Color.red(argb), Color.green(argb), Color.blue(argb))
+    }
+
     private fun detachOverlayView() {
         val view = rootView ?: return
         rootView = null
@@ -1158,8 +1441,11 @@ class JarvisOverlayService : Service() {
             accentColorArgb = accentArgb,
             rms = if (state.isListening) state.voiceRmsLevel else 0f,
             autoListen = state.handsFreeMode,
-            screenCast = state.screenCastEnabled
+            screenCast = state.screenCastEnabled,
+            taskProgress = state.activeTaskPlan?.progressFraction ?: 0f,
+            isTaskActive = state.activeTaskPlan?.isActive == true
         )
+        renderFloatingTaskCard(state)
 
         val chipLabel: String
         val chipBgColor: Int
@@ -1307,19 +1593,19 @@ class JarvisOverlayService : Service() {
                 isMultiStepActive ->
                     "Step ${state.activeStepIndex}/${state.totalStepsCount} · ${state.activeStepSummary}"
                 state.isListening && state.isHearingSpeech ->
-                    state.partialTranscript.ifBlank { "Sun raha hoon... bolte rahiye" }
+                    state.partialTranscript.ifBlank { "जी सर, सुन रही हूँ... बोलिए" }
                 state.isListening && state.isAutoListenQuietCycle ->
                     "Auto-Listen ON · Speak anytime"
                 state.isListening ->
                     state.partialTranscript.ifBlank { "Listening... Speak now" }
                 phase == JarvisVisualPhase.VOICE_UPLOAD ->
-                    state.partialTranscript.ifBlank { "Awaaz samajh raha hoon..." }
+                    state.partialTranscript.ifBlank { "आवाज़ समझ रही हूँ..." }
                 phase == JarvisVisualPhase.SCREEN_VISION ->
-                    "Screen dekh raha hoon..."
+                    "स्क्रीन देख रही हूँ..."
                 phase == JarvisVisualPhase.EXECUTING ->
-                    state.activeStepSummary.ifBlank { "Kaam kar raha hoon..." }
+                    state.activeStepSummary.ifBlank { "काम कर रही हूँ, सर..." }
                 state.isProcessing ->
-                    state.partialTranscript.ifBlank { "AI soch raha hai..." }
+                    state.partialTranscript.ifBlank { "विश्लेषण कर रही हूँ..." }
                 state.killSwitchBanner != null ->
                     state.killSwitchBanner
                 state.lastOverlayError.isNotBlank() ->
@@ -1386,12 +1672,12 @@ class JarvisOverlayService : Service() {
         if (isActive) {
             val activeText = when {
                 isMultiStepActive -> "Step ${state.activeStepIndex}/${state.totalStepsCount}: ${state.activeStepSummary}"
-                state.isListening && state.isHearingSpeech -> state.partialTranscript.ifBlank { "Sun raha hoon..." }
+                state.isListening && state.isHearingSpeech -> state.partialTranscript.ifBlank { "जी सर, सुन रही हूँ..." }
                 state.isListening -> state.partialTranscript.ifBlank { "Listening..." }
-                phase == JarvisVisualPhase.VOICE_UPLOAD -> state.partialTranscript.ifBlank { "Awaaz samajh raha hoon..." }
-                phase == JarvisVisualPhase.SCREEN_VISION -> "Screen dekh raha hoon..."
-                phase == JarvisVisualPhase.EXECUTING -> state.activeStepSummary.ifBlank { "Kaam kar raha hoon..." }
-                state.isProcessing -> state.partialTranscript.ifBlank { "AI soch raha hai..." }
+                phase == JarvisVisualPhase.VOICE_UPLOAD -> state.partialTranscript.ifBlank { "आवाज़ समझ रही हूँ..." }
+                phase == JarvisVisualPhase.SCREEN_VISION -> "स्क्रीन देख रही हूँ..."
+                phase == JarvisVisualPhase.EXECUTING -> state.activeStepSummary.ifBlank { "काम कर रही हूँ, सर..." }
+                state.isProcessing -> state.partialTranscript.ifBlank { "विश्लेषण कर रही हूँ..." }
                 else -> state.latestAssistantReply.ifBlank { "Speaking..." }
             }
             lastShownText = activeText
@@ -1496,6 +1782,8 @@ class JarvisOverlayService : Service() {
         private var currentPhase: JarvisVisualPhase = JarvisVisualPhase.READY
         private var isAutoListen: Boolean = false
         private var isScreenCast: Boolean = false
+        private var taskProgress: Float = 0f
+        private var isTaskActive: Boolean = false
         private var currentRms: Float = 0f
         private var smoothedRms: Float = 0f
         private var spinDeg: Float = 0f
@@ -1581,8 +1869,44 @@ class JarvisOverlayService : Service() {
             color = Color.parseColor("#050508")
             style = Paint.Style.FILL
         }
+        private val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.9f * density
+        }
+        private val sweepMatrix = Matrix()
+        private val glassHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.65f * density
+            color = Color.argb(62, 255, 255, 255)
+        }
+        private val goldTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.15f * density
+        }
+        private val tipDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val flarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.0f * density
+        }
+        private val progressTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * density
+            color = Color.argb(42, 255, 255, 255)
+        }
+        private val progressArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 2.2f * density
+        }
         private val outerArcRect = RectF()
         private val midArcRect = RectF()
+        private val glassArcRect = RectF()
+        private val progressArcRect = RectF()
         private val stopRect = RectF()
         private val boltPath = Path()
 
@@ -1592,6 +1916,7 @@ class JarvisOverlayService : Service() {
         private var shaderAccent = 0
         private var haloShader: RadialGradient? = null
         private var coreShader: RadialGradient? = null
+        private var sweepShader: SweepGradient? = null
 
         private val diagAngles = floatArrayOf(45f, 135f, 225f, 315f)
         private val boltCos = FloatArray(8)
@@ -1611,7 +1936,9 @@ class JarvisOverlayService : Service() {
             accentColorArgb: Int,
             rms: Float,
             autoListen: Boolean,
-            screenCast: Boolean
+            screenCast: Boolean,
+            taskProgress: Float = 0f,
+            isTaskActive: Boolean = false
         ) {
             val changed = phase != currentPhase ||
                 coreColorArgb != this.coreColorArgb ||
@@ -1622,6 +1949,8 @@ class JarvisOverlayService : Service() {
             whiteHotArgb = blendTowardWhite(accentColorArgb, 0.70f)
             isAutoListen = autoListen
             isScreenCast = screenCast
+            this.taskProgress = taskProgress.coerceIn(0f, 1f)
+            this.isTaskActive = isTaskActive
             currentRms = rms.coerceIn(0f, 1f)
             if (changed) {
                 rebuildShaders(width, height)
@@ -1730,6 +2059,18 @@ class JarvisOverlayService : Service() {
                 floatArrayOf(0f, 0.24f, 0.52f, 0.78f, 1f),
                 Shader.TileMode.CLAMP
             )
+            sweepShader = SweepGradient(
+                cx, cy,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    withAlpha(coreColorArgb, 130),
+                    withAlpha(accentColorArgb, 210),
+                    withAlpha(goldGlowArgb, 185),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.25f, 0.52f, 0.76f, 1f)
+            )
+            sweepPaint.shader = sweepShader
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1816,13 +2157,32 @@ class JarvisOverlayService : Service() {
             plasmaWhitePaint.alpha = 235
             canvas.drawCircle(cx, cy, plasmaR, plasmaWhitePaint)
 
-            // 8 miniature crackling radial lightning bolts (4 cardinal longer + 4 diagonal)
+            // Rotating liquid-plasma sweep aura on outerR (zero alloc matrix update)
+            val ss = sweepShader
+            if (ss != null) {
+                sweepMatrix.setRotate(spinDeg * 1.4f, cx, cy)
+                ss.setLocalMatrix(sweepMatrix)
+                canvas.drawCircle(cx, cy, outerR, sweepPaint)
+            }
+
+            // 8 golden outer micro-ticks for precision Stark hardware depth
+            goldTickPaint.color = withAlpha(goldGlowArgb, (185 * goldAlphaScale).toInt())
+            val tickIn = minDim * 0.365f
+            val tickOut = minDim * 0.405f
+            for (i in 0 until 8) {
+                val dx = boltCos[i]
+                val dy = boltSin[i]
+                canvas.drawLine(cx + dx * tickIn, cy + dy * tickIn, cx + dx * tickOut, cy + dy * tickOut, goldTickPaint)
+            }
+
+            // 8 half-length crackling radial lightning bolts + docking tip pinpoints
             boltGlowPaint.color = withAlpha(coreColorArgb, 175)
-            val segs = 8
+            tipDotPaint.color = withAlpha(accentColorArgb, 235)
+            val segs = 6
             for (i in 0 until 8) {
                 val isCardinal = i % 2 == 0
-                val boltLen = minDim * (if (isCardinal) 0.45f else 0.40f)
-                val amp = minDim * (if (isCardinal) 0.025f else 0.020f)
+                val boltLen = minDim * (if (isCardinal) 0.26f else 0.22f)
+                val amp = minDim * (if (isCardinal) 0.015f else 0.012f)
                 val dx = boltCos[i]
                 val dy = boltSin[i]
                 val px = -dy
@@ -1846,11 +2206,31 @@ class JarvisOverlayService : Service() {
                 canvas.drawPath(boltPath, boltGlowPaint)
                 boltCorePaint.alpha = if (isCardinal) 245 else 218
                 canvas.drawPath(boltPath, boltCorePaint)
+                canvas.drawCircle(cx + dx * boltLen, cy + dy * boltLen, (1.45f * density).coerceAtLeast(1f), tipDotPaint)
             }
 
-            // Blazing white singularity star core
+            // Subtle top-left glass specular crescent (210..252 deg)
+            val specR = minDim * 0.37f
+            glassArcRect.set(cx - specR, cy - specR, cx + specR, cy + specR)
+            canvas.drawArc(glassArcRect, 210f, 42f, false, glassHighlightPaint)
+
+            // Outer Gemini Task Progress Arc when step-by-step task is active
+            if (isTaskActive || taskProgress > 0.01f) {
+                val pr = minDim * 0.478f
+                progressArcRect.set(cx - pr, cy - pr, cx + pr, cy + pr)
+                canvas.drawCircle(cx, cy, pr, progressTrackPaint)
+                progressArcPaint.color = withAlpha(goldGlowArgb, 240)
+                val sweep = (360f * taskProgress.coerceIn(0f, 1f)).coerceAtLeast(if (isTaskActive) 20f else 0f)
+                canvas.drawArc(progressArcRect, -90f, sweep, false, progressArcPaint)
+            }
+
+            // Blazing white singularity star core + 4-point starburst lens flare
             corePaint.shader = coreShader
             canvas.drawCircle(cx, cy, minDim * (0.165f + smoothedRms * 0.045f), corePaint)
+            flarePaint.color = Color.argb(210, 255, 255, 255)
+            val sp = minDim * 0.115f
+            canvas.drawLine(cx - sp, cy, cx + sp, cy, flarePaint)
+            canvas.drawLine(cx, cy - sp, cx, cy + sp, flarePaint)
             whiteDotPaint.alpha = 255
             canvas.drawCircle(cx, cy, (minDim * (0.052f + smoothedRms * 0.015f)).coerceAtLeast(1f), whiteDotPaint)
 

@@ -3,6 +3,7 @@ package com.jarvislite.app.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
@@ -68,6 +72,8 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,6 +84,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,13 +104,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.model.JarvisVisualPhase
 import com.jarvislite.app.model.SpeechLocaleOption
 import com.jarvislite.app.model.SpeechPauseMode
+import com.jarvislite.app.model.TaskRunStatus
 import com.jarvislite.app.ui.components.DebugConsolePanel
+import com.jarvislite.app.ui.components.GeminiSparkleGlyph
+import com.jarvislite.app.ui.components.GeminiTaskProgressCard
 import com.jarvislite.app.ui.components.SensitiveActionDialog
 import com.jarvislite.app.ui.components.StarkGiantArcReactor
 import com.jarvislite.app.ui.components.StatusBadgesRow
@@ -167,9 +178,14 @@ fun HomeScreen(
     onClearLogs: () -> Unit,
     onConfirmPendingAction: () -> Unit,
     onDisableConfirmAllAndRun: () -> Unit,
-    onDismissPendingAction: () -> Unit
+    onDismissPendingAction: () -> Unit,
+    onStartGuidedTask: (String) -> Unit = {},
+    onDismissTaskPlan: () -> Unit = {},
+    onRerunTaskPlan: (String) -> Unit = {}
 ) {
     var controlCenterOpen by rememberSaveable { mutableStateOf(false) }
+    var taskDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var taskCardExpanded by rememberSaveable(uiState.activeTaskPlan?.id) { mutableStateOf(true) }
 
     BackHandler(enabled = controlCenterOpen) {
         controlCenterOpen = false
@@ -231,12 +247,12 @@ fun HomeScreen(
         uiState.isListening && uiState.isAutoListenQuietCycle && !uiState.isHearingSpeech ->
             "Auto-Listen · Boliye..."
         uiState.isListening && uiState.partialTranscript.isNotBlank() -> uiState.partialTranscript
-        uiState.isListening && uiState.isHearingSpeech -> "Sun raha hoon... bolte rahiye"
-        uiState.isListening -> "Listening · Bolte rahiye"
-        visualPhase == JarvisVisualPhase.VOICE_UPLOAD -> "Awaaz samajh raha hoon..."
-        visualPhase == JarvisVisualPhase.SCREEN_VISION -> "Screen dekh raha hoon..."
-        visualPhase == JarvisVisualPhase.EXECUTING -> uiState.activeStepSummary.ifBlank { "Kaam kar raha hoon..." }
-        visualPhase == JarvisVisualPhase.AI_THINKING -> "AI soch raha hai..."
+        uiState.isListening && uiState.isHearingSpeech -> "जी सर, सुन रही हूँ... बोलिए"
+        uiState.isListening -> "Listening · बोलिए सर"
+        visualPhase == JarvisVisualPhase.VOICE_UPLOAD -> "आवाज़ समझ रही हूँ..."
+        visualPhase == JarvisVisualPhase.SCREEN_VISION -> "स्क्रीन देख रही हूँ..."
+        visualPhase == JarvisVisualPhase.EXECUTING -> uiState.activeStepSummary.ifBlank { "काम कर रही हूँ, सर..." }
+        visualPhase == JarvisVisualPhase.AI_THINKING -> "विश्लेषण कर रही हूँ..."
         uiState.isSpeaking -> uiState.latestAssistantReply.ifBlank { "Speaking..." }
         !uiState.micPermissionGranted -> "Tap Core to allow Microphone"
         uiState.isWakeWordStandbyActive -> "Say \"Jarvis\" or tap Core"
@@ -330,7 +346,7 @@ fun HomeScreen(
                 }
             }
 
-            // Center — Unobstructed Electric Arc Plasma + Gold Stark HUD Core
+            // Center — Unobstructed Electric Arc Plasma + Gold Stark HUD Core + Live Gemini Task Card
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -344,7 +360,16 @@ fun HomeScreen(
                         .weight(1f, fill = false),
                     contentAlignment = Alignment.Center
                 ) {
-                    val reactorSize = minOf(maxWidth, maxHeight).coerceIn(220.dp, 340.dp)
+                    val maxBound = minOf(maxWidth, maxHeight)
+                    val targetReactorSize = if (uiState.activeTaskPlan != null && taskCardExpanded) {
+                        maxBound.coerceIn(176.dp, 224.dp)
+                    } else {
+                        maxBound.coerceIn(220.dp, 340.dp)
+                    }
+                    val reactorSize by animateDpAsState(
+                        targetValue = targetReactorSize,
+                        label = "reactor_size_anim"
+                    )
                     StarkGiantArcReactor(
                         isListening = uiState.isListening,
                         isHearingSpeech = uiState.isHearingSpeech,
@@ -356,6 +381,8 @@ fun HomeScreen(
                         isSpeaking = uiState.isSpeaking,
                         isStopped = isStopped,
                         visualPhase = visualPhase,
+                        taskProgress = uiState.activeTaskPlan?.progressFraction ?: 0f,
+                        isTaskActive = uiState.activeTaskPlan?.isActive == true,
                         onClick = {
                             when {
                                 !uiState.micPermissionGranted -> onRequestMicPermission()
@@ -367,7 +394,7 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = centerCaption,
@@ -393,8 +420,30 @@ fun HomeScreen(
                         }
                 )
 
+                // Google Gemini-Inspired Live Step-by-Step ("चरण-दर-चरण") Task Progress Card
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = isCommandBusy && uiState.showCancelCommandButton,
+                    visible = uiState.activeTaskPlan != null,
+                    enter = fadeIn() + slideInVertically { it / 3 },
+                    exit = fadeOut() + slideOutVertically { it / 3 }
+                ) {
+                    uiState.activeTaskPlan?.let { plan ->
+                        GeminiTaskProgressCard(
+                            plan = plan,
+                            phaseColor = phaseColor,
+                            accentColor = accentColor,
+                            showCancelButton = uiState.showCancelCommandButton,
+                            expanded = taskCardExpanded,
+                            onToggleExpand = { taskCardExpanded = !taskCardExpanded },
+                            onCancel = onCancelCommand,
+                            onDismiss = onDismissTaskPlan,
+                            onRerun = { onRerunTaskPlan(plan.goal) },
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isCommandBusy && uiState.showCancelCommandButton && uiState.activeTaskPlan?.isActive != true,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -464,43 +513,75 @@ fun HomeScreen(
                 }
             }
 
-            // Bottom — Single Apple-Style Minimized Pill + Home Indicator
+            // Bottom — Sleek "✦ Task" Launcher Pill + Apple-Style Minimized "⌃ Controls" Pill + Home Indicator
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    color = GlassSurface,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.clickable { controlCenterOpen = true }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        color = Color(0xDD0B1528),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.48f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.clickable { taskDialogOpen = true }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "Open Controls",
-                            tint = StarkNeonCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Controls",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = StarkTextPrimary
-                        )
-                        if (needsSetupDot) {
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(StarkMarkGold)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GeminiSparkleGlyph(
+                                isAnimating = uiState.activeTaskPlan?.isActive == true,
+                                status = uiState.activeTaskPlan?.status ?: TaskRunStatus.RUNNING,
+                                phaseColor = phaseColor,
+                                accentColor = accentColor,
+                                modifier = Modifier.size(16.dp)
                             )
+                            Text(
+                                text = "Task",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        color = GlassSurface,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, GlassBorder),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.clickable { controlCenterOpen = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Open Controls",
+                                tint = StarkNeonCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Controls",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary
+                            )
+                            if (needsSetupDot) {
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(StarkMarkGold)
+                                )
+                            }
                         }
                     }
                 }
@@ -518,6 +599,20 @@ fun HomeScreen(
                         ) { controlCenterOpen = true }
                 )
             }
+        }
+
+        // Inline Gemini Step-by-Step Task Quick Launcher Dialog
+        if (taskDialogOpen) {
+            QuickTaskLaunchDialog(
+                phaseColor = phaseColor,
+                accentColor = accentColor,
+                onDismiss = { taskDialogOpen = false },
+                onStartTask = { goal ->
+                    taskDialogOpen = false
+                    taskCardExpanded = true
+                    onStartGuidedTask(goal)
+                }
+            )
         }
 
         // Scrim behind Apple Control Center Sheet
@@ -595,6 +690,11 @@ fun HomeScreen(
                 isCommandBusy = isCommandBusy,
                 onCancelCommand = onCancelCommand,
                 onRunQuickCommand = onRunQuickCommand,
+                onRerunTaskPlan = { goal ->
+                    controlCenterOpen = false
+                    taskCardExpanded = true
+                    onRerunTaskPlan(goal)
+                },
                 onKillSwitchClick = onKillSwitchClick,
                 onClearLogs = onClearLogs
             )
@@ -635,6 +735,7 @@ private fun ControlCenterSheet(
     onTextInputChange: (String) -> Unit,
     onSubmitText: () -> Unit,
     onRunQuickCommand: (String) -> Unit,
+    onRerunTaskPlan: (String) -> Unit,
     onKillSwitchClick: () -> Unit,
     onClearLogs: () -> Unit
 ) {
@@ -1010,6 +1111,111 @@ private fun ControlCenterSheet(
                             checked = uiState.operatingManualEnabled,
                             onCheckedChange = onToggleOperatingManual
                         )
+                    }
+                }
+
+                // Recent Step-by-Step Tasks (v9.6)
+                if (uiState.recentTasks.isNotEmpty()) {
+                    Surface(
+                        color = GlassCardBg,
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                GeminiSparkleGlyph(
+                                    isAnimating = false,
+                                    status = TaskRunStatus.COMPLETED,
+                                    phaseColor = StarkNeonCyan,
+                                    accentColor = StarkMarkGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Recent Step-by-Step Tasks",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StarkTextPrimary
+                                )
+                            }
+                            uiState.recentTasks.take(5).forEachIndexed { idx, task ->
+                                if (idx > 0) MenuHairline()
+                                val badgeCol = when (task.status) {
+                                    TaskRunStatus.COMPLETED -> StarkEmerald
+                                    TaskRunStatus.FAILED, TaskRunStatus.BLOCKED -> StarkCrimson
+                                    TaskRunStatus.CANCELLED -> StarkTextSecondary
+                                    else -> StarkNeonCyan
+                                }
+                                val badgeTxt = when (task.status) {
+                                    TaskRunStatus.COMPLETED -> "✓ ${task.totalCount}/${task.totalCount}"
+                                    TaskRunStatus.CANCELLED -> "STOP"
+                                    TaskRunStatus.FAILED -> "FAIL"
+                                    TaskRunStatus.BLOCKED -> "LOCK"
+                                    else -> "${task.completedCount}/${task.totalCount}"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = task.title,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = StarkTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = task.goal,
+                                            fontSize = 10.sp,
+                                            color = StarkTextSecondary.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        color = badgeCol.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(0.6.dp, badgeCol.copy(alpha = 0.55f))
+                                    ) {
+                                        Text(
+                                            text = badgeTxt,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeCol,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .clickable { onRerunTaskPlan(task.goal) }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Re-run task",
+                                            tint = StarkNeonCyan,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1607,3 +1813,139 @@ private fun ConversationSummaryCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickTaskLaunchDialog(
+    phaseColor: Color,
+    accentColor: Color,
+    onDismiss: () -> Unit,
+    onStartTask: (String) -> Unit
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    val presets = remember {
+        listOf(
+            "Pehle torch on karo, phir volume 50% karo, phir YouTube kholo",
+            "YouTube kholo, Search me Arijit likho aur search karo",
+            "Settings kholo aur screenshot lo"
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = Color(0xF7071222),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GeminiSparkleGlyph(
+                        color = accentColor,
+                        secondaryColor = StarkMarkGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Naya Task (चरण-दर-चरण)",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = StarkTextPrimary
+                    )
+                }
+
+                Text(
+                    text = "Apna goal likhein — Jarvis use chhote charano mein baant kar ek-ek karke poora karegi.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = StarkTextSecondary
+                )
+
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = {
+                        Text(
+                            text = "e.g., YouTube khol kar Arijit search karo",
+                            fontSize = 12.sp,
+                            color = StarkTextSecondary.copy(alpha = 0.7f)
+                        )
+                    },
+                    maxLines = 3,
+                    singleLine = false,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = phaseColor,
+                        unfocusedBorderColor = StarkBorderCyan.copy(alpha = 0.5f),
+                        focusedTextColor = StarkTextPrimary,
+                        unfocusedTextColor = StarkTextPrimary,
+                        cursorColor = phaseColor,
+                        focusedContainerColor = Color(0xFF040B15),
+                        unfocusedContainerColor = Color(0xFF040B15)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Quick Examples",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StarkMarkGold
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        Surface(
+                            color = Color(0xFF0B1C30),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, StarkBorderCyan.copy(alpha = 0.45f)),
+                            modifier = Modifier.clickable { draft = preset }
+                        ) {
+                            Text(
+                                text = preset,
+                                fontSize = 10.5.sp,
+                                color = StarkTextPrimary.copy(alpha = 0.92f),
+                                lineHeight = 14.sp,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = StarkTextSecondary, fontSize = 12.5.sp)
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        onClick = {
+                            val clean = draft.trim()
+                            if (clean.isNotEmpty()) onStartTask(clean)
+                        },
+                        enabled = draft.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = phaseColor,
+                            contentColor = Color(0xFF030A14)
+                        )
+                    ) {
+                        Text("Start Task", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+

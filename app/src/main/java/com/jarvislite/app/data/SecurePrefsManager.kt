@@ -147,6 +147,16 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putBoolean(KEY_TTS_MUTED, muted).apply()
     }
 
+    fun getPreferredTtsVoice(isHindi: Boolean): String {
+        val key = if (isHindi) KEY_TTS_VOICE_HI else KEY_TTS_VOICE_EN
+        return prefs.getString(key, "").orEmpty().trim()
+    }
+
+    fun setPreferredTtsVoice(isHindi: Boolean, voiceName: String) {
+        val key = if (isHindi) KEY_TTS_VOICE_HI else KEY_TTS_VOICE_EN
+        prefs.edit().putString(key, voiceName.trim()).apply()
+    }
+
     fun getVoiceCaptureMode(): String {
         val saved = prefs.getString(KEY_VOICE_CAPTURE_MODE, DEFAULT_VOICE_MODE).orEmpty().trim()
         return saved.ifEmpty { DEFAULT_VOICE_MODE }
@@ -610,6 +620,8 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_FAST_LOCAL_MODE = "fast_local_mode"
         private const val KEY_HANDS_FREE_MODE = "hands_free_mode"
         private const val KEY_TTS_MUTED = "tts_muted"
+        private const val KEY_TTS_VOICE_HI = "tts_voice_hi"
+        private const val KEY_TTS_VOICE_EN = "tts_voice_en"
         private const val KEY_VOICE_CAPTURE_MODE = "voice_capture_mode"
         private const val KEY_OVERLAY_Y_RATIO = "overlay_y_ratio"
         private const val KEY_OVERLAY_DOCKED_RIGHT = "overlay_docked_right"

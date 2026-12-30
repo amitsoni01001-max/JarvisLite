@@ -177,4 +177,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun resetApiTestResult() = engine.resetApiTestResult()
 
     fun logUiMessage(level: LogLevel, message: String) = engine.logUiMessage(level, message)
+
+    // --- v9.6 Gemini-Style Step-by-Step Task Tracker ---
+    fun startGuidedTask(taskGoal: String) = engine.startGuidedTask(taskGoal)
+
+    fun dismissActiveTaskPlan() = engine.dismissActiveTaskPlan()
+
+    fun rerunTaskPlan(goal: String) = engine.rerunTaskPlan(goal)
+
+    // --- v9.6 Iron Man Female J.A.R.V.I.S. Voice Controls ---
+    fun testJarvisVoice() = engine.testJarvisVoice()
+
+    fun cycleFemaleTtsVoice() = engine.cycleFemaleTtsVoice()
 }

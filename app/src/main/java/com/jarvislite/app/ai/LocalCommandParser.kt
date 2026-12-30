@@ -70,7 +70,7 @@ object LocalCommandParser {
                 return buildAction(
                     ActionType.SET_ALARM,
                     parsed.formatted24h(),
-                    "Alarm set kar raha hoon ${parsed.formatted24h()} ka, sir."
+                    "जी सर, ${parsed.formatted24h()} का अलार्म सेट कर रही हूँ।"
                 )
             }
         }
@@ -162,23 +162,23 @@ object LocalCommandParser {
             return buildAction(ActionType.DEVICE_STATUS, "system", "Running system diagnostics, sir.")
         }
         if (containsAny(lower, "today's date", "what date", "aaj ki tareekh", "tareekh", "tarikh", "आज की तारीख", "तारीख", "date kya")) {
-            return buildAction(ActionType.DEVICE_STATUS, "date", "Date check kar raha hoon, sir.")
+            return buildAction(ActionType.DEVICE_STATUS, "date", "जी सर, आज की तारीख देख रही हूँ।")
         }
         if (containsAny(lower, "battery", "बैटरी")) {
-            return buildAction(ActionType.DEVICE_STATUS, "battery", "Battery check kar raha hoon.")
+            return buildAction(ActionType.DEVICE_STATUS, "battery", "जी सर, बैटरी देख रही हूँ।")
         }
         if (containsAny(lower, "time kya", "what time", "what's the time", "samay", "टाइम क्या", "समय क्या", "कितने बजे")) {
-            return buildAction(ActionType.DEVICE_STATUS, "time", "Time bata raha hoon.")
+            return buildAction(ActionType.DEVICE_STATUS, "time", "जी सर, अभी समय बता रही हूँ।")
         }
         return null
     }
 
     private fun parseQuickNote(raw: String, lower: String): AssistantAction? {
         if (containsAny(lower, "clear notes", "delete notes", "notes clear", "notes delete", "नोट्स क्लियर", "नोट्स डिलीट")) {
-            return buildAction(ActionType.QUICK_NOTE, "clear", "Saare notes clear kar raha hoon, sir.")
+            return buildAction(ActionType.QUICK_NOTE, "clear", "जी सर, सभी नोट्स हटा रही हूँ।")
         }
         if (containsAny(lower, "read notes", "show notes", "my notes", "mere notes", "notes dikhao", "notes sunao", "notes padho", "मेरे नोट्स", "नोट्स दिखाओ")) {
-            return buildAction(ActionType.QUICK_NOTE, "read", "Aapke saved notes check kar raha hoon, sir.")
+            return buildAction(ActionType.QUICK_NOTE, "read", "जी सर, आपके नोट्स पढ़ रही हूँ।")
         }
         val patterns = listOf(
             Regex("^(?:save|add|take|write|make)\\s+(?:a\\s+)?note\\s*(?:that|:)?\\s+(.+)$", RegexOption.IGNORE_CASE),
@@ -190,7 +190,7 @@ object LocalCommandParser {
             if (match != null) {
                 val note = match.groupValues[1].trim()
                 if (note.isNotEmpty()) {
-                    return buildAction(ActionType.QUICK_NOTE, "add:$note", "Note save kar raha hoon, sir.")
+                    return buildAction(ActionType.QUICK_NOTE, "add:$note", "जी सर, नोट सेव कर रही हूँ।")
                 }
             }
         }
@@ -199,10 +199,10 @@ object LocalCommandParser {
 
     private fun parseMediaControl(lower: String): AssistantAction? {
         if (containsAny(lower, "next song", "next track", "next music", "skip song", "agla gaana", "agla song", "अगला गाना")) {
-            return buildAction(ActionType.MEDIA_CONTROL, "next", "Next track play kar raha hoon, sir.")
+            return buildAction(ActionType.MEDIA_CONTROL, "next", "जी सर, अगला गाना चला रही हूँ।")
         }
         if (containsAny(lower, "previous song", "previous track", "prev song", "pichla gaana", "pichla song", "पिछला गाना")) {
-            return buildAction(ActionType.MEDIA_CONTROL, "previous", "Previous track play kar raha hoon, sir.")
+            return buildAction(ActionType.MEDIA_CONTROL, "previous", "जी सर, पिछला गाना चला रही हूँ।")
         }
         return when (lower) {
             "pause", "pause music", "pause song", "pause video", "gaana roko", "music roko", "गाना रोको", "म्यूजिक रोको" ->
@@ -222,9 +222,9 @@ object LocalCommandParser {
             containsAny(lower, "selfie", "सेल्फी", "front camera") ->
                 buildAction(ActionType.OPEN_CAMERA, "selfie", "Selfie camera ready hai, sir.")
             containsAny(lower, "video record", "record video", "video camera", "वीडियो रिकॉर्ड", "वीडियो बनाओ") ->
-                buildAction(ActionType.OPEN_CAMERA, "video", "Video camera khol raha hoon, sir.")
+                buildAction(ActionType.OPEN_CAMERA, "video", "जी सर, वीडियो कैमरा तैयार कर रही हूँ।")
             containsAny(lower, "take photo", "take a photo", "click photo", "photo khicho", "photo lo", "फोटो खींचो", "फोटो लो") ->
-                buildAction(ActionType.OPEN_CAMERA, "photo", "Camera khol raha hoon photo ke liye, sir.")
+                buildAction(ActionType.OPEN_CAMERA, "photo", "जी सर, कैमरा तैयार कर रही हूँ।")
             else -> null
         }
     }
@@ -235,7 +235,7 @@ object LocalCommandParser {
         if (en != null) {
             val dest = en.groupValues[1].trim()
             if (dest.isNotEmpty()) {
-                return buildAction(ActionType.NAVIGATE_MAPS, dest, "$dest ka navigation start kar raha hoon, sir.")
+                return buildAction(ActionType.NAVIGATE_MAPS, dest, "जी सर, $dest का रास्ता शुरू कर रही हूँ।")
             }
         }
         val hi = Regex("^(.+?)\\s+(?:ka|ke|ki|का|के|की)\\s+(?:rasta|raasta|route|directions|रास्ता).*$", RegexOption.IGNORE_CASE)
@@ -243,7 +243,7 @@ object LocalCommandParser {
         if (hi != null) {
             val dest = hi.groupValues[1].trim()
             if (dest.isNotEmpty()) {
-                return buildAction(ActionType.NAVIGATE_MAPS, dest, "Maps par $dest ka rasta dikha raha hoon, sir.")
+                return buildAction(ActionType.NAVIGATE_MAPS, dest, "जी सर, मैप्स पर $dest का रास्ता खोल रही हूँ।")
             }
         }
         val mapsPrefix = Regex("^(?:google\\s+)?maps\\s+(?:par|pe|on|पर)\\s+(.+?)(?:\\s+(?:dikhao|search|navigate|दिखाओ))?$", RegexOption.IGNORE_CASE)
@@ -251,7 +251,7 @@ object LocalCommandParser {
         if (mapsPrefix != null) {
             val dest = mapsPrefix.groupValues[1].trim()
             if (dest.isNotEmpty()) {
-                return buildAction(ActionType.NAVIGATE_MAPS, dest, "Google Maps par $dest khol raha hoon, sir.")
+                return buildAction(ActionType.NAVIGATE_MAPS, dest, "जी सर, मैप्स पर $dest खोल रही हूँ।")
             }
         }
         return null
@@ -273,8 +273,8 @@ object LocalCommandParser {
         val isOn = containsAny(lower, "on", "chalu", "start", "enable", "ऑन", "चालू")
         return when {
             isOff -> buildAction(ActionType.SCREEN_CAST, "off", "Live Screen Cast band kar diya, sir.")
-            isOn -> buildAction(ActionType.SCREEN_CAST, "on", "Live Screen Cast chalu kar raha hoon, sir.")
-            else -> buildAction(ActionType.SCREEN_CAST, "toggle", "Live Screen Cast toggle kar raha hoon, sir.")
+            isOn -> buildAction(ActionType.SCREEN_CAST, "on", "जी सर, स्क्रीन कास्ट चालू कर रही हूँ।")
+            else -> buildAction(ActionType.SCREEN_CAST, "toggle", "जी सर, स्क्रीन कास्ट बदल रही हूँ।")
         }
     }
 
@@ -313,7 +313,7 @@ object LocalCommandParser {
             return buildAction(
                 ActionType.SCREEN_RECORD,
                 "stop",
-                "Screen recording band karke save kar raha hoon, sir."
+                "जी सर, स्क्रीन रिकॉर्डिंग बंद करके सेव कर रही हूँ।"
             )
         }
         if (mentionsScreenRec) {
@@ -326,17 +326,17 @@ object LocalCommandParser {
                 isStop -> buildAction(
                     ActionType.SCREEN_RECORD,
                     "stop",
-                    "Screen recording band karke save kar raha hoon, sir."
+                    "जी सर, स्क्रीन रिकॉर्डिंग बंद करके सेव कर रही हूँ।"
                 )
                 lower.contains("toggle") -> buildAction(
                     ActionType.SCREEN_RECORD,
                     "toggle",
-                    "Screen recording toggle kar raha hoon, sir."
+                    "जी सर, स्क्रीन रिकॉर्डिंग बदल रही हूँ।"
                 )
                 else -> buildAction(
                     ActionType.SCREEN_RECORD,
                     "start",
-                    "Screen recording shuru kar raha hoon, sir."
+                    "जी सर, स्क्रीन रिकॉर्डिंग शुरू कर रही हूँ।"
                 )
             }
         }
@@ -351,32 +351,32 @@ object LocalCommandParser {
             "स्क्रीन शॉट"
         )
         if (mentionsScreenshot && !containsAny(lower, "open ", "kholo", "खोलो")) {
-            return buildAction(ActionType.TAKE_SCREENSHOT, "", "Screenshot le raha hoon, sir.")
+            return buildAction(ActionType.TAKE_SCREENSHOT, "", "जी सर, स्क्रीनशॉट ले रही हूँ।")
         }
         return null
     }
 
     private fun parseScreenAction(raw: String, lower: String): AssistantAction? {
         if (containsAny(lower, "scroll down", "neeche scroll", "niche scroll", "नीचे स्क्रॉल")) {
-            return buildAction(ActionType.SCREEN_ACTION, "scroll_down", "Neeche scroll kar raha hoon.")
+            return buildAction(ActionType.SCREEN_ACTION, "scroll_down", "जी सर, नीचे स्क्रॉल कर रही हूँ।")
         }
         if (containsAny(lower, "scroll up", "upar scroll", "ऊपर स्क्रॉल")) {
-            return buildAction(ActionType.SCREEN_ACTION, "scroll_up", "Upar scroll kar raha hoon.")
+            return buildAction(ActionType.SCREEN_ACTION, "scroll_up", "जी सर, ऊपर स्क्रॉल कर रही हूँ।")
         }
         if (containsAny(lower, "swipe left", "left swipe", "baayein swipe", "बाएं स्वाइप")) {
-            return buildAction(ActionType.SCREEN_ACTION, "swipe_left", "Left swipe kar raha hoon, sir.")
+            return buildAction(ActionType.SCREEN_ACTION, "swipe_left", "जी सर, बाईं ओर स्वाइप कर रही हूँ।")
         }
         if (containsAny(lower, "swipe right", "right swipe", "daayein swipe", "दाएं स्वाइप")) {
-            return buildAction(ActionType.SCREEN_ACTION, "swipe_right", "Right swipe kar raha hoon, sir.")
+            return buildAction(ActionType.SCREEN_ACTION, "swipe_right", "जी सर, दाईं ओर स्वाइप कर रही हूँ।")
         }
         if (lower in setOf("go back", "back", "back jao", "piche jao", "पीछे जाओ", "वापस जाओ")) {
-            return buildAction(ActionType.SCREEN_ACTION, "go_back", "Back ja raha hoon.")
+            return buildAction(ActionType.SCREEN_ACTION, "go_back", "जी सर, पिछली स्क्रीन पर जा रही हूँ।")
         }
         if (lower in setOf("go home", "home", "home jao", "home screen", "होम जाओ", "होम स्क्रीन")) {
-            return buildAction(ActionType.SCREEN_ACTION, "go_home", "Home screen par ja raha hoon.")
+            return buildAction(ActionType.SCREEN_ACTION, "go_home", "जी सर, होम स्क्रीन पर जा रही हूँ।")
         }
         if (lower in setOf("recents", "recent apps", "recents kholo", "recent apps kholo", "रीसेंट ऐप्स")) {
-            return buildAction(ActionType.SCREEN_ACTION, "open_recents", "Recent apps khol raha hoon, sir.")
+            return buildAction(ActionType.SCREEN_ACTION, "open_recents", "जी सर, रीसेंट ऐप्स खोल रही हूँ।")
         }
         if (lower in setOf(
                 "open notifications",
@@ -389,10 +389,10 @@ object LocalCommandParser {
                 "नोटिफिकेशन खोलो"
             )
         ) {
-            return buildAction(ActionType.SCREEN_ACTION, "open_notifications", "Notifications khol raha hoon, sir.")
+            return buildAction(ActionType.SCREEN_ACTION, "open_notifications", "जी सर, नोटिफिकेशन खोल रही हूँ।")
         }
         if (lower in setOf("quick settings", "quick settings kholo", "control center", "control center kholo", "क्विक सेटिंग्स")) {
-            return buildAction(ActionType.SCREEN_ACTION, "open_quick_settings", "Quick settings khol raha hoon, sir.")
+            return buildAction(ActionType.SCREEN_ACTION, "open_quick_settings", "जी सर, क्विक सेटिंग्स खोल रही हूँ।")
         }
         val fieldTypeRegex = Regex(
             "^(.+?)\\s+(?:me|mein|par|pe|में|पर)\\s+(.+?)\\s+(?:type\\s+karo|type\\s+kardo|type\\s+kar|likho|likh\\s+do|enter\\s+karo|टाइप\\s+करो|लिखो)(?:\\s+(?:aur|and|phir)\\s+(?:search|send|enter|submit|भेजो|सर्च)\\s*(?:karo|करो)?)?$",
@@ -508,18 +508,18 @@ object LocalCommandParser {
         return when {
             containsAny(lower, "wifi", "wi-fi", "वाईफाई", "वाई-फाई", "internet setting") &&
                 containsAny(lower, "setting", "open", "kholo", "panel", "खोलो", "सेटिंग") ->
-                buildAction(ActionType.OPEN_SETTINGS, "wifi", "Wi-Fi settings khol raha hoon.")
+                buildAction(ActionType.OPEN_SETTINGS, "wifi", "जी सर, वाई-फाई सेटिंग्स खोल रही हूँ।")
             containsAny(lower, "bluetooth", "ब्लूटूथ") &&
                 containsAny(lower, "setting", "open", "kholo", "on", "खोलो", "सेटिंग") ->
-                buildAction(ActionType.OPEN_SETTINGS, "bluetooth", "Bluetooth settings khol raha hoon.")
+                buildAction(ActionType.OPEN_SETTINGS, "bluetooth", "जी सर, ब्लूटूथ सेटिंग्स खोल रही हूँ।")
             containsAny(lower, "brightness", "ब्राइटनेस", "display setting") ->
-                buildAction(ActionType.OPEN_SETTINGS, "display", "Display brightness settings khol raha hoon.")
+                buildAction(ActionType.OPEN_SETTINGS, "display", "जी सर, डिस्प्ले सेटिंग्स खोल रही हूँ।")
             containsAny(lower, "battery setting", "battery saver") ->
-                buildAction(ActionType.OPEN_SETTINGS, "battery", "Battery settings khol raha hoon.")
+                buildAction(ActionType.OPEN_SETTINGS, "battery", "जी सर, बैटरी सेटिंग्स खोल रही हूँ।")
             containsAny(lower, "sound setting") ->
-                buildAction(ActionType.OPEN_SETTINGS, "sound", "Sound settings khol raha hoon.")
+                buildAction(ActionType.OPEN_SETTINGS, "sound", "जी सर, साउंड सेटिंग्स खोल रही हूँ।")
             containsAny(lower, "location setting", "gps setting") ->
-                buildAction(ActionType.OPEN_SETTINGS, "location", "Location settings khol raha hoon.")
+                buildAction(ActionType.OPEN_SETTINGS, "location", "जी सर, लोकेशन सेटिंग्स खोल रही हूँ।")
             else -> null
         }
     }
@@ -531,12 +531,12 @@ object LocalCommandParser {
         val playEn = Regex("^play\\s+(.+?)\\s+on\\s+youtube$", RegexOption.IGNORE_CASE).find(lower)
         if (playEn != null) {
             val q = playEn.groupValues[1].trim()
-            if (q.isNotEmpty()) return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
+            if (q.isNotEmpty()) return buildAction(ActionType.PLAY_YOUTUBE, q, "जी सर, यूट्यूब पर $q चला रही हूँ।")
         }
         val playHi = Regex("(?:youtube|यूट्यूब)\\s+(?:par|pe|पर)\\s+(.+?)\\s*(?:chalao|bajao|play|चलाओ|बजाओ|सर्च|$)", RegexOption.IGNORE_CASE).find(lower)
         if (playHi != null && containsAny(lower, "chalao", "bajao", "play", "चलाओ", "बजाओ", "song", "gaana", "गाना", "video")) {
             val q = playHi.groupValues[1].trim()
-            if (q.isNotEmpty()) return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
+            if (q.isNotEmpty()) return buildAction(ActionType.PLAY_YOUTUBE, q, "जी सर, यूट्यूब पर $q चला रही हूँ।")
         }
         val gaana = Regex("^(?:play|gaana chalao|song chalao|गाना चलाओ)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
         if (gaana != null && !containsAny(lower, "video", "music")) {
@@ -544,7 +544,7 @@ object LocalCommandParser {
             val qLower = q.lowercase()
             val genericTargets = setOf("game", "next", "previous", "this", "that", "it", "again", "pause")
             if (q.isNotEmpty() && !lower.startsWith("play store") && qLower !in genericTargets) {
-                return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
+                return buildAction(ActionType.PLAY_YOUTUBE, q, "जी सर, यूट्यूब पर $q चला रही हूँ।")
             }
         }
         return null
@@ -602,16 +602,16 @@ object LocalCommandParser {
         val en = Regex("^(?:google\\s+)?search\\s+(?:for\\s+)?(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
         if (en != null) {
             val q = en.groupValues[1].trim()
-            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "Google par $q search kar raha hoon.")
+            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "जी सर, गूगल पर $q सर्च कर रही हूँ।")
         }
         val hi = Regex("^(?:google|गूगल)\\s+(?:par|pe|पर)\\s+(.+?)\\s*(?:search|सर्च)\\s*(?:karo|करो)?$", RegexOption.IGNORE_CASE).find(raw.trim())
         if (hi != null) {
             val q = hi.groupValues[1].trim()
-            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "Google par $q search kar raha hoon.")
+            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "जी सर, गूगल पर $q सर्च कर रही हूँ।")
         }
         if (containsAny(lower, "search karo", "सर्च करो")) {
             val q = lower.replace("search karo", "").replace("सर्च करो", "").trim()
-            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "Google par $q search kar raha hoon.")
+            if (q.isNotEmpty()) return buildAction(ActionType.SEARCH_WEB, q, "जी सर, गूगल पर $q सर्च कर रही हूँ।")
         }
         return null
     }
@@ -636,7 +636,7 @@ object LocalCommandParser {
                 .replace(Regex("\\b(app|please|jarvis|karo|now)\\b", RegexOption.IGNORE_CASE), "")
                 .trim()
             if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3 && !isNonAppTarget(cleaned.lowercase())) {
-                return buildAction(ActionType.OPEN_APP, cleaned, "$cleaned khol raha hoon.")
+                return buildAction(ActionType.OPEN_APP, cleaned, "जी सर, $cleaned खोल रही हूँ।")
             }
         }
 
@@ -648,7 +648,7 @@ object LocalCommandParser {
                 .replace(Regex("\\b(app|को|ऐप|एप्प|please)\\b", RegexOption.IGNORE_CASE), "")
                 .trim()
             if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3 && !isNonAppTarget(cleaned.lowercase())) {
-                return buildAction(ActionType.OPEN_APP, cleaned, "$cleaned khol raha hoon.")
+                return buildAction(ActionType.OPEN_APP, cleaned, "जी सर, $cleaned खोल रही हूँ।")
             }
         }
         return null
