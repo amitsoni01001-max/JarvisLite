@@ -96,17 +96,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setOperatingManualCustomText(text: String) = engine.setOperatingManualCustomText(text)
 
-    // --- v9.4 3D Holographic Core Design & Phase Colors ---
-    fun setColorPreset(preset: com.jarvislite.app.model.JarvisColorPreset) = engine.setColorPreset(preset)
-
-    fun setPhaseCoreColor(phase: com.jarvislite.app.model.JarvisVisualPhase, argb: Long) =
-        engine.setPhaseCoreColor(phase, argb)
-
-    fun setPhaseOrbitColor(phase: com.jarvislite.app.model.JarvisVisualPhase, argb: Long) =
-        engine.setPhaseOrbitColor(phase, argb)
-
-    fun resetCoreColors() = engine.resetCoreColors()
-
     // --- v9.0 Voice Lock & Noise Cancellation ---
     fun setVoiceLockEnabled(enabled: Boolean) = engine.setVoiceLockEnabled(enabled)
 

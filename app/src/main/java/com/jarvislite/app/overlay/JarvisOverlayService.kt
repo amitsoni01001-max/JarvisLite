@@ -54,6 +54,7 @@ import com.jarvislite.app.core.JarvisEngine
 import com.jarvislite.app.model.JarvisVisualPhase
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.model.TapVisualEvent
+import com.jarvislite.app.model.computeLightningLateralOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1148,13 +1149,13 @@ class JarvisOverlayService : Service() {
             isMultiStepRunning = isMultiStepActive,
             isSpeaking = state.isSpeaking
         )
-        val colorPair = state.coreColorConfig.colorsFor(phase)
+        val colorPair = phase.colors
         val coreArgb = colorPair.coreArgb.toInt()
-        val orbitArgb = colorPair.orbitArgb.toInt()
+        val accentArgb = colorPair.accentArgb.toInt()
         orb.updateState(
             phase = phase,
             coreColorArgb = coreArgb,
-            orbitColorArgb = orbitArgb,
+            accentColorArgb = accentArgb,
             rms = if (state.isListening) state.voiceRmsLevel else 0f,
             autoListen = state.handsFreeMode,
             screenCast = state.screenCastEnabled
@@ -1174,25 +1175,25 @@ class JarvisOverlayService : Service() {
             state.sensitiveAppActive -> {
                 chipLabel = "SHIELD"
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             state.killSwitchBanner != null -> {
                 chipLabel = "STOPPED"
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             hasOverlayErr && !state.isListening && !state.isProcessing -> {
                 chipLabel = "ERROR"
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             isMultiStepActive -> {
                 chipLabel = "STEP ${state.activeStepIndex}/${state.totalStepsCount}"
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             phase == JarvisVisualPhase.LISTENING -> {
@@ -1202,13 +1203,13 @@ class JarvisOverlayService : Service() {
                     else -> "LISTEN"
                 }
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             phase != JarvisVisualPhase.READY -> {
                 chipLabel = phase.shortChip
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             state.isScreenRecording && !hudExpanded -> {
@@ -1227,7 +1228,7 @@ class JarvisOverlayService : Service() {
             state.screenCastEnabled -> {
                 chipLabel = "CAST"
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
             state.handsFreeMode -> {
@@ -1239,7 +1240,7 @@ class JarvisOverlayService : Service() {
             else -> {
                 chipLabel = "READY"
                 chipBgColor = darkTintBg(coreArgb)
-                chipBorderColor = orbitArgb
+                chipBorderColor = accentArgb
                 chipTextColor = coreArgb
             }
         }
@@ -1398,7 +1399,7 @@ class JarvisOverlayService : Service() {
                 text = activeText,
                 isError = false,
                 autoHide = false,
-                borderHex = colorToHex(orbitArgb),
+                borderHex = colorToHex(accentArgb),
                 bgHex = colorToHex(darkTintBg(coreArgb))
             )
             return
@@ -1486,8 +1487,8 @@ class JarvisOverlayService : Service() {
     }
 
     /**
-     * Miniature 3D Holographic Neural Sphere + 3 Tilted Atomic Orbital Rings floating over other apps.
-     * Pre-allocates all Paint, Path, FloatArray, and Shader objects outside onDraw() for smooth 60fps.
+     * Miniature Electric Arc Plasma HUD Reactor floating over other apps (v9.5).
+     * Pre-allocates all Paint, Path, and RectF objects outside onDraw() for smooth 60fps.
      */
     private class JarvisMiniOrbView(context: Context) : View(context) {
 
@@ -1500,40 +1501,60 @@ class JarvisOverlayService : Service() {
         private var spinDeg: Float = 0f
         private var animator: ValueAnimator? = null
 
-        private var coreColorArgb: Int = Color.parseColor("#FFB84D")
-        private var orbitColorArgb: Int = Color.parseColor("#FF4D4D")
-        private var coreHighlightArgb: Int = blendTowardWhite(coreColorArgb, 0.62f)
-        private var orbitHighlightArgb: Int = blendTowardWhite(orbitColorArgb, 0.58f)
+        private var coreColorArgb: Int = Color.parseColor("#00E5FF")
+        private var accentColorArgb: Int = Color.parseColor("#7CF7FF")
+        private var whiteHotArgb: Int = blendTowardWhite(accentColorArgb, 0.70f)
+        private val goldColorArgb: Int = Color.parseColor("#F3CE7A")
+        private val goldGlowArgb: Int = Color.parseColor("#FFE6A3")
 
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#E6020205")
+            color = Color.parseColor("#EC02060C")
         }
-        private val sphereBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val sphereRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val ringGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.25f * density
-        }
-        private val orbitGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
             strokeWidth = 3.2f * density
         }
-        private val orbitLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = 1.35f * density
+            strokeWidth = 1.15f * density
         }
-        private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val caliperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
+            strokeCap = Paint.Cap.SQUARE
+            strokeWidth = 1.45f * density
+        }
+        private val goldArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.SQUARE
+            strokeWidth = 1.1f * density
+        }
+        private val plasmaGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.8f * density
+        }
+        private val plasmaMidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.65f * density
+        }
+        private val plasmaWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
             strokeWidth = 0.85f * density
+            color = Color.WHITE
         }
-        private val nodeGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
+        private val boltGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 3.0f * density
+        }
+        private val boltCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 0.95f * density
+            color = Color.WHITE
         }
         private val whiteDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -1544,97 +1565,61 @@ class JarvisOverlayService : Service() {
         }
         private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.4f * density
+            strokeWidth = 1.35f * density
         }
         private val autoRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.2f * density
             pathEffect = DashPathEffect(floatArrayOf(4f * density, 3.5f * density), 0f)
-            color = Color.argb(190, 16, 240, 136)
+            color = Color.argb(190, 0, 240, 120)
         }
         private val castRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.1f * density
-        }
-        private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#050508")
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = 1.9f * density
+            strokeWidth = 1.05f * density
         }
         private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#050508")
             style = Paint.Style.FILL
         }
+        private val outerArcRect = RectF()
+        private val midArcRect = RectF()
         private val stopRect = RectF()
-        private val orbitPath = Path()
-
-        // 12-node Fibonacci 3D mini sphere mesh (precomputed once)
-        private val nodeCount = 12
-        private val nx = FloatArray(nodeCount)
-        private val ny = FloatArray(nodeCount)
-        private val nz = FloatArray(nodeCount)
-        private val px = FloatArray(nodeCount)
-        private val py = FloatArray(nodeCount)
-        private val pz = FloatArray(nodeCount)
-        private val edgeA: IntArray
-        private val edgeB: IntArray
-
-        private val orbitTiltsDeg = floatArrayOf(-34f, 28f, 78f)
-        private val orbitSpeeds = floatArrayOf(1.0f, -0.85f, 0.7f)
-        private val orbitOffsets = floatArrayOf(0.2f, 2.1f, 4.2f)
+        private val boltPath = Path()
 
         private var shaderWidth = 0
         private var shaderHeight = 0
         private var shaderCore = 0
-        private var shaderOrbit = 0
+        private var shaderAccent = 0
         private var haloShader: RadialGradient? = null
-        private var sphereShader: RadialGradient? = null
         private var coreShader: RadialGradient? = null
 
+        private val diagAngles = floatArrayOf(45f, 135f, 225f, 315f)
+        private val boltCos = FloatArray(8)
+        private val boltSin = FloatArray(8)
+
         init {
-            val goldenAngle = Math.PI * (3.0 - sqrt(5.0))
-            for (i in 0 until nodeCount) {
-                val y = 1.0 - (i.toDouble() / (nodeCount - 1)) * 2.0
-                val r = sqrt((1.0 - y * y).coerceAtLeast(0.0))
-                val theta = goldenAngle * i
-                nx[i] = (cos(theta) * r).toFloat()
-                ny[i] = y.toFloat()
-                nz[i] = (sin(theta) * r).toFloat()
+            for (i in 0 until 8) {
+                val rad = Math.toRadians(i * 45.0)
+                boltCos[i] = cos(rad).toFloat()
+                boltSin[i] = sin(rad).toFloat()
             }
-            val aList = mutableListOf<Int>()
-            val bList = mutableListOf<Int>()
-            for (i in 0 until nodeCount) {
-                for (j in i + 1 until nodeCount) {
-                    val dx = nx[i] - nx[j]
-                    val dy = ny[i] - ny[j]
-                    val dz = nz[i] - nz[j]
-                    if (dx * dx + dy * dy + dz * dz <= 1.25f) {
-                        aList.add(i)
-                        bList.add(j)
-                    }
-                }
-            }
-            edgeA = aList.toIntArray()
-            edgeB = bList.toIntArray()
         }
 
         fun updateState(
             phase: JarvisVisualPhase,
             coreColorArgb: Int,
-            orbitColorArgb: Int,
+            accentColorArgb: Int,
             rms: Float,
             autoListen: Boolean,
             screenCast: Boolean
         ) {
             val changed = phase != currentPhase ||
                 coreColorArgb != this.coreColorArgb ||
-                orbitColorArgb != this.orbitColorArgb
+                accentColorArgb != this.accentColorArgb
             currentPhase = phase
             this.coreColorArgb = coreColorArgb
-            this.orbitColorArgb = orbitColorArgb
-            coreHighlightArgb = blendTowardWhite(coreColorArgb, 0.62f)
-            orbitHighlightArgb = blendTowardWhite(orbitColorArgb, 0.58f)
+            this.accentColorArgb = accentColorArgb
+            whiteHotArgb = blendTowardWhite(accentColorArgb, 0.70f)
             isAutoListen = autoListen
             isScreenCast = screenCast
             currentRms = rms.coerceIn(0f, 1f)
@@ -1659,13 +1644,13 @@ class JarvisOverlayService : Service() {
 
         private fun adjustAnimatorSpeed(phase: JarvisVisualPhase) {
             val targetDuration = when (phase) {
-                JarvisVisualPhase.READY -> 9200L
+                JarvisVisualPhase.READY -> 8600L
                 JarvisVisualPhase.LISTENING -> 2600L
-                JarvisVisualPhase.VOICE_UPLOAD -> 2200L
-                JarvisVisualPhase.AI_THINKING -> 1900L
-                JarvisVisualPhase.SCREEN_VISION -> 2100L
-                JarvisVisualPhase.EXECUTING -> 1450L
-                JarvisVisualPhase.SPEAKING -> 2900L
+                JarvisVisualPhase.VOICE_UPLOAD -> 2100L
+                JarvisVisualPhase.AI_THINKING -> 1850L
+                JarvisVisualPhase.SCREEN_VISION -> 2000L
+                JarvisVisualPhase.EXECUTING -> 1400L
+                JarvisVisualPhase.SPEAKING -> 2800L
                 JarvisVisualPhase.SHIELD_ALERT -> 5200L
             }
             val anim = animator ?: return
@@ -1692,7 +1677,7 @@ class JarvisOverlayService : Service() {
         private fun startAnimationLoop() {
             if (animator != null) return
             animator = ValueAnimator.ofFloat(0f, 360f).apply {
-                duration = 9200L
+                duration = 8600L
                 interpolator = LinearInterpolator()
                 repeatCount = ValueAnimator.INFINITE
                 repeatMode = ValueAnimator.RESTART
@@ -1716,96 +1701,35 @@ class JarvisOverlayService : Service() {
             shaderWidth = w
             shaderHeight = h
             shaderCore = coreColorArgb
-            shaderOrbit = orbitColorArgb
+            shaderAccent = accentColorArgb
 
             val cx = w / 2f
             val cy = h / 2f
             val minDim = minOf(w, h).toFloat()
-            val sphereR = minDim * 0.29f
-            val coreR = sphereR * 0.56f
+            val coreR = (minDim * 0.165f).coerceAtLeast(1f)
 
             haloShader = RadialGradient(
-                cx, cy, (minDim * 0.49f).coerceAtLeast(1f),
+                cx, cy, (minDim * 0.495f).coerceAtLeast(1f),
                 intArrayOf(
-                    withAlpha(coreColorArgb, 118),
-                    withAlpha(orbitColorArgb, 48),
+                    withAlpha(coreColorArgb, 125),
+                    withAlpha(accentColorArgb, 42),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.62f, 1f),
                 Shader.TileMode.CLAMP
             )
-            sphereShader = RadialGradient(
-                cx, cy, sphereR.coerceAtLeast(1f),
-                intArrayOf(
-                    withAlpha(coreColorArgb, 75),
-                    withAlpha(coreColorArgb, 28),
-                    withAlpha(coreHighlightArgb, 95)
-                ),
-                floatArrayOf(0f, 0.65f, 1f),
-                Shader.TileMode.CLAMP
-            )
             coreShader = RadialGradient(
-                cx, cy, coreR.coerceAtLeast(1f),
+                cx, cy, coreR,
                 intArrayOf(
                     Color.WHITE,
-                    withAlpha(coreHighlightArgb, 235),
-                    withAlpha(coreColorArgb, 195),
+                    withAlpha(whiteHotArgb, 240),
+                    withAlpha(accentColorArgb, 200),
+                    withAlpha(coreColorArgb, 90),
                     Color.TRANSPARENT
                 ),
-                floatArrayOf(0f, 0.28f, 0.62f, 1f),
+                floatArrayOf(0f, 0.24f, 0.52f, 0.78f, 1f),
                 Shader.TileMode.CLAMP
             )
-        }
-
-        private fun drawOrbitHalf(
-            canvas: Canvas,
-            cx: Float,
-            cy: Float,
-            major: Float,
-            squash: Float,
-            tiltDeg: Float,
-            speedMul: Float,
-            offset: Float,
-            orbitRad: Float,
-            isFront: Boolean
-        ) {
-            val tiltRad = Math.toRadians(tiltDeg.toDouble()).toFloat()
-            val ct = cos(tiltRad)
-            val st = sin(tiltRad)
-            val b = major * squash
-            val startT = if (isFront) 0f else Math.PI.toFloat()
-            val endT = if (isFront) Math.PI.toFloat() else (Math.PI.toFloat() * 2f)
-            val steps = 24
-            orbitPath.reset()
-            for (s in 0..steps) {
-                val t = startT + (s.toFloat() / steps) * (endT - startT)
-                val lx = cos(t) * major
-                val ly = sin(t) * b
-                val ox = cx + lx * ct - ly * st
-                val oy = cy + lx * st + ly * ct
-                if (s == 0) orbitPath.moveTo(ox, oy) else orbitPath.lineTo(ox, oy)
-            }
-            val depthMul = if (isFront) 1f else 0.42f
-            orbitGlowPaint.color = withAlpha(orbitColorArgb, (85f * depthMul).toInt())
-            orbitLinePaint.color = withAlpha(if (isFront) orbitHighlightArgb else orbitColorArgb, (225f * depthMul).toInt())
-            canvas.drawPath(orbitPath, orbitGlowPaint)
-            canvas.drawPath(orbitPath, orbitLinePaint)
-
-            // 2 glowing photon star beads gliding along the mini orbit
-            for (bi in 0..1) {
-                var t = (orbitRad * speedMul + offset + bi * Math.PI.toFloat()) % (Math.PI.toFloat() * 2f)
-                if (t < 0f) t += Math.PI.toFloat() * 2f
-                val front = t < Math.PI.toFloat()
-                if (front != isFront) continue
-                val lx = cos(t) * major
-                val ly = sin(t) * b
-                val bx = cx + lx * ct - ly * st
-                val by = cy + lx * st + ly * ct
-                nodeGlowPaint.color = withAlpha(orbitColorArgb, if (isFront) 150 else 75)
-                canvas.drawCircle(bx, by, (if (isFront) 3.4f else 2.2f) * density, nodeGlowPaint)
-                whiteDotPaint.alpha = if (isFront) 250 else 150
-                canvas.drawCircle(bx, by, (if (isFront) 1.35f else 0.9f) * density, whiteDotPaint)
-            }
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1813,106 +1737,128 @@ class JarvisOverlayService : Service() {
             val w = width
             val h = height
             if (w <= 0 || h <= 0) return
-            if (w != shaderWidth || h != shaderHeight || shaderCore != coreColorArgb || shaderOrbit != orbitColorArgb) {
+            if (w != shaderWidth || h != shaderHeight || shaderCore != coreColorArgb || shaderAccent != accentColorArgb) {
                 rebuildShaders(w, h)
             }
 
             val cx = w / 2f
             val cy = h / 2f
             val minDim = minOf(w, h).toFloat()
-            val sphereR = minDim * (0.285f + smoothedRms * 0.02f)
-            val orbitMajor = minDim * 0.455f
-            val rad = Math.toRadians(spinDeg.toDouble()).toFloat()
-            val rotX = 0.28f + sin(rad * 0.5f) * 0.14f
-            val cosY = cos(rad)
-            val sinY = sin(rad)
-            val cosX = cos(rotX)
-            val sinX = sin(rotX)
+            if (minDim <= 1f) return
+            val animRad = Math.toRadians(spinDeg.toDouble()).toFloat()
 
-            for (i in 0 until nodeCount) {
-                val x1 = nx[i] * cosY + nz[i] * sinY
-                val z1 = -nx[i] * sinY + nz[i] * cosY
-                val y2 = ny[i] * cosX - z1 * sinX
-                val z2 = ny[i] * sinX + z1 * cosX
-                px[i] = cx + x1 * sphereR
-                py[i] = cy + y2 * sphereR
-                pz[i] = z2
-            }
-
-            // Outer ambient halo + obsidian disc for contrast on light & dark apps
+            // Outer ambient halo + dark obsidian disc for crisp contrast over light & dark apps
             haloPaint.shader = haloShader
             canvas.drawCircle(cx, cy, minDim * 0.49f, haloPaint)
-            canvas.drawCircle(cx, cy, minDim * 0.435f, backdropPaint)
+            canvas.drawCircle(cx, cy, minDim * 0.44f, backdropPaint)
 
-            // Auto-Listen dashed emerald ring when idle
+            // Auto-Listen dashed green ring when idle, or Screen Cast accent ring
             if (currentPhase == JarvisVisualPhase.READY && isAutoListen) {
                 canvas.save()
                 canvas.rotate(-spinDeg * 0.45f, cx, cy)
-                canvas.drawCircle(cx, cy, minDim * 0.455f, autoRingPaint)
+                canvas.drawCircle(cx, cy, minDim * 0.46f, autoRingPaint)
                 canvas.restore()
             } else if (isScreenCast && currentPhase != JarvisVisualPhase.SHIELD_ALERT) {
-                castRingPaint.color = withAlpha(orbitHighlightArgb, 130)
-                canvas.drawCircle(cx, cy, minDim * 0.47f, castRingPaint)
+                castRingPaint.color = withAlpha(accentColorArgb, 138)
+                canvas.drawCircle(cx, cy, minDim * 0.472f, castRingPaint)
             }
 
-            // Back halves of 3 tilted atomic orbits
-            for (o in 0..2) {
-                drawOrbitHalf(canvas, cx, cy, orbitMajor, 0.37f, orbitTiltsDeg[o], orbitSpeeds[o], orbitOffsets[o], rad, false)
+            // Outer tech ring (0.42*minDim) + mid tech ring (0.29*minDim) + Stark Gold accents
+            val goldAlphaScale = if (currentPhase == JarvisVisualPhase.SHIELD_ALERT) 0.42f else 1.0f
+            val outerR = minDim * 0.42f
+            val midR = minDim * 0.29f
+            val caliperR = minDim * 0.435f
+            ringGlowPaint.color = withAlpha(coreColorArgb, 70)
+            canvas.drawCircle(cx, cy, outerR, ringGlowPaint)
+            ringPaint.color = withAlpha(coreColorArgb, 185)
+            canvas.drawCircle(cx, cy, outerR, ringPaint)
+            ringPaint.color = withAlpha(accentColorArgb, 165)
+            canvas.drawCircle(cx, cy, midR, ringPaint)
+
+            // 4 diagonal metallic Stark Gold caliper arcs slowly counter-rotating
+            outerArcRect.set(cx - caliperR, cy - caliperR, cx + caliperR, cy + caliperR)
+            midArcRect.set(cx - midR, cy - midR, cx + midR, cy + midR)
+            canvas.save()
+            canvas.rotate(-spinDeg * 0.35f, cx, cy)
+            caliperPaint.color = withAlpha(goldGlowArgb, (230 * goldAlphaScale).toInt())
+            for (d in diagAngles) {
+                canvas.drawArc(outerArcRect, d - 22f, 44f, false, caliperPaint)
             }
+            canvas.restore()
 
-            // Translucent sphere body + rim
-            sphereBodyPaint.shader = sphereShader
-            canvas.drawCircle(cx, cy, sphereR, sphereBodyPaint)
-            sphereRimPaint.color = withAlpha(coreHighlightArgb, 170)
-            canvas.drawCircle(cx, cy, sphereR, sphereRimPaint)
-
-            // Back neural edges
-            for (e in edgeA.indices) {
-                val avgZ = (pz[edgeA[e]] + pz[edgeB[e]]) * 0.5f
-                if (avgZ >= 0f) continue
-                edgePaint.color = withAlpha(coreColorArgb, 75)
-                canvas.drawLine(px[edgeA[e]], py[edgeA[e]], px[edgeB[e]], py[edgeB[e]], edgePaint)
+            // 4 delicate clockwise-rotating gold circuit arc accents on midR
+            canvas.save()
+            canvas.rotate(spinDeg * 0.35f, cx, cy)
+            goldArcPaint.color = withAlpha(goldColorArgb, (165 * goldAlphaScale).toInt())
+            for (d in diagAngles) {
+                canvas.drawArc(midArcRect, d - 14f, 28f, false, goldArcPaint)
             }
+            canvas.restore()
 
-            // Inner concentric core + singularity glow
-            sphereRimPaint.color = withAlpha(coreHighlightArgb, 130)
-            canvas.drawCircle(cx, cy, sphereR * 0.40f, sphereRimPaint)
-            corePaint.shader = coreShader
-            canvas.drawCircle(cx, cy, sphereR * (0.52f + smoothedRms * 0.14f), corePaint)
-
-            // Expanding wave ripple during Listening / Speaking
+            // Expanding sonic ripple during Listening / Speaking
             if (currentPhase == JarvisVisualPhase.LISTENING || currentPhase == JarvisVisualPhase.SPEAKING) {
                 val pulse = (spinDeg % 180f) / 180f
-                val ripR = sphereR * (0.45f + pulse * 0.92f)
-                ripplePaint.color = withAlpha(coreHighlightArgb, ((1f - pulse) * 190f).toInt())
+                val ripR = minDim * (0.165f + pulse * 0.285f + smoothedRms * 0.03f)
+                ripplePaint.color = withAlpha(accentColorArgb, ((1f - pulse) * 195f).toInt())
                 canvas.drawCircle(cx, cy, ripR, ripplePaint)
             }
 
-            // Front neural edges & starburst nodes
-            for (e in edgeA.indices) {
-                val avgZ = (pz[edgeA[e]] + pz[edgeB[e]]) * 0.5f
-                if (avgZ < 0f) continue
-                edgePaint.color = withAlpha(coreHighlightArgb, (115 + (avgZ * 95f).toInt()).coerceIn(90, 220))
-                canvas.drawLine(px[edgeA[e]], py[edgeA[e]], px[edgeB[e]], py[edgeB[e]], edgePaint)
-            }
-            for (i in 0 until nodeCount) {
-                if (pz[i] < 0f) continue
-                nodeGlowPaint.color = withAlpha(coreColorArgb, 145)
-                canvas.drawCircle(px[i], py[i], (2.6f + pz[i] * 1.4f) * density, nodeGlowPaint)
-                whiteDotPaint.alpha = 240
-                canvas.drawCircle(px[i], py[i], (1.0f + pz[i] * 0.5f) * density, whiteDotPaint)
+            // Golden outer collar ring around inner plasma containment ring
+            goldArcPaint.color = withAlpha(goldColorArgb, (140 * goldAlphaScale).toInt())
+            canvas.drawCircle(cx, cy, minDim * 0.195f, goldArcPaint)
+
+            // Glowing inner plasma containment ring (0.165*minDim)
+            val plasmaR = minDim * 0.165f
+            plasmaGlowPaint.color = withAlpha(coreColorArgb, 95)
+            canvas.drawCircle(cx, cy, plasmaR, plasmaGlowPaint)
+            plasmaMidPaint.color = withAlpha(accentColorArgb, 225)
+            canvas.drawCircle(cx, cy, plasmaR, plasmaMidPaint)
+            plasmaWhitePaint.alpha = 235
+            canvas.drawCircle(cx, cy, plasmaR, plasmaWhitePaint)
+
+            // 8 miniature crackling radial lightning bolts (4 cardinal longer + 4 diagonal)
+            boltGlowPaint.color = withAlpha(coreColorArgb, 175)
+            val segs = 8
+            for (i in 0 until 8) {
+                val isCardinal = i % 2 == 0
+                val boltLen = minDim * (if (isCardinal) 0.45f else 0.40f)
+                val amp = minDim * (if (isCardinal) 0.025f else 0.020f)
+                val dx = boltCos[i]
+                val dy = boltSin[i]
+                val px = -dy
+                val py = dx
+
+                boltPath.reset()
+                for (s in 0..segs) {
+                    val frac = s.toFloat() / segs
+                    val dist = boltLen * frac
+                    val off = computeLightningLateralOffset(
+                        segmentFrac = frac,
+                        boltIndex = i,
+                        segIndex = s,
+                        animRad = animRad,
+                        amplitude = amp
+                    )
+                    val bx = cx + dx * dist + px * off
+                    val by = cy + dy * dist + py * off
+                    if (s == 0) boltPath.moveTo(bx, by) else boltPath.lineTo(bx, by)
+                }
+                canvas.drawPath(boltPath, boltGlowPaint)
+                boltCorePaint.alpha = if (isCardinal) 245 else 218
+                canvas.drawPath(boltPath, boltCorePaint)
             }
 
-            // Front halves of 3 tilted atomic orbits crossing IN FRONT of sphere
-            for (o in 0..2) {
-                drawOrbitHalf(canvas, cx, cy, orbitMajor, 0.37f, orbitTiltsDeg[o], orbitSpeeds[o], orbitOffsets[o], rad, true)
-            }
+            // Blazing white singularity star core
+            corePaint.shader = coreShader
+            canvas.drawCircle(cx, cy, minDim * (0.165f + smoothedRms * 0.045f), corePaint)
+            whiteDotPaint.alpha = 255
+            canvas.drawCircle(cx, cy, (minDim * (0.052f + smoothedRms * 0.015f)).coerceAtLeast(1f), whiteDotPaint)
 
             // Crisp dark state glyph only when needed for urgent alert/stop clarity
             if (currentPhase == JarvisVisualPhase.SHIELD_ALERT) {
-                val half = 3.2f * density
+                val half = 3.0f * density
                 stopRect.set(cx - half, cy - half, cx + half, cy + half)
-                canvas.drawRoundRect(stopRect, 1.2f * density, 1.2f * density, glyphFillPaint)
+                canvas.drawRoundRect(stopRect, 1.1f * density, 1.1f * density, glyphFillPaint)
             }
         }
     }

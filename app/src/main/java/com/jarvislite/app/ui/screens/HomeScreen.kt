@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NoteAdd
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Replay
@@ -127,8 +126,8 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * 3D Holographic Neural Sphere & Dual-Track Atomic Orbital Rings (v9.4).
- * All controls, Custom Instructions, Operating Manual, Color Studio, permissions, chat, and logs
+ * Electric Arc Plasma + Gold Stark HUD Core (v9.5).
+ * All controls, Custom Instructions, Operating Manual, permissions, chat, and logs
  * live inside the frosted-glass slide-up Control Center sheet (minimized by default).
  */
 @Composable
@@ -139,7 +138,6 @@ fun HomeScreen(
     onOpenInstructions: () -> Unit,
     onOpenOperatingManual: () -> Unit,
     onToggleOperatingManual: (Boolean) -> Unit,
-    onOpenColorStudio: () -> Unit,
     onOpenVoiceSecurity: () -> Unit,
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
@@ -207,9 +205,9 @@ fun HomeScreen(
         isMultiStepRunning = isMultiStepRunning,
         isSpeaking = uiState.isSpeaking
     )
-    val phasePair = uiState.coreColorConfig.colorsFor(visualPhase)
+    val phasePair = visualPhase.colors
     val phaseColor = Color(phasePair.coreArgb)
-    val orbitColor = Color(phasePair.orbitArgb)
+    val accentColor = Color(phasePair.accentArgb)
 
     val phaseLabel = when {
         uiState.sensitiveAppActive -> "Shield Active"
@@ -260,7 +258,7 @@ fun HomeScreen(
                 )
             )
     ) {
-        // Pure Apple-Clean Main Canvas: Dynamic Pill + 3D Holographic Neural Core + Minimized Controls Pill
+        // Pure Apple-Clean Main Canvas: Dynamic Pill + Electric Arc Plasma + Gold Stark Core + Minimized Controls Pill
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -272,7 +270,11 @@ fun HomeScreen(
             Surface(
                 color = Color(0xCC0A0D14),
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(0.9.dp, if (visualPhase == JarvisVisualPhase.READY) GlassBorder else orbitColor.copy(alpha = 0.55f)),
+                border = BorderStroke(
+                    0.9.dp,
+                    if (visualPhase == JarvisVisualPhase.READY) StarkMarkGold.copy(alpha = 0.45f)
+                    else accentColor.copy(alpha = 0.62f)
+                ),
                 shadowElevation = 6.dp,
                 modifier = Modifier.clickable { controlCenterOpen = true }
             ) {
@@ -286,7 +288,7 @@ fun HomeScreen(
                             .size(10.dp)
                             .clip(CircleShape)
                             .background(phaseColor)
-                            .border(1.6.dp, orbitColor, CircleShape)
+                            .border(1.6.dp, accentColor, CircleShape)
                     )
                     Text(
                         text = "J.A.R.V.I.S. · $phaseLabel",
@@ -328,7 +330,7 @@ fun HomeScreen(
                 }
             }
 
-            // Center — Unobstructed 3D Holographic Neural Sphere & Dual-Track Atomic Orbital Rings
+            // Center — Unobstructed Electric Arc Plasma + Gold Stark HUD Core
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -354,7 +356,6 @@ fun HomeScreen(
                         isSpeaking = uiState.isSpeaking,
                         isStopped = isStopped,
                         visualPhase = visualPhase,
-                        colorConfig = uiState.coreColorConfig,
                         onClick = {
                             when {
                                 !uiState.micPermissionGranted -> onRequestMicPermission()
@@ -565,10 +566,6 @@ fun HomeScreen(
                     onOpenOperatingManual()
                 },
                 onToggleOperatingManual = onToggleOperatingManual,
-                onOpenColorStudio = {
-                    controlCenterOpen = false
-                    onOpenColorStudio()
-                },
                 onOpenVoiceSecurity = {
                     controlCenterOpen = false
                     onOpenVoiceSecurity()
@@ -617,7 +614,6 @@ private fun ControlCenterSheet(
     onOpenInstructions: () -> Unit,
     onOpenOperatingManual: () -> Unit,
     onToggleOperatingManual: (Boolean) -> Unit,
-    onOpenColorStudio: () -> Unit,
     onOpenVoiceSecurity: () -> Unit,
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
@@ -1027,14 +1023,6 @@ private fun ControlCenterSheet(
                         .animateContentSize()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Palette,
-                            iconTint = StarkMarkGold,
-                            title = "Core Design & Phase Colors",
-                            subtitle = "${uiState.coreColorConfig.preset.displayName} · 8 stage colors · Tap to customize",
-                            onClick = onOpenColorStudio
-                        )
-                        MenuHairline()
                         AppleMenuRow(
                             icon = Icons.Rounded.AutoAwesome,
                             iconTint = StarkMarkGold,

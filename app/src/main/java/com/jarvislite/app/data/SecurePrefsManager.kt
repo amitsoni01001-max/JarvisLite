@@ -10,7 +10,6 @@ import com.jarvislite.app.ai.JarvisOperatingManual
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AllowedPasscodeUser
 import com.jarvislite.app.model.CustomInstructionItem
-import com.jarvislite.app.model.JarvisCoreColorConfig
 import com.jarvislite.app.model.LearnedCommandPattern
 import com.jarvislite.app.model.VoiceProfile
 import com.jarvislite.app.security.AppLockManager
@@ -575,15 +574,6 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, clean).apply()
     }
 
-    // --- v9.4 3D Holographic Core Design & Phase Colors ---
-    fun getCoreColorConfig(): JarvisCoreColorConfig {
-        return JarvisCoreColorConfig.deserialize(prefs.getString(KEY_CORE_COLOR_CONFIG, null))
-    }
-
-    fun setCoreColorConfig(config: JarvisCoreColorConfig) {
-        prefs.edit().putString(KEY_CORE_COLOR_CONFIG, config.serialize()).apply()
-    }
-
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
@@ -646,6 +636,5 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_WAKE_WORD_ALWAYS_ON = "wake_word_always_on"
         private const val KEY_OPERATING_MANUAL_ENABLED = "operating_manual_enabled"
         private const val KEY_OPERATING_MANUAL_CUSTOM_TEXT = "operating_manual_custom_text"
-        private const val KEY_CORE_COLOR_CONFIG = "core_color_config"
     }
 }

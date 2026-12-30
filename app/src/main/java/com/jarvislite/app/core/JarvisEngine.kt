@@ -37,10 +37,7 @@ import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.model.DebugLogEntry
 import com.jarvislite.app.model.ExecutionResult
-import com.jarvislite.app.model.JarvisColorPreset
-import com.jarvislite.app.model.JarvisCoreColorConfig
 import com.jarvislite.app.model.JarvisProcessingStage
-import com.jarvislite.app.model.JarvisVisualPhase
 import com.jarvislite.app.model.LearnedCommandPattern
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.model.NoiseCancellationLevel
@@ -129,7 +126,6 @@ data class AssistantUiState(
     val customInstructionsEnabled: Boolean = true,
     val operatingManualEnabled: Boolean = true,
     val operatingManualCustomText: String = "",
-    val coreColorConfig: JarvisCoreColorConfig = JarvisCoreColorConfig(),
     val voiceLockEnabled: Boolean = false,
     val voiceLockSensitivity: VoiceLockSensitivity = VoiceLockSensitivity.BALANCED,
     val voiceProfiles: List<VoiceProfile> = emptyList(),
@@ -327,7 +323,6 @@ class JarvisEngine private constructor(context: Context) {
                 customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
                 operatingManualEnabled = prefs.isOperatingManualEnabled(),
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
-                coreColorConfig = prefs.getCoreColorConfig(),
                 voiceLockEnabled = prefs.isVoiceLockEnabled(),
                 voiceLockSensitivity = VoiceLockSensitivity.fromId(prefs.getVoiceLockSensitivity()),
                 voiceProfiles = prefs.getVoiceProfiles(),
@@ -592,7 +587,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.4.1 (3D Holographic Neural Core + Launch Crash Fix + 8 Phase Colors + Color Studio) ready | Model=${prefs.getModelName()} | Core=${prefs.getCoreColorConfig().preset.displayName} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.5.0 (Electric Arc Plasma + Gold Stark Core · 8 Intuitive Phase Colors) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         observeScreenRecordState()
@@ -1066,7 +1061,6 @@ class JarvisEngine private constructor(context: Context) {
                 customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
                 operatingManualEnabled = prefs.isOperatingManualEnabled(),
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
-                coreColorConfig = prefs.getCoreColorConfig(),
                 isMuted = prefs.isMuted(),
                 voiceCaptureMode = mode,
                 activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
@@ -3277,35 +3271,6 @@ class JarvisEngine private constructor(context: Context) {
         prefs.setOperatingManualCustomText(clean)
         _state.update { it.copy(operatingManualCustomText = clean) }
         appendLog(LogLevel.INFO, "Saved Operating Manual custom notes (${clean.length} chars).")
-    }
-
-    // --- v9.4 3D Holographic Core Design & Phase Colors ---
-    fun setColorPreset(preset: JarvisColorPreset) {
-        val updated = _state.value.coreColorConfig.withPreset(preset)
-        prefs.setCoreColorConfig(updated)
-        _state.update { it.copy(coreColorConfig = updated) }
-        appendLog(LogLevel.INFO, "Core color preset: ${preset.displayName}.")
-    }
-
-    fun setPhaseCoreColor(phase: JarvisVisualPhase, argb: Long) {
-        val updated = _state.value.coreColorConfig.withPhaseCoreColor(phase, argb)
-        prefs.setCoreColorConfig(updated)
-        _state.update { it.copy(coreColorConfig = updated) }
-        appendLog(LogLevel.INFO, "Custom core color set for ${phase.labelEn}.")
-    }
-
-    fun setPhaseOrbitColor(phase: JarvisVisualPhase, argb: Long) {
-        val updated = _state.value.coreColorConfig.withPhaseOrbitColor(phase, argb)
-        prefs.setCoreColorConfig(updated)
-        _state.update { it.copy(coreColorConfig = updated) }
-        appendLog(LogLevel.INFO, "Custom orbit color set for ${phase.labelEn}.")
-    }
-
-    fun resetCoreColors() {
-        val defaults = JarvisCoreColorConfig()
-        prefs.setCoreColorConfig(defaults)
-        _state.update { it.copy(coreColorConfig = defaults) }
-        appendLog(LogLevel.INFO, "Core colors reset to Classic Hologram (Gold + Coral).")
     }
 
     // --- v9.0 Voice Lock, 3-Sample Enrollment & Noise Cancellation ---

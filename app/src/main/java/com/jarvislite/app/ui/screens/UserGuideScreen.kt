@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.4.1",
+                        text = "User Guide · v9.5.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,11 +134,11 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "New in v9.4: 3D Neural Core, 8 Processing Colors & Color Studio",
+                title = "New in v9.5: Electric Arc Plasma + Gold Core & 8 Simple Colors",
                 subtitle = if (isHinglish) {
-                    "• Naya Central Design & Background Mini Orb: 3D Golden-Amber neural sphere + 3 dual-track tilted Coral-Red atomic orbital rings (starburst nodes, inner glowing shell, aur photon beads ke saath).\n• 8 Alag Processing Colors (Dekhte hi pata chale kya chal raha hai): Ready (Gold+Coral), Listening (Emerald+Aqua), Voice AI (Cyan+Cobalt), AI Thinking (Royal Violet+Magenta), Screen Scan (Plasma Teal+Gold), Executing/Multi-Step (Orange+Amber), Speaking (Sky Blue+Ice), Shield/Stopped (Crimson+Rose).\n• Core Design & Color Studio: Controls → 'Core Design & Phase Colors' (ya Settings) se 5 ready presets choose karein ya har stage ka Core & Orbit color alag se customize aur preview karein!"
+                    "• Naya Central Design & Floating Mini Orb: Aapke photo jaisa Electric Arc Plasma HUD Reactor (8 radiating bijli arcs, concentric circuit rings, 4 stepped caliper brackets, glowing inner plasma ring) aur brushed Stark Gold hardware trim.\n• 8 Aasan Fixed Colors (Ab koi manual setting ya customize ki zaroorat nahi — dekhte hi samajh aayega kya chal raha hai):\n  1. Cyan (Aasmani) = Ready / Taiyaar\n  2. Green (Hara) = Sun raha hoon (Listening)\n  3. Blue (Neela) = Awaaz samajh raha hoon (Voice AI)\n  4. Purple (Baingani) = AI Soch raha hai (Thinking)\n  5. Yellow (Peela) = Screen dekh raha hoon (Screen Scan)\n  6. Orange (Narangi) = Kaam kar raha hoon (Executing)\n  7. Pink (Gulabi) = Bol raha hoon (Speaking)\n  8. Red (Laal) = Shield / Stopped / Error"
                 } else {
-                    "• New 3D Holographic Neural Core & Matching Mini Orb: Golden-amber Fibonacci neural sphere with glowing curved fibers, starburst synapse nodes, inner core shell, and 3 tilted dual-track coral-red atomic orbital rings with orbiting photon beads.\n• 8 Distinct Processing Phase Colors: Ready (Gold+Coral), Listening (Emerald+Aqua), Voice AI (Cyan+Cobalt), AI Thinking (Royal Violet+Magenta), Screen Scan (Plasma Teal+Gold), Executing (Orange+Amber), Speaking (Sky Blue+Ice), Shield/Stopped (Crimson+Rose).\n• Core Design & Color Studio: Open Controls → 'Core Design & Phase Colors' (or Settings) to pick from 5 1-tap theme presets or customize Core and Orbit colors independently for each stage with live preview."
+                    "• New Electric Arc Plasma + Gold Core & Matching Mini Orb: Photo-matched 8-bolt radial plasma reactor with precision concentric circuit rings, 4 stepped outer caliper brackets, glowing inner plasma containment ring, and brushed Stark Gold hardware trim.\n• 8 Simple Fixed Stage Colors (Color customization removed for clarity — know the live stage at a glance):\n  1. Cyan = Ready\n  2. Green = Listening\n  3. Blue = Voice AI (decoding speech)\n  4. Purple = AI Thinking\n  5. Yellow = Screen Scan (vision)\n  6. Orange = Executing / Multi-Step\n  7. Pink = Speaking\n  8. Red = Shield / Stopped / Error"
                 }
             ) {}
 

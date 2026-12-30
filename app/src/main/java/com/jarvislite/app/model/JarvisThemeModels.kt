@@ -1,6 +1,8 @@
 package com.jarvislite.app.model
 
-import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Fine-grained live processing stage tracked by JarvisEngine so the user can tell
@@ -16,79 +18,107 @@ enum class JarvisProcessingStage {
 }
 
 /**
- * Core neural sphere color + surrounding atomic orbital rings color for a visual phase.
+ * Primary plasma core color + bright secondary highlight accent color for a visual phase.
  */
 data class PhaseColorPair(
     val coreArgb: Long,
-    val orbitArgb: Long
+    val accentArgb: Long
 )
 
 /**
- * All 8 visually distinct live states displayed by the 3D Holographic Neural Core,
- * the Background Floating Mini Orb, Dynamic Island status pill, and Core Color Studio legend.
+ * All 8 visually distinct live states displayed by the Electric Arc Plasma HUD Core,
+ * the Background Floating Mini Orb, and Dynamic Island status pill.
+ * Fixed, high-contrast basic colors chosen for instant recognition without customization.
  */
 enum class JarvisVisualPhase(
     val id: String,
     val shortChip: String,
     val labelEn: String,
     val labelHi: String,
-    val detailHi: String
+    val detailHi: String,
+    val colorNameEn: String,
+    val colorNameHi: String,
+    val colors: PhaseColorPair
 ) {
     READY(
         id = "ready",
         shortChip = "READY",
         labelEn = "Ready",
         labelHi = "तैयार",
-        detailHi = "Tap ya 'Hey Jarvis' bolein"
+        detailHi = "Tap ya 'Hey Jarvis' bolein",
+        colorNameEn = "Electric Cyan",
+        colorNameHi = "आसमानी (Cyan)",
+        colors = PhaseColorPair(0xFF00E5FFL, 0xFF7CF7FFL)
     ),
     LISTENING(
         id = "listening",
         shortChip = "LISTEN",
         labelEn = "Listening",
         labelHi = "सुन रहा हूँ",
-        detailHi = "Aapki awaaz sun raha hoon"
+        detailHi = "Aapki awaaz sun raha hoon",
+        colorNameEn = "Emerald Green",
+        colorNameHi = "हरा (Green)",
+        colors = PhaseColorPair(0xFF00F078L, 0xFF7CFFB2L)
     ),
     VOICE_UPLOAD(
         id = "voice_upload",
         shortChip = "VOICE",
         labelEn = "Voice AI",
         labelHi = "आवाज़ समझ रहा हूँ",
-        detailHi = "Awaaz decode / samajh raha hoon"
+        detailHi = "Awaaz decode / samajh raha hoon",
+        colorNameEn = "Cobalt Blue",
+        colorNameHi = "नीला (Blue)",
+        colors = PhaseColorPair(0xFF2E86FFL, 0xFF8CC5FFL)
     ),
     AI_THINKING(
         id = "ai_thinking",
         shortChip = "THINK",
         labelEn = "AI Thinking",
         labelHi = "AI सोच रहा है",
-        detailHi = "Gemini brain plan bana raha hai"
+        detailHi = "Gemini brain plan bana raha hai",
+        colorNameEn = "Neon Purple",
+        colorNameHi = "बैंगनी (Purple)",
+        colors = PhaseColorPair(0xFFA855F7L, 0xFFE0A3FFL)
     ),
     SCREEN_VISION(
         id = "screen_vision",
         shortChip = "VISION",
         labelEn = "Screen Scan",
         labelHi = "स्क्रीन देख रहा हूँ",
-        detailHi = "Screen UI & screenshot padh raha hoon"
+        detailHi = "Screen UI & screenshot padh raha hoon",
+        colorNameEn = "Solar Yellow",
+        colorNameHi = "पीला (Yellow)",
+        colors = PhaseColorPair(0xFFFFD60AL, 0xFFFFF08AL)
     ),
     EXECUTING(
         id = "executing",
         shortChip = "EXEC",
         labelEn = "Executing",
         labelHi = "काम कर रहा हूँ",
-        detailHi = "Action / Multi-step chala raha hoon"
+        detailHi = "Action / Multi-step chala raha hoon",
+        colorNameEn = "Blazing Orange",
+        colorNameHi = "नारंगी (Orange)",
+        colors = PhaseColorPair(0xFFFF7A00L, 0xFFFFB866L)
     ),
     SPEAKING(
         id = "speaking",
         shortChip = "SPEAK",
         labelEn = "Speaking",
         labelHi = "बोल रहा हूँ",
-        detailHi = "Jawab bolkar suna raha hoon"
+        detailHi = "Jawab bolkar suna raha hoon",
+        colorNameEn = "Rose Pink",
+        colorNameHi = "गुलाबी (Pink)",
+        colors = PhaseColorPair(0xFFFF4DA6L, 0xFFFFA6D6L)
     ),
     SHIELD_ALERT(
         id = "shield_alert",
         shortChip = "SHIELD",
         labelEn = "Shield / Stopped",
         labelHi = "सुरक्षा / रुका",
-        detailHi = "Banking/Payment shield, Stop ya Error"
+        detailHi = "Banking/Payment shield, Stop ya Error",
+        colorNameEn = "Alert Red",
+        colorNameHi = "लाल (Red)",
+        colors = PhaseColorPair(0xFFFF2A3BL, 0xFFFF808BL)
     );
 
     companion object {
@@ -122,212 +152,35 @@ enum class JarvisVisualPhase(
     }
 }
 
-data class JarvisSwatchOption(
-    val name: String,
-    val argb: Long
-)
-
 /**
- * 16 luminous holographic color swatches offered inside Core Design & Color Studio.
+ * Computes a smooth energy pulse multiplier strictly in [0.55, 1.0] so Compose
+ * Color.copy(alpha = ...) can never receive a negative or out-of-range value.
  */
-val JARVIS_COLOR_SWATCHES: List<JarvisSwatchOption> = listOf(
-    JarvisSwatchOption("Solar Gold", 0xFFFFB84DL),
-    JarvisSwatchOption("Coral Red", 0xFFFF4D4DL),
-    JarvisSwatchOption("Electric Emerald", 0xFF10F088L),
-    JarvisSwatchOption("Aqua Mint", 0xFF5CFFE0L),
-    JarvisSwatchOption("Electric Cyan", 0xFF00E5FFL),
-    JarvisSwatchOption("Cobalt Blue", 0xFF3B82F6L),
-    JarvisSwatchOption("Royal Violet", 0xFF9D4EDDL),
-    JarvisSwatchOption("Neon Magenta", 0xFFE879F9L),
-    JarvisSwatchOption("Plasma Teal", 0xFF00F5D4L),
-    JarvisSwatchOption("Laser Gold", 0xFFFFD166L),
-    JarvisSwatchOption("Blazing Orange", 0xFFFF7A00L),
-    JarvisSwatchOption("Bright Amber", 0xFFFFD60AL),
-    JarvisSwatchOption("Sky Pearl", 0xFF60A5FAL),
-    JarvisSwatchOption("Crimson Alert", 0xFFFF2E43L),
-    JarvisSwatchOption("Hot Rose", 0xFFFF8FA3L),
-    JarvisSwatchOption("Pure Ice", 0xFFE2F8FFL)
-)
-
-/**
- * 1-tap theme presets for the 3D Holographic Neural Sphere & Orbital Rings.
- * CLASSIC_HOLOGRAM matches the user's attached golden-amber sphere + coral-red dual orbits in READY.
- */
-enum class JarvisColorPreset(
-    val id: String,
-    val displayName: String,
-    val subtitle: String,
-    val palette: Map<JarvisVisualPhase, PhaseColorPair>
-) {
-    CLASSIC_HOLOGRAM(
-        id = "classic_hologram",
-        displayName = "Classic Hologram",
-        subtitle = "Gold sphere · Coral orbits",
-        palette = mapOf(
-            JarvisVisualPhase.READY to PhaseColorPair(0xFFFFB84DL, 0xFFFF4D4DL),
-            JarvisVisualPhase.LISTENING to PhaseColorPair(0xFF10F088L, 0xFF5CFFE0L),
-            JarvisVisualPhase.VOICE_UPLOAD to PhaseColorPair(0xFF00E5FFL, 0xFF3B82F6L),
-            JarvisVisualPhase.AI_THINKING to PhaseColorPair(0xFF9D4EDDL, 0xFFE879F9L),
-            JarvisVisualPhase.SCREEN_VISION to PhaseColorPair(0xFF00F5D4L, 0xFFFFD166L),
-            JarvisVisualPhase.EXECUTING to PhaseColorPair(0xFFFF7A00L, 0xFFFFD60AL),
-            JarvisVisualPhase.SPEAKING to PhaseColorPair(0xFF60A5FAL, 0xFFA5F3FCL),
-            JarvisVisualPhase.SHIELD_ALERT to PhaseColorPair(0xFFFF2E43L, 0xFFFF8FA3L)
-        )
-    ),
-    CYBER_ICE(
-        id = "cyber_ice",
-        displayName = "Cyber Ice",
-        subtitle = "Cyan sphere · Gold orbits",
-        palette = mapOf(
-            JarvisVisualPhase.READY to PhaseColorPair(0xFF00E5FFL, 0xFFFFD166L),
-            JarvisVisualPhase.LISTENING to PhaseColorPair(0xFF10F088L, 0xFF00F5D4L),
-            JarvisVisualPhase.VOICE_UPLOAD to PhaseColorPair(0xFF3B82F6L, 0xFF5CFFE0L),
-            JarvisVisualPhase.AI_THINKING to PhaseColorPair(0xFF9D4EDDL, 0xFF00E5FFL),
-            JarvisVisualPhase.SCREEN_VISION to PhaseColorPair(0xFF5CFFE0L, 0xFFFFB84DL),
-            JarvisVisualPhase.EXECUTING to PhaseColorPair(0xFFFF7A00L, 0xFF00E5FFL),
-            JarvisVisualPhase.SPEAKING to PhaseColorPair(0xFFE879F9L, 0xFFE2F8FFL),
-            JarvisVisualPhase.SHIELD_ALERT to PhaseColorPair(0xFFFF2E43L, 0xFFFF8FA3L)
-        )
-    ),
-    CRIMSON_PULSE(
-        id = "crimson_pulse",
-        displayName = "Crimson Pulse",
-        subtitle = "Coral sphere · Gold orbits",
-        palette = mapOf(
-            JarvisVisualPhase.READY to PhaseColorPair(0xFFFF4D4DL, 0xFFFFB84DL),
-            JarvisVisualPhase.LISTENING to PhaseColorPair(0xFF10F088L, 0xFFFFD166L),
-            JarvisVisualPhase.VOICE_UPLOAD to PhaseColorPair(0xFF00E5FFL, 0xFFFF8FA3L),
-            JarvisVisualPhase.AI_THINKING to PhaseColorPair(0xFFE879F9L, 0xFF9D4EDDL),
-            JarvisVisualPhase.SCREEN_VISION to PhaseColorPair(0xFF00F5D4L, 0xFFFF7A00L),
-            JarvisVisualPhase.EXECUTING to PhaseColorPair(0xFFFFD60AL, 0xFFFF4D4DL),
-            JarvisVisualPhase.SPEAKING to PhaseColorPair(0xFF60A5FAL, 0xFFFF8FA3L),
-            JarvisVisualPhase.SHIELD_ALERT to PhaseColorPair(0xFFFF2E43L, 0xFFE2F8FFL)
-        )
-    ),
-    EMERALD_MATRIX(
-        id = "emerald_matrix",
-        displayName = "Emerald Matrix",
-        subtitle = "Emerald sphere · Gold orbits",
-        palette = mapOf(
-            JarvisVisualPhase.READY to PhaseColorPair(0xFF10F088L, 0xFFFFD166L),
-            JarvisVisualPhase.LISTENING to PhaseColorPair(0xFF5CFFE0L, 0xFF10F088L),
-            JarvisVisualPhase.VOICE_UPLOAD to PhaseColorPair(0xFF00E5FFL, 0xFF3B82F6L),
-            JarvisVisualPhase.AI_THINKING to PhaseColorPair(0xFF9D4EDDL, 0xFF00F5D4L),
-            JarvisVisualPhase.SCREEN_VISION to PhaseColorPair(0xFFFFD60AL, 0xFF00F5D4L),
-            JarvisVisualPhase.EXECUTING to PhaseColorPair(0xFFFF7A00L, 0xFFFFB84DL),
-            JarvisVisualPhase.SPEAKING to PhaseColorPair(0xFF60A5FAL, 0xFF5CFFE0L),
-            JarvisVisualPhase.SHIELD_ALERT to PhaseColorPair(0xFFFF2E43L, 0xFFFF8FA3L)
-        )
-    ),
-    AURORA_PRISM(
-        id = "aurora_prism",
-        displayName = "Aurora Prism",
-        subtitle = "Violet sphere · Cyan orbits",
-        palette = mapOf(
-            JarvisVisualPhase.READY to PhaseColorPair(0xFF9D4EDDL, 0xFF00E5FFL),
-            JarvisVisualPhase.LISTENING to PhaseColorPair(0xFF10F088L, 0xFFE879F9L),
-            JarvisVisualPhase.VOICE_UPLOAD to PhaseColorPair(0xFF3B82F6L, 0xFF00F5D4L),
-            JarvisVisualPhase.AI_THINKING to PhaseColorPair(0xFFE879F9L, 0xFFFFD166L),
-            JarvisVisualPhase.SCREEN_VISION to PhaseColorPair(0xFF00F5D4L, 0xFF9D4EDDL),
-            JarvisVisualPhase.EXECUTING to PhaseColorPair(0xFFFF7A00L, 0xFFE879F9L),
-            JarvisVisualPhase.SPEAKING to PhaseColorPair(0xFF60A5FAL, 0xFFE2F8FFL),
-            JarvisVisualPhase.SHIELD_ALERT to PhaseColorPair(0xFFFF2E43L, 0xFFFF8FA3L)
-        )
-    );
-
-    companion object {
-        fun fromId(id: String?): JarvisColorPreset {
-            return entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: CLASSIC_HOLOGRAM
-        }
-    }
+fun computeSafeArcEnergyPulse(pulseWave01: Float, seed: Float): Float {
+    val wave01 = sin(pulseWave01 * PI.toFloat() * 2f + seed) * 0.5f + 0.5f
+    return (0.55f + 0.45f * wave01).coerceIn(0.55f, 1f)
 }
 
 /**
- * Persisted preset + per-phase Core/Orbit custom overrides.
+ * Computes a seamless, endpoint-pinned jagged lateral offset for electric lightning bolts.
+ * Integer multipliers on animRad ensure continuous 0..2*PI looping with zero jump.
  */
-data class JarvisCoreColorConfig(
-    val preset: JarvisColorPreset = JarvisColorPreset.CLASSIC_HOLOGRAM,
-    val customOverrides: Map<JarvisVisualPhase, PhaseColorPair> = emptyMap()
-) {
-    fun colorsFor(phase: JarvisVisualPhase): PhaseColorPair {
-        return customOverrides[phase]
-            ?: preset.palette[phase]
-            ?: PhaseColorPair(0xFFFFB84DL, 0xFFFF4D4DL)
-    }
-
-    fun withPreset(newPreset: JarvisColorPreset): JarvisCoreColorConfig {
-        return JarvisCoreColorConfig(preset = newPreset, customOverrides = emptyMap())
-    }
-
-    fun withPhaseCoreColor(phase: JarvisVisualPhase, coreArgb: Long): JarvisCoreColorConfig {
-        val current = colorsFor(phase)
-        val updated = PhaseColorPair(coreArgb = coreArgb and 0xFFFFFFFFL, orbitArgb = current.orbitArgb)
-        return copy(customOverrides = customOverrides + (phase to updated))
-    }
-
-    fun withPhaseOrbitColor(phase: JarvisVisualPhase, orbitArgb: Long): JarvisCoreColorConfig {
-        val current = colorsFor(phase)
-        val updated = PhaseColorPair(coreArgb = current.coreArgb, orbitArgb = orbitArgb and 0xFFFFFFFFL)
-        return copy(customOverrides = customOverrides + (phase to updated))
-    }
-
-    fun isCustomizedFor(phase: JarvisVisualPhase): Boolean {
-        val override = customOverrides[phase] ?: return false
-        val base = preset.palette[phase] ?: return true
-        return override != base
-    }
-
-    fun hasAnyCustomOverrides(): Boolean = customOverrides.any { (phase, pair) ->
-        preset.palette[phase] != pair
-    }
-
-    fun serialize(): String {
-        val parts = mutableListOf("v1", "preset=${preset.id}")
-        for (phase in JarvisVisualPhase.entries) {
-            val pair = customOverrides[phase] ?: continue
-            val cHex = String.format(Locale.US, "%08X", pair.coreArgb and 0xFFFFFFFFL)
-            val oHex = String.format(Locale.US, "%08X", pair.orbitArgb and 0xFFFFFFFFL)
-            parts.add("${phase.id}=$cHex:$oHex")
-        }
-        return parts.joinToString("|")
-    }
-
-    companion object {
-        fun deserialize(raw: String?): JarvisCoreColorConfig {
-            if (raw.isNullOrBlank()) return JarvisCoreColorConfig()
-            val tokens = raw.split("|")
-            var preset = JarvisColorPreset.CLASSIC_HOLOGRAM
-            val overrides = linkedMapOf<JarvisVisualPhase, PhaseColorPair>()
-            for (token in tokens) {
-                val trimmed = token.trim()
-                val eq = trimmed.indexOf('=')
-                if (eq <= 0 || eq >= trimmed.lastIndex) continue
-                val key = trimmed.substring(0, eq).trim()
-                val value = trimmed.substring(eq + 1).trim()
-                if (key.equals("preset", ignoreCase = true)) {
-                    preset = JarvisColorPreset.fromId(value)
-                } else {
-                    val phase = JarvisVisualPhase.fromId(key) ?: continue
-                    val pairTokens = value.split(":")
-                    if (pairTokens.size != 2) continue
-                    val core = pairTokens[0].trim().toLongOrNull(16) ?: continue
-                    val orbit = pairTokens[1].trim().toLongOrNull(16) ?: continue
-                    overrides[phase] = PhaseColorPair(
-                        coreArgb = (core and 0xFFFFFFFFL),
-                        orbitArgb = (orbit and 0xFFFFFFFFL)
-                    )
-                }
-            }
-            return JarvisCoreColorConfig(preset = preset, customOverrides = overrides)
-        }
-    }
-}
-
-/**
- * Computes a smooth twinkling multiplier strictly in [0.45, 1.0] so Compose Color.copy(alpha = ...)
- * can never receive a negative value on any frame or dust phase.
- */
-fun computeSafeStardustTwinkle(synapseWave: Float, dustPhase: Float): Float {
-    val wave01 = kotlin.math.sin(synapseWave * kotlin.math.PI.toFloat() * 2f + dustPhase) * 0.5f + 0.5f
-    return (0.45f + 0.55f * wave01).coerceIn(0.15f, 1f)
+fun computeLightningLateralOffset(
+    segmentFrac: Float,
+    boltIndex: Int,
+    segIndex: Int,
+    animRad: Float,
+    amplitude: Float
+): Float {
+    if (amplitude <= 0f) return 0f
+    val f = segmentFrac.coerceIn(0f, 1f)
+    if (f <= 0.01f || f >= 0.99f) return 0f
+    val envelope = sin(f * PI.toFloat()).coerceIn(0f, 1f)
+    val b = boltIndex.toFloat()
+    val s = segIndex.toFloat()
+    val raw =
+        sin(s * 2.65f + b * 1.91f + animRad * 2.0f) * 0.48f +
+            cos(s * 5.40f - b * 2.73f - animRad * 3.0f) * 0.34f +
+            sin(s * 9.20f + b * 4.17f + animRad * 5.0f) * 0.18f
+    return raw.coerceIn(-1f, 1f) * envelope * amplitude
 }

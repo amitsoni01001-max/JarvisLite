@@ -1,13 +1,14 @@
 package com.jarvislite.app
 
-import com.jarvislite.app.model.JarvisColorPreset
-import com.jarvislite.app.model.JarvisCoreColorConfig
 import com.jarvislite.app.model.JarvisProcessingStage
 import com.jarvislite.app.model.JarvisVisualPhase
+import com.jarvislite.app.model.computeLightningLateralOffset
+import com.jarvislite.app.model.computeSafeArcEnergyPulse
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
 
 class V94CoreVisualsTest {
 
@@ -127,68 +128,64 @@ class V94CoreVisualsTest {
     }
 
     @Test
-    fun classicHologramMatchesAttachedImageAndUsesEightDistinctCoreColors() {
-        val config = JarvisCoreColorConfig()
-        assertEquals(JarvisColorPreset.CLASSIC_HOLOGRAM, config.preset)
+    fun readyMatchesPhotoElectricCyanAndAllEightPhasesHaveDistinctIntuitiveColors() {
+        val ready = JarvisVisualPhase.READY.colors
+        assertEquals(0xFF00E5FFL, ready.coreArgb)
+        assertEquals(0xFF7CF7FFL, ready.accentArgb)
 
-        val ready = config.colorsFor(JarvisVisualPhase.READY)
-        assertEquals(0xFFFFB84DL, ready.coreArgb)
-        assertEquals(0xFFFF4D4DL, ready.orbitArgb)
-
-        val uniqueCores = JarvisVisualPhase.entries.map { config.colorsFor(it).coreArgb }.toSet()
+        val uniqueCores = JarvisVisualPhase.entries.map { it.colors.coreArgb }.toSet()
+        val uniqueAccents = JarvisVisualPhase.entries.map { it.colors.accentArgb }.toSet()
         assertEquals(8, uniqueCores.size)
-        assertFalse(config.hasAnyCustomOverrides())
+        assertEquals(8, uniqueAccents.size)
+
+        for (phase in JarvisVisualPhase.entries) {
+            assertEquals("Core alpha must be 0xFF for $phase", 0xFFL, (phase.colors.coreArgb ushr 24) and 0xFFL)
+            assertEquals("Accent alpha must be 0xFF for $phase", 0xFFL, (phase.colors.accentArgb ushr 24) and 0xFFL)
+            assertTrue("colorNameEn blank for $phase", phase.colorNameEn.isNotBlank())
+            assertTrue("colorNameHi blank for $phase", phase.colorNameHi.isNotBlank())
+            assertTrue("labelEn blank for $phase", phase.labelEn.isNotBlank())
+            assertTrue("labelHi blank for $phase", phase.labelHi.isNotBlank())
+        }
     }
 
     @Test
-    fun supportsCustomizationPresetSwitchAndSafeSerialization() {
-        val customized = JarvisCoreColorConfig()
-            .withPhaseCoreColor(JarvisVisualPhase.AI_THINKING, 0xFF00F5D4L)
-            .withPhaseOrbitColor(JarvisVisualPhase.AI_THINKING, 0xFFFFD166L)
-            .withPhaseCoreColor(JarvisVisualPhase.READY, 0xFF60A5FAL)
-
-        assertTrue(customized.isCustomizedFor(JarvisVisualPhase.AI_THINKING))
-        assertTrue(customized.isCustomizedFor(JarvisVisualPhase.READY))
-        assertFalse(customized.isCustomizedFor(JarvisVisualPhase.SPEAKING))
-        assertTrue(customized.hasAnyCustomOverrides())
-
-        val serialized = customized.serialize()
-        val restored = JarvisCoreColorConfig.deserialize(serialized)
-        assertEquals(customized.preset, restored.preset)
-        assertEquals(0xFF00F5D4L, restored.colorsFor(JarvisVisualPhase.AI_THINKING).coreArgb)
-        assertEquals(0xFFFFD166L, restored.colorsFor(JarvisVisualPhase.AI_THINKING).orbitArgb)
-        assertEquals(0xFF60A5FAL, restored.colorsFor(JarvisVisualPhase.READY).coreArgb)
-
-        // Switching preset clears custom overrides cleanly
-        val switched = restored.withPreset(JarvisColorPreset.CYBER_ICE)
-        assertEquals(JarvisColorPreset.CYBER_ICE, switched.preset)
-        assertFalse(switched.hasAnyCustomOverrides())
-        assertEquals(0xFF00E5FFL, switched.colorsFor(JarvisVisualPhase.READY).coreArgb)
-
-        // Malformed payload recovers cleanly to defaults
-        val broken = JarvisCoreColorConfig.deserialize("garbage|preset=nope|ai_thinking=ZZZ:123|badpair")
-        assertEquals(JarvisColorPreset.CLASSIC_HOLOGRAM, broken.preset)
-        assertFalse(broken.hasAnyCustomOverrides())
-        assertEquals(0xFFFFB84DL, broken.colorsFor(JarvisVisualPhase.READY).coreArgb)
-
-        // Null/blank recovers cleanly
-        val empty = JarvisCoreColorConfig.deserialize(null)
-        assertEquals(JarvisColorPreset.CLASSIC_HOLOGRAM, empty.preset)
-    }
-
-    @Test
-    fun stardustTwinkleNeverProducesNegativeOrOutOfRangeAlpha() {
-        val pi2 = kotlin.math.PI.toFloat() * 2f
-        for (i in 0 until 72) {
-            val phase = (i * 0.63f) % pi2
+    fun arcEnergyPulseNeverProducesNegativeOrOutOfRangeAlpha() {
+        for (bolt in 0 until 8) {
+            val seed = bolt * 0.7f
             for (step in 0..100) {
                 val wave = step / 100f
-                val twinkle = com.jarvislite.app.model.computeSafeStardustTwinkle(wave, phase)
-                assertTrue("Twinkle out of range: $twinkle (i=$i, wave=$wave)", twinkle in 0.44f..1.0f)
-                val backAlpha = 0.18f * twinkle
-                assertTrue("Back stardust alpha invalid: $backAlpha", backAlpha in 0f..1f)
-                val frontAlpha = (0.30f + 1.0f * 0.45f) * twinkle
-                assertTrue("Front stardust alpha invalid: $frontAlpha", frontAlpha in 0f..1f)
+                val pulse = computeSafeArcEnergyPulse(wave, seed)
+                assertTrue("Pulse out of range: $pulse (bolt=$bolt, wave=$wave)", pulse in 0.55f..1.0f)
+                val flareAlpha = 0.76f * pulse
+                assertTrue("Flare alpha invalid: $flareAlpha", flareAlpha in 0f..1f)
+                val outerAlpha = 0.34f * pulse
+                assertTrue("Outer alpha invalid: $outerAlpha", outerAlpha in 0f..1f)
+            }
+        }
+    }
+
+    @Test
+    fun lightningLateralOffsetIsZeroAtEndpointsBoundedAndLoopsSeamlessly() {
+        val amp = 12.5f
+        val pi2 = (PI * 2.0).toFloat()
+
+        assertEquals(0f, computeLightningLateralOffset(0f, 0, 0, 1.2f, amp), 0f)
+        assertEquals(0f, computeLightningLateralOffset(1f, 0, 22, 1.2f, amp), 0f)
+        assertEquals(0f, computeLightningLateralOffset(0.5f, 1, 10, 0.8f, 0f), 0f)
+        assertEquals(0f, computeLightningLateralOffset(0.5f, 1, 10, 0.8f, -5f), 0f)
+
+        for (bolt in 0 until 8) {
+            for (seg in 1..21) {
+                val frac = seg / 22f
+                for (step in 0..24) {
+                    val animRad = (step / 24f) * pi2
+                    val offset = computeLightningLateralOffset(frac, bolt, seg, animRad, amp)
+                    assertTrue("Offset must be finite", offset.isFinite())
+                    assertTrue("Offset exceeded amplitude: $offset", abs(offset) <= amp + 1e-4f)
+                }
+                val startVal = computeLightningLateralOffset(frac, bolt, seg, 0f, amp)
+                val endVal = computeLightningLateralOffset(frac, bolt, seg, pi2, amp)
+                assertTrue("Loop wrap mismatch: $startVal vs $endVal", abs(startVal - endVal) < 1e-4f)
             }
         }
     }
