@@ -1474,7 +1474,7 @@ class JarvisOverlayService : Service() {
     }
 
     private fun colorToHex(argb: Int): String {
-        return String.format("#%08X", argb)
+        return String.format(java.util.Locale.US, "#%08X", argb)
     }
 
     private fun dp(value: Int): Int {
@@ -1725,7 +1725,7 @@ class JarvisOverlayService : Service() {
             val coreR = sphereR * 0.56f
 
             haloShader = RadialGradient(
-                cx, cy, minDim * 0.49f,
+                cx, cy, (minDim * 0.49f).coerceAtLeast(1f),
                 intArrayOf(
                     withAlpha(coreColorArgb, 118),
                     withAlpha(orbitColorArgb, 48),
@@ -1735,7 +1735,7 @@ class JarvisOverlayService : Service() {
                 Shader.TileMode.CLAMP
             )
             sphereShader = RadialGradient(
-                cx, cy, sphereR,
+                cx, cy, sphereR.coerceAtLeast(1f),
                 intArrayOf(
                     withAlpha(coreColorArgb, 75),
                     withAlpha(coreColorArgb, 28),
@@ -1745,7 +1745,7 @@ class JarvisOverlayService : Service() {
                 Shader.TileMode.CLAMP
             )
             coreShader = RadialGradient(
-                cx, cy, coreR,
+                cx, cy, coreR.coerceAtLeast(1f),
                 intArrayOf(
                     Color.WHITE,
                     withAlpha(coreHighlightArgb, 235),

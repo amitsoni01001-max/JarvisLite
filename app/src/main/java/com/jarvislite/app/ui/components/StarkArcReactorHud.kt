@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvislite.app.model.JarvisCoreColorConfig
 import com.jarvislite.app.model.JarvisVisualPhase
+import com.jarvislite.app.model.computeSafeStardustTwinkle
 import com.jarvislite.app.ui.theme.StarkArcBlue
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkBorderCyan
@@ -279,6 +280,7 @@ fun StarkGiantArcReactor(
             val cy = size.height * 0.5f
             val center = Offset(cx, cy)
             val minDim = size.minDimension
+            if (minDim <= 1f) return@Canvas
             val sphereR = minDim * 0.305f
             val innerR = sphereR * 0.375f
             val rotXRad = 0.28f + sin(rotYRad * 0.5f) * 0.14f
@@ -323,9 +325,9 @@ fun StarkGiantArcReactor(
                         Color.Transparent
                     ),
                     center = center,
-                    radius = minDim * 0.50f
+                    radius = (minDim * 0.50f).coerceAtLeast(1f)
                 ),
-                radius = minDim * 0.50f,
+                radius = (minDim * 0.50f).coerceAtLeast(1f),
                 center = center
             )
 
@@ -355,9 +357,9 @@ fun StarkGiantArcReactor(
                         Color.Transparent
                     ),
                     center = center,
-                    radius = sphereR * 1.04f
+                    radius = (sphereR * 1.04f).coerceAtLeast(1f)
                 ),
-                radius = sphereR * 1.04f,
+                radius = (sphereR * 1.04f).coerceAtLeast(1f),
                 center = center
             )
             // Outer atmospheric rim bloom
@@ -409,12 +411,12 @@ fun StarkGiantArcReactor(
                 val depthFactor = ((z + 1f) * 0.5f).coerceIn(0f, 1f)
                 val pt = Offset(projBuffers.ox[i], projBuffers.oy[i])
                 drawCircle(
-                    color = coreColor.copy(alpha = 0.16f + depthFactor * 0.20f),
+                    color = coreColor.copy(alpha = (0.16f + depthFactor * 0.20f).coerceIn(0f, 1f)),
                     radius = (2.2f + depthFactor * 2.0f).dp.toPx(),
                     center = pt
                 )
                 drawCircle(
-                    color = coreHighlight.copy(alpha = 0.30f + depthFactor * 0.25f),
+                    color = coreHighlight.copy(alpha = (0.30f + depthFactor * 0.25f).coerceIn(0f, 1f)),
                     radius = (0.8f + depthFactor * 0.7f).dp.toPx(),
                     center = pt
                 )
@@ -425,9 +427,9 @@ fun StarkGiantArcReactor(
                 val y2 = dust.y * cosX - z1 * sinX
                 val z2 = dust.y * sinX + z1 * cosX
                 if (z2 >= 0f) continue
-                val twinkle = 0.45f + 0.55f * sin(synapseWave * PI.toFloat() * 2f + dust.phase)
+                val twinkle = computeSafeStardustTwinkle(synapseWave, dust.phase)
                 drawCircle(
-                    color = coreHighlight.copy(alpha = 0.18f * twinkle),
+                    color = coreHighlight.copy(alpha = (0.18f * twinkle).coerceIn(0f, 1f)),
                     radius = dust.sizeDp.dp.toPx(),
                     center = Offset(cx + x1 * sphereR, cy + y2 * sphereR)
                 )
@@ -443,9 +445,9 @@ fun StarkGiantArcReactor(
                         Color.Transparent
                     ),
                     center = center,
-                    radius = innerR * 1.15f
+                    radius = (innerR * 1.15f).coerceAtLeast(1f)
                 ),
-                radius = innerR * 1.15f,
+                radius = (innerR * 1.15f).coerceAtLeast(1f),
                 center = center
             )
             drawCircle(
@@ -471,7 +473,7 @@ fun StarkGiantArcReactor(
                     val p = ((synapseWave + rIdx * 0.5f) % 1f)
                     val ripR = innerR * 0.7f + p * (sphereR * 0.92f + rmsAnim * sphereR * 0.28f)
                     drawCircle(
-                        color = coreHighlight.copy(alpha = (1f - p) * (0.48f + rmsAnim * 0.28f)),
+                        color = coreHighlight.copy(alpha = ((1f - p) * (0.48f + rmsAnim * 0.28f)).coerceIn(0f, 1f)),
                         radius = ripR,
                         center = center,
                         style = Stroke(width = 1.8.dp.toPx())
@@ -507,9 +509,9 @@ fun StarkGiantArcReactor(
                         Color.Transparent
                     ),
                     center = center,
-                    radius = coreR * 2.4f
+                    radius = (coreR * 2.4f).coerceAtLeast(1f)
                 ),
-                radius = coreR * 2.4f,
+                radius = (coreR * 2.4f).coerceAtLeast(1f),
                 center = center
             )
             drawCircle(
@@ -542,7 +544,7 @@ fun StarkGiantArcReactor(
                     y1 = projBuffers.oy[edge.a],
                     x2 = projBuffers.ox[edge.b],
                     y2 = projBuffers.oy[edge.b],
-                    color = coreColor.copy(alpha = baseAlpha * 0.42f + waveHit * 0.35f),
+                    color = coreColor.copy(alpha = (baseAlpha * 0.42f + waveHit * 0.35f).coerceIn(0f, 1f)),
                     strokeWidth = (2.8f + waveHit * 2.0f).dp.toPx(),
                     bowFactor = 0.11f,
                     path = reusablePath
@@ -555,7 +557,7 @@ fun StarkGiantArcReactor(
                     y1 = projBuffers.oy[edge.a],
                     x2 = projBuffers.ox[edge.b],
                     y2 = projBuffers.oy[edge.b],
-                    color = if (waveHit > 0.25f) Color.White.copy(alpha = 0.6f + waveHit * 0.38f) else coreHighlight.copy(alpha = baseAlpha),
+                    color = if (waveHit > 0.25f) Color.White.copy(alpha = (0.6f + waveHit * 0.38f).coerceIn(0f, 1f)) else coreHighlight.copy(alpha = baseAlpha.coerceIn(0f, 1f)),
                     strokeWidth = (1.05f + waveHit * 0.65f).dp.toPx(),
                     bowFactor = 0.11f,
                     path = reusablePath
@@ -575,9 +577,9 @@ fun StarkGiantArcReactor(
                             Color.Transparent
                         ),
                         center = pt,
-                        radius = nodeGlowR
+                        radius = nodeGlowR.coerceAtLeast(1f)
                     ),
-                    radius = nodeGlowR,
+                    radius = nodeGlowR.coerceAtLeast(1f),
                     center = pt
                 )
                 drawCircle(
@@ -599,9 +601,9 @@ fun StarkGiantArcReactor(
                 val y2 = dust.y * cosX - z1 * sinX
                 val z2 = dust.y * sinX + z1 * cosX
                 if (z2 < 0f) continue
-                val twinkle = 0.45f + 0.55f * sin(synapseWave * PI.toFloat() * 2f + dust.phase)
+                val twinkle = computeSafeStardustTwinkle(synapseWave, dust.phase)
                 drawCircle(
-                    color = Color.White.copy(alpha = (0.30f + z2 * 0.45f) * twinkle),
+                    color = Color.White.copy(alpha = ((0.30f + z2 * 0.45f) * twinkle).coerceIn(0f, 1f)),
                     radius = (dust.sizeDp * (0.9f + z2 * 0.45f)).dp.toPx(),
                     center = Offset(cx + x1 * sphereR, cy + y2 * sphereR)
                 )
@@ -833,13 +835,13 @@ private fun DrawScope.drawAtomicOrbitHalf(
         // Soft orbital bloom
         drawPath(
             path = path,
-            color = orbitColor.copy(alpha = (if (isOuterTrack) 0.34f else 0.20f) * depthAlpha),
+            color = orbitColor.copy(alpha = ((if (isOuterTrack) 0.34f else 0.20f) * depthAlpha).coerceIn(0f, 1f)),
             style = Stroke(width = (if (isOuterTrack) 5.2f else 3.0f).dp.toPx(), cap = StrokeCap.Round)
         )
         // Vivid main orbital ring
         drawPath(
             path = path,
-            color = orbitColor.copy(alpha = (if (isOuterTrack) 0.92f else 0.62f) * depthAlpha),
+            color = orbitColor.copy(alpha = ((if (isOuterTrack) 0.92f else 0.62f) * depthAlpha).coerceIn(0f, 1f)),
             style = Stroke(width = (if (isOuterTrack) 1.75f else 0.95f).dp.toPx(), cap = StrokeCap.Round)
         )
         // Razor-thin luminous highlight filament on front half
@@ -875,9 +877,9 @@ private fun DrawScope.drawAtomicOrbitHalf(
                         Color.Transparent
                     ),
                     center = bCenter,
-                    radius = glowR
+                    radius = glowR.coerceAtLeast(1f)
                 ),
-                radius = glowR,
+                radius = glowR.coerceAtLeast(1f),
                 center = bCenter
             )
             drawCircle(
@@ -946,6 +948,7 @@ fun MiniTriangleArcReactor(
         val cy = size.height * 0.5f
         val center = Offset(cx, cy)
         val minDim = size.minDimension
+        if (minDim <= 1f) return@Canvas
         val outerR = minDim * 0.44f
         val coilR = minDim * 0.34f
         val triR = minDim * 0.28f
@@ -958,9 +961,9 @@ fun MiniTriangleArcReactor(
                     Color.Transparent
                 ),
                 center = center,
-                radius = minDim * 0.50f
+                radius = (minDim * 0.50f).coerceAtLeast(1f)
             ),
-            radius = minDim * 0.50f,
+            radius = (minDim * 0.50f).coerceAtLeast(1f),
             center = center
         )
 
@@ -1071,7 +1074,7 @@ fun MiniUserRadarCanvas(
         if (isListening) {
             val pr = rMax * (0.28f + sweep * (0.72f + voiceRmsLevel * 0.15f)).coerceAtMost(1.05f)
             drawCircle(
-                color = StarkEmerald.copy(alpha = (1f - sweep) * 0.65f),
+                color = StarkEmerald.copy(alpha = ((1f - sweep) * 0.65f).coerceIn(0f, 1f)),
                 radius = pr,
                 center = center,
                 style = Stroke(width = 1.4.dp.toPx())

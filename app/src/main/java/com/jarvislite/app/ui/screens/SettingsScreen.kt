@@ -167,7 +167,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.4",
+                        text = "Settings · v9.4.1",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )

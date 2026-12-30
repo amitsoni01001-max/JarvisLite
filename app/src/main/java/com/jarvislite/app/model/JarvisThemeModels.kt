@@ -322,3 +322,12 @@ data class JarvisCoreColorConfig(
         }
     }
 }
+
+/**
+ * Computes a smooth twinkling multiplier strictly in [0.45, 1.0] so Compose Color.copy(alpha = ...)
+ * can never receive a negative value on any frame or dust phase.
+ */
+fun computeSafeStardustTwinkle(synapseWave: Float, dustPhase: Float): Float {
+    val wave01 = kotlin.math.sin(synapseWave * kotlin.math.PI.toFloat() * 2f + dustPhase) * 0.5f + 0.5f
+    return (0.45f + 0.55f * wave01).coerceIn(0.15f, 1f)
+}

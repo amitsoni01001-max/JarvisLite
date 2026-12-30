@@ -175,4 +175,21 @@ class V94CoreVisualsTest {
         val empty = JarvisCoreColorConfig.deserialize(null)
         assertEquals(JarvisColorPreset.CLASSIC_HOLOGRAM, empty.preset)
     }
+
+    @Test
+    fun stardustTwinkleNeverProducesNegativeOrOutOfRangeAlpha() {
+        val pi2 = kotlin.math.PI.toFloat() * 2f
+        for (i in 0 until 72) {
+            val phase = (i * 0.63f) % pi2
+            for (step in 0..100) {
+                val wave = step / 100f
+                val twinkle = com.jarvislite.app.model.computeSafeStardustTwinkle(wave, phase)
+                assertTrue("Twinkle out of range: $twinkle (i=$i, wave=$wave)", twinkle in 0.44f..1.0f)
+                val backAlpha = 0.18f * twinkle
+                assertTrue("Back stardust alpha invalid: $backAlpha", backAlpha in 0f..1f)
+                val frontAlpha = (0.30f + 1.0f * 0.45f) * twinkle
+                assertTrue("Front stardust alpha invalid: $frontAlpha", frontAlpha in 0f..1f)
+            }
+        }
+    }
 }

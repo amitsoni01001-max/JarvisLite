@@ -592,7 +592,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.4 (3D Holographic Neural Core + 8 Phase Colors + Core Color Studio + Operating Manual) ready | Model=${prefs.getModelName()} | Core=${prefs.getCoreColorConfig().preset.displayName} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.4.1 (3D Holographic Neural Core + Launch Crash Fix + 8 Phase Colors + Color Studio) ready | Model=${prefs.getModelName()} | Core=${prefs.getCoreColorConfig().preset.displayName} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         observeScreenRecordState()

@@ -40,37 +40,42 @@ class TextToSpeechManager(
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                isReady = true
-                val engine = tts
-                engine?.setSpeechRate(0.96f)
-                engine?.setPitch(1.0f)
-                if (engine != null) {
-                    bestHindiVoice = selectBestVoice(engine, Locale("hi", "IN"))
-                    bestEnglishVoice = selectBestVoice(engine, Locale("en", "IN"))
+                runCatching {
+                    isReady = true
+                    val engine = tts
+                    engine?.setSpeechRate(0.96f)
+                    engine?.setPitch(1.0f)
+                    if (engine != null) {
+                        bestHindiVoice = selectBestVoice(engine, Locale("hi", "IN"))
+                        bestEnglishVoice = selectBestVoice(engine, Locale("en", "IN"))
+                    }
+                    engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            val id = utteranceId.orEmpty()
+                            mainHandler.post { onUtteranceStart?.invoke(id) }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            val id = utteranceId.orEmpty()
+                            mainHandler.post { onUtteranceDone?.invoke(id) }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            val id = utteranceId.orEmpty()
+                            mainHandler.post { onUtteranceDone?.invoke(id) }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            val id = utteranceId.orEmpty()
+                            mainHandler.post { onUtteranceDone?.invoke(id) }
+                        }
+                    })
+                    onStatus("TextToSpeech ready (hi-IN=${bestHindiVoice != null}, en-IN=${bestEnglishVoice != null}).")
+                }.onFailure { err ->
+                    isReady = false
+                    onStatus("TextToSpeech init warning: ${err.message ?: err.javaClass.simpleName}")
                 }
-                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        val id = utteranceId.orEmpty()
-                        mainHandler.post { onUtteranceStart?.invoke(id) }
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        val id = utteranceId.orEmpty()
-                        mainHandler.post { onUtteranceDone?.invoke(id) }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        val id = utteranceId.orEmpty()
-                        mainHandler.post { onUtteranceDone?.invoke(id) }
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        val id = utteranceId.orEmpty()
-                        mainHandler.post { onUtteranceDone?.invoke(id) }
-                    }
-                })
-                onStatus("TextToSpeech ready (hi-IN=${bestHindiVoice != null}, en-IN=${bestEnglishVoice != null}).")
             } else {
                 isReady = false
                 onStatus("TextToSpeech initialization failed (status=$status).")
