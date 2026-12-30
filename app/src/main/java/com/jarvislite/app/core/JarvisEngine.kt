@@ -19,6 +19,7 @@ import com.jarvislite.app.ai.CommandPatternLearner
 import com.jarvislite.app.ai.CustomInstructionFormatter
 import com.jarvislite.app.ai.GeminiApiClient
 import com.jarvislite.app.ai.GeminiCallResult
+import com.jarvislite.app.ai.JarvisOperatingManual
 import com.jarvislite.app.ai.LocalCommandParser
 import com.jarvislite.app.ai.MultiStepCommandParser
 import com.jarvislite.app.ai.ShortReplyFormatter
@@ -106,6 +107,7 @@ data class AssistantUiState(
     val lastScreenElementCount: Int = 0,
     val foregroundPackage: String? = null,
     val sensitiveAppActive: Boolean = false,
+    val activePaymentSiteLabel: String? = null,
     val apiKeyConfigured: Boolean = false,
     val savedApiKey: String = "",
     val modelName: String = SecurePrefsManager.DEFAULT_MODEL,
@@ -120,6 +122,8 @@ data class AssistantUiState(
     val savedNotesCount: Int = 0,
     val customInstructions: List<CustomInstructionItem> = emptyList(),
     val customInstructionsEnabled: Boolean = true,
+    val operatingManualEnabled: Boolean = true,
+    val operatingManualCustomText: String = "",
     val voiceLockEnabled: Boolean = false,
     val voiceLockSensitivity: VoiceLockSensitivity = VoiceLockSensitivity.BALANCED,
     val voiceProfiles: List<VoiceProfile> = emptyList(),
@@ -170,10 +174,10 @@ data class AssistantUiState(
  * App-scoped singleton engine shared by AssistantViewModel (in-app UI) and
  * JarvisOverlayService (floating Jarvis HUD over other apps).
  *
- * v9.2 (Patient Long-Speech + Multi-Step Queue + Hey Jarvis + Fuzzy Tap/Type + Auto-Listen Overhaul):
- * - Continuous hands-free Auto-Listen with zero 5-try cutoff, banking-shield pause/resume, and error recovery.
- * - Optional always-ready "Jarvis" wake-word standby, toggleable Cancel button, and ultra-short outcomes.
- * - Ordered multi-step execution queue with per-step SafetyPolicy checks and confirmation pause/resume.
+ * v9.3 (12-Step Queue + Stronger Hey Jarvis + Operating Manual + Payment-Site Shield + Natural Voice):
+ * - Actionable toggleable Jarvis Operating Manual with full non-financial control and Money/Payment site ban.
+ * - Up to 12 ordered steps with post-app-launch retry, stronger saved-rule enforcement, and natural Hindi/English TTS.
+ * - Continuous hands-free Auto-Listen with banking/payment-site shield pause/resume and error recovery.
  */
 class JarvisEngine private constructor(context: Context) {
 
@@ -205,9 +209,9 @@ class JarvisEngine private constructor(context: Context) {
                 ExecutionResult.Success(
                     message = "Live Screen Cast turned ${if (desired) "ON" else "OFF"}.",
                     spokenOverride = if (desired) {
-                        "Live Screen Cast active, sir. Ab aap kisi bhi app par tap karke command dein."
+                        "स्क्रीन कास्ट चालू हो गया। अब आप किसी भी ऐप पर बोलकर काम करा सकते हैं।"
                     } else {
-                        "Live Screen Cast band kar diya, sir."
+                        "स्क्रीन कास्ट बंद कर दिया।"
                     }
                 )
             } else {
@@ -249,6 +253,9 @@ class JarvisEngine private constructor(context: Context) {
     private var totalStepsInCurrentPlan: Int = 0
     private var activeQueueUserCommand: String = ""
     private var pendingConfirmationFromQueue: Boolean = false
+    private var previousQueuedStepAction: ActionType? = null
+    private var activeQueueFromGemini: Boolean = false
+    private var activeQueueGeminiReply: String = ""
 
     @Volatile
     private var wakeWordFallbackToDirectAudio: Boolean = false
@@ -312,6 +319,8 @@ class JarvisEngine private constructor(context: Context) {
                 savedNotesCount = prefs.getSavedNotes().size,
                 customInstructions = prefs.getCustomInstructions(),
                 customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
+                operatingManualEnabled = prefs.isOperatingManualEnabled(),
+                operatingManualCustomText = prefs.getOperatingManualCustomText(),
                 voiceLockEnabled = prefs.isVoiceLockEnabled(),
                 voiceLockSensitivity = VoiceLockSensitivity.fromId(prefs.getVoiceLockSensitivity()),
                 voiceProfiles = prefs.getVoiceProfiles(),
@@ -355,6 +364,7 @@ class JarvisEngine private constructor(context: Context) {
         appendLog(LogLevel.TTS, statusMessage)
     }.apply {
         isMuted = prefs.isMuted()
+        preferredLocaleTag = prefs.getSpeechLocale()
         onUtteranceStart = { _ ->
             _state.update { it.copy(isSpeaking = true) }
         }
@@ -574,7 +584,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.2 (Patient Speech + Multi-Step Queue + Hey Jarvis + Fuzzy Tap/Type + Continuous Auto-Listen) ready | Model=${prefs.getModelName()} | Pause=${prefs.getSpeechPauseMode()} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.3 (12-Step Queue + Operating Manual + Payment-Site Shield + Stronger Hey Jarvis + Natural Voice) ready | Model=${prefs.getModelName()} | Manual=${if (prefs.isOperatingManualEnabled()) "ON" else "OFF"} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         observeScreenRecordState()
@@ -598,6 +608,11 @@ class JarvisEngine private constructor(context: Context) {
             }
         }
         scope.launch {
+            MyControlAccessibilityService.activePaymentSiteLabel.collect { siteLabel ->
+                _state.update { it.copy(activePaymentSiteLabel = siteLabel) }
+            }
+        }
+        scope.launch {
             MyControlAccessibilityService.isSensitiveAppActive.collect { active ->
                 val wasActive = _state.value.sensitiveAppActive
                 _state.update { s ->
@@ -614,11 +629,12 @@ class JarvisEngine private constructor(context: Context) {
                         directAudioRecorder.cancel()
                         speechManager.cancel()
                     }
-                    appendLog(LogLevel.SAFETY, "Banking/UPI shield active — paused Auto-Listen / Wake-Word temporarily.")
+                    val shieldName = MyControlAccessibilityService.activePaymentSiteLabel.value ?: "banking/UPI app"
+                    appendLog(LogLevel.SAFETY, "Money Shield active ($shieldName) — paused Auto-Listen / Wake-Word temporarily.")
                 } else if (!active && wasActive) {
                     val cur = _state.value
                     if (cur.handsFreeMode || cur.wakeWordAlwaysOn) {
-                        appendLog(LogLevel.INFO, "Left banking/UPI app — resuming Auto-Listen / Wake-Word.")
+                        appendLog(LogLevel.INFO, "Left banking/payment screen — resuming Auto-Listen / Wake-Word.")
                         resumeStandbyOrAutoListen(800L)
                     }
                 }
@@ -813,10 +829,11 @@ class JarvisEngine private constructor(context: Context) {
         }
 
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
-        if (SensitiveAppBlocklist.isBlockedPackage(fgPkg)) {
-            val label = SensitiveAppBlocklist.describeBlockedPackage(fgPkg)
+        val activeSiteLabel = MyControlAccessibilityService.activePaymentSiteLabel.value
+        if (SensitiveAppBlocklist.isBlockedPackage(fgPkg) || !activeSiteLabel.isNullOrBlank()) {
+            val label = activeSiteLabel ?: SensitiveAppBlocklist.describeBlockedPackage(fgPkg)
             return ExecutionResult.Blocked(
-                "Blocked for your safety: $label is on the Sensitive App Blocklist. Screen recording is disabled."
+                "Blocked for your safety: $label is protected. Screen recording is disabled on banking apps and payment sites."
             )
         }
 
@@ -1021,6 +1038,10 @@ class JarvisEngine private constructor(context: Context) {
                 showCancelCommandButton = prefs.isShowCancelCommandButton(),
                 speechPauseMode = SpeechPauseMode.fromId(prefs.getSpeechPauseMode()),
                 wakeWordAlwaysOn = prefs.isWakeWordAlwaysOn(),
+                customInstructions = prefs.getCustomInstructions(),
+                customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
+                operatingManualEnabled = prefs.isOperatingManualEnabled(),
+                operatingManualCustomText = prefs.getOperatingManualCustomText(),
                 isMuted = prefs.isMuted(),
                 voiceCaptureMode = mode,
                 activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
@@ -1043,6 +1064,7 @@ class JarvisEngine private constructor(context: Context) {
 
     fun onLocaleChange(locale: SpeechLocaleOption) {
         prefs.setSpeechLocale(locale.tag)
+        ttsManager.preferredLocaleTag = locale.tag
         _state.update { it.copy(selectedLocale = locale) }
         appendLog(LogLevel.INFO, "Speech locale switched to ${locale.label}")
     }
@@ -1204,7 +1226,7 @@ class JarvisEngine private constructor(context: Context) {
         if (!isAutoRetry) {
             requestRecordingAudioFocus()
         }
-        acquireShortWakeLock(35_000L)
+        acquireShortWakeLock(45_000L)
 
         _state.update {
             it.copy(
@@ -1279,10 +1301,11 @@ class JarvisEngine private constructor(context: Context) {
             )
         } else {
             directAudioRecorder.cancel()
+            val silenceMs = _state.value.speechPauseMode.silenceMs
             if (!currentListenWasAutoRetry || consecutiveEmptyAutoListenCount == 0) {
-                appendLog(LogLevel.SPEECH, "Started Android SpeechRecognizer (${_state.value.selectedLocale.tag}).")
+                appendLog(LogLevel.SPEECH, "Started Android SpeechRecognizer (${_state.value.selectedLocale.tag}, silence=${silenceMs}ms).")
             }
-            speechManager.startListening(_state.value.selectedLocale.tag)
+            speechManager.startListening(_state.value.selectedLocale.tag, silenceMs)
         }
     }
 
@@ -1319,12 +1342,20 @@ class JarvisEngine private constructor(context: Context) {
         consecutiveEmptyAutoListenCount = 0
         consecutiveAutoErrorCount = 0
         val hasVoiceLock = _state.value.voiceLockEnabled && _state.value.voiceProfiles.any { it.enabled }
-        playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, 45, 45)
+        playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, 55, 50)
         appendLog(LogLevel.SPEECH, "Wake word 'Jarvis' detected: \"$fullTranscript\"")
         if (!hasVoiceLock && commandAfterWake.isNotBlank() && !isPartial) {
             handleTranscript(commandAfterWake, "wake-word")
         } else {
             startVoiceListening(isAutoRetry = false)
+            if (commandAfterWake.isBlank()) {
+                val cue = if (_state.value.selectedLocale == SpeechLocaleOption.HINGLISH) {
+                    "Haan bolein... sun raha hoon"
+                } else {
+                    "Yes, listening..."
+                }
+                _state.update { it.copy(partialTranscript = cue) }
+            }
         }
     }
 
@@ -1348,7 +1379,7 @@ class JarvisEngine private constructor(context: Context) {
                     )
                 )
             }
-            speechManager.startListening(_state.value.selectedLocale.tag)
+            speechManager.startListening(_state.value.selectedLocale.tag, _state.value.speechPauseMode.silenceMs)
         } else {
             abandonAudioFocus()
             releaseWakeLock()
@@ -1395,6 +1426,21 @@ class JarvisEngine private constructor(context: Context) {
         )
     }
 
+    private fun activeCustomInstructionsReminder(): String {
+        return CustomInstructionFormatter.formatTurnReminder(
+            instructions = _state.value.customInstructions,
+            enabled = _state.value.customInstructionsEnabled
+        )
+    }
+
+    private fun activeOperatingManualBlock(): String {
+        return JarvisOperatingManual.buildPromptBlock(
+            enabled = _state.value.operatingManualEnabled,
+            customNotes = _state.value.operatingManualCustomText,
+            localeTag = _state.value.selectedLocale.tag
+        )
+    }
+
     private fun activeLearnedPatternsBlock(): String {
         return CommandPatternLearner.formatForPrompt(
             patterns = _state.value.learnedPatterns,
@@ -1402,12 +1448,20 @@ class JarvisEngine private constructor(context: Context) {
         )
     }
 
-    private fun applyPreferredAddress(reply: String): String {
-        val name = CustomInstructionFormatter.extractPreferredAddressName(
+    private fun activePreferredAddress(): String? {
+        return CustomInstructionFormatter.extractPreferredAddressName(
             instructions = _state.value.customInstructions,
             enabled = _state.value.customInstructionsEnabled
-        ) ?: return reply
-        return reply.replace(Regex("\\bsir\\b", RegexOption.IGNORE_CASE), name)
+        )
+    }
+
+    private fun activePreferredLanguage() = CustomInstructionFormatter.extractPreferredLanguage(
+        instructions = _state.value.customInstructions,
+        enabled = _state.value.customInstructionsEnabled
+    )
+
+    private fun applyPreferredAddress(reply: String): String {
+        return ShortReplyFormatter.applyNaturalAddress(reply, activePreferredAddress())
     }
 
     private fun shouldRejectForMissingWakeWord(transcript: String): Boolean {
@@ -1436,6 +1490,8 @@ class JarvisEngine private constructor(context: Context) {
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
         val history = _state.value.chatHistory
         val customRulesBlock = activeCustomInstructionsBlock()
+        val customRulesReminder = activeCustomInstructionsReminder()
+        val operatingManualBlock = activeOperatingManualBlock()
         val learnedBlock = activeLearnedPatternsBlock()
 
         if (apiKey.isEmpty()) {
@@ -1455,11 +1511,12 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
-        acquireShortWakeLock(35_000L)
+        acquireShortWakeLock(45_000L)
         val kb = (wavBytes.size / 1024).coerceAtLeast(1)
         val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
+        val manualTag = if (operatingManualBlock.isNotBlank()) " [Manual]" else ""
         val patTag = if (learnedBlock.isNotBlank()) " [Patterns]" else ""
-        appendLog(LogLevel.API, "POST audio/wav (${kb}KB, ${durationMs}ms) -> $model$rulesTag$patTag")
+        appendLog(LogLevel.API, "POST audio/wav (${kb}KB, ${durationMs}ms) -> $model$rulesTag$manualTag$patTag")
         _state.update { s ->
             s.copy(
                 isProcessing = true,
@@ -1486,7 +1543,9 @@ class JarvisEngine private constructor(context: Context) {
                     recentHistory = history,
                     screenSnapshot = screenSnapshot,
                     customInstructionsBlock = customRulesBlock,
-                    learnedPatternsBlock = learnedBlock
+                    learnedPatternsBlock = learnedBlock,
+                    operatingManualBlock = operatingManualBlock,
+                    customInstructionsReminder = customRulesReminder
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -1527,6 +1586,7 @@ class JarvisEngine private constructor(context: Context) {
                 is GeminiCallResult.Success -> {
                     applyModelOutcome(result.usedModel, result.autoMigratedFrom, result.fallbackReason)
                     var action = result.action
+                    var replyFromGemini = true
 
                     // Filter silence / fan-noise-only audio without polluting chat with "(Voice command)".
                     if (action.transcript.isBlank() &&
@@ -1592,6 +1652,7 @@ class JarvisEngine private constructor(context: Context) {
                                 transcript = rawTranscript,
                                 isLowConfidence = action.isLowConfidence
                             )
+                            replyFromGemini = false
                         }
                     }
 
@@ -1618,6 +1679,7 @@ class JarvisEngine private constructor(context: Context) {
                                 spokenReply = applyPreferredAddress(patAction.spokenReply),
                                 isLowConfidence = false
                             )
+                            replyFromGemini = false
                         }
                     }
 
@@ -1654,6 +1716,7 @@ class JarvisEngine private constructor(context: Context) {
                                 spokenReply = applyPreferredAddress(localMatch.spokenReply),
                                 isLowConfidence = action.isLowConfidence
                             )
+                            replyFromGemini = false
                         }
                     }
 
@@ -1676,7 +1739,7 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    dispatchActionOrQueue(heardText, action)
+                    dispatchActionOrQueue(heardText, action, fromGemini = replyFromGemini)
                 }
             }
         }
@@ -1778,6 +1841,8 @@ class JarvisEngine private constructor(context: Context) {
 
         val apiKey = prefs.getApiKey()
         val customRulesBlock = activeCustomInstructionsBlock()
+        val customRulesReminder = activeCustomInstructionsReminder()
+        val operatingManualBlock = activeOperatingManualBlock()
         val learnedBlock = activeLearnedPatternsBlock()
         val cleanCmd = if (VoiceprintEngine.containsWakeWord(command)) {
             VoiceprintEngine.extractCommandAfterWakeWord(command).ifBlank { command }
@@ -1810,7 +1875,7 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    dispatchActionOrQueue(cleanCmd, multiAction)
+                    dispatchActionOrQueue(cleanCmd, multiAction, fromGemini = false)
                     return
                 }
             }
@@ -1850,7 +1915,7 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    dispatchActionOrQueue(cleanCmd, patternAction, allowVisionRetry = true)
+                    dispatchActionOrQueue(cleanCmd, patternAction, allowVisionRetry = true, fromGemini = false)
                     return
                 }
             }
@@ -1881,12 +1946,12 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                dispatchActionOrQueue(cleanCmd, localAction, allowVisionRetry = true)
+                dispatchActionOrQueue(cleanCmd, localAction, allowVisionRetry = true, fromGemini = false)
                 return
             }
         }
 
-        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + smart Screen Cast Vision + Multi-Step + Custom Rules)
+        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + smart Screen Cast Vision + 12-Step + Operating Manual + Custom Rules)
         val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
@@ -1910,7 +1975,7 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                dispatchActionOrQueue(cleanCmd, fallback)
+                dispatchActionOrQueue(cleanCmd, fallback, fromGemini = false)
                 return
             }
 
@@ -1932,7 +1997,7 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
-        acquireShortWakeLock(30_000L)
+        acquireShortWakeLock(35_000L)
         _state.update { s ->
             s.copy(
                 isProcessing = true,
@@ -1944,9 +2009,10 @@ class JarvisEngine private constructor(context: Context) {
         }
         val shouldCaptureVision = !allowLocalFastPath || CommandPatternLearner.needsScreenVision(cleanCmd)
         val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
+        val manualTag = if (operatingManualBlock.isNotBlank()) " [Manual]" else ""
         val patTag = if (learnedBlock.isNotBlank()) " [Patterns]" else ""
         val visionTag = if (_state.value.screenCastEnabled && !shouldCaptureVision) " [Vision Skipped]" else ""
-        appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)$rulesTag$patTag$visionTag")
+        appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)$rulesTag$manualTag$patTag$visionTag")
 
         activeCommandJob = scope.launch {
             val screenSnapshot = if (shouldCaptureVision) {
@@ -1964,7 +2030,9 @@ class JarvisEngine private constructor(context: Context) {
                     recentHistory = history,
                     screenSnapshot = screenSnapshot,
                     customInstructionsBlock = customRulesBlock,
-                    learnedPatternsBlock = learnedBlock
+                    learnedPatternsBlock = learnedBlock,
+                    operatingManualBlock = operatingManualBlock,
+                    customInstructionsReminder = customRulesReminder
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -1986,7 +2054,7 @@ class JarvisEngine private constructor(context: Context) {
                                 )
                             )
                         }
-                        dispatchActionOrQueue(cleanCmd, offlineFallback)
+                        dispatchActionOrQueue(cleanCmd, offlineFallback, fromGemini = false)
                         return@launch
                     }
 
@@ -2037,7 +2105,7 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    dispatchActionOrQueue(cleanCmd, action)
+                    dispatchActionOrQueue(cleanCmd, action, fromGemini = true)
                 }
             }
         }
@@ -2066,17 +2134,20 @@ class JarvisEngine private constructor(context: Context) {
     private fun dispatchActionOrQueue(
         userCommand: String,
         action: AssistantAction,
-        allowVisionRetry: Boolean = false
+        allowVisionRetry: Boolean = false,
+        fromGemini: Boolean = false
     ) {
         if (action.steps.size >= 2) {
             clearStepQueue()
             pendingStepQueue.addAll(action.steps.take(MultiStepCommandParser.MAX_STEPS))
             totalStepsInCurrentPlan = pendingStepQueue.size
             activeQueueUserCommand = userCommand
+            activeQueueFromGemini = fromGemini
+            activeQueueGeminiReply = if (fromGemini) action.spokenReply else ""
             appendLog(LogLevel.INFO, "Starting ${totalStepsInCurrentPlan}-step sequence.")
             runNextQueuedStep()
         } else {
-            evaluateAndDispatch(userCommand, action, allowVisionRetry = allowVisionRetry)
+            evaluateAndDispatch(userCommand, action, allowVisionRetry = allowVisionRetry, fromGemini = fromGemini)
         }
     }
 
@@ -2088,6 +2159,9 @@ class JarvisEngine private constructor(context: Context) {
         totalStepsInCurrentPlan = 0
         activeQueueUserCommand = ""
         pendingConfirmationFromQueue = false
+        previousQueuedStepAction = null
+        activeQueueFromGemini = false
+        activeQueueGeminiReply = ""
         _state.update {
             it.copy(
                 activeStepIndex = 0,
@@ -2103,12 +2177,29 @@ class JarvisEngine private constructor(context: Context) {
             releaseWakeLock()
             return
         }
+        val isHindiUi = _state.value.selectedLocale == SpeechLocaleOption.HINGLISH
         if (pendingStepQueue.isEmpty()) {
             val doneSteps = completedStepsInQueue.toList()
             val total = totalStepsInCurrentPlan.coerceAtLeast(doneSteps.size)
             val cmdText = activeQueueUserCommand
             val lastType = doneSteps.lastOrNull()?.action ?: ActionType.NONE
-            val summary = applyPreferredAddress(ShortReplyFormatter.formatMultiStepSummary(doneSteps, total))
+            val hasActiveRules = _state.value.customInstructionsEnabled && _state.value.customInstructions.any { it.enabled }
+            val preferredAddr = activePreferredAddress()
+            val preferredLang = activePreferredLanguage()
+            val summary = if (activeQueueFromGemini && hasActiveRules && activeQueueGeminiReply.isNotBlank()) {
+                ShortReplyFormatter.applyNaturalAddress(
+                    ShortReplyFormatter.compress(activeQueueGeminiReply, maxWords = 18, maxChars = 120),
+                    preferredAddr
+                )
+            } else {
+                ShortReplyFormatter.formatNaturalMultiStepSummary(
+                    completedSteps = doneSteps,
+                    totalRequested = total,
+                    localeTag = _state.value.selectedLocale.tag,
+                    preferredAddress = preferredAddr,
+                    preferredLanguage = preferredLang
+                )
+            }
             clearStepQueue()
             val turn = ChatTurn(
                 userText = cmdText,
@@ -2156,6 +2247,7 @@ class JarvisEngine private constructor(context: Context) {
         )
 
         val currentFg = MyControlAccessibilityService.foregroundPackage.value
+        val activePaymentSite = MyControlAccessibilityService.activePaymentSiteLabel.value
         val targetElementLabel = if (stepAction.action == ActionType.SCREEN_ACTION) {
             val elements = latestScreenSnapshot?.elements ?: MyControlAccessibilityService.getLastCapturedElements()
             ScreenActionTargetParser.findNearestElementLabel(
@@ -2171,17 +2263,20 @@ class JarvisEngine private constructor(context: Context) {
                 foregroundPackage = currentFg,
                 confirmAllActions = prefs.isConfirmAllActionsEnabled(),
                 screenCastEnabled = _state.value.screenCastEnabled,
-                targetElementLabel = targetElementLabel
+                targetElementLabel = targetElementLabel,
+                operatingManualFullControl = _state.value.operatingManualEnabled,
+                blockedPaymentSiteLabel = activePaymentSite
             )
         ) {
             is SafetyDecision.HardBlock -> {
                 clearStepQueue()
                 releaseWakeLock()
                 appendLog(LogLevel.SAFETY, "Step $stepNum HARD BLOCK: ${decision.reason}")
+                val cue = if (isHindiUi) "सुरक्षा के लिए यह काम ब्लॉक किया गया।" else "Blocked for safety."
                 _state.update {
                     it.copy(
                         lastOverlayError = decision.reason,
-                        latestAssistantReply = "Blocked.",
+                        latestAssistantReply = cue,
                         latestReplyId = nextReplyId(),
                         latestActionSummary = "Blocked",
                         pipeline = it.pipeline.copy(
@@ -2190,12 +2285,13 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply("Safety blocked.", autoFollowUp = shouldAutoFollowUpAfterError())
+                speakReply(cue, autoFollowUp = shouldAutoFollowUpAfterError())
             }
             is SafetyDecision.RequireConfirmation -> {
                 releaseWakeLock()
                 pendingConfirmationFromQueue = true
                 appendLog(LogLevel.SAFETY, "Step $stepNum/$totalStepsInCurrentPlan awaiting confirmation: ${decision.reason}")
+                val cue = if (isHindiUi) "स्टेप $stepNum की पुष्टि करें।" else "Confirm step $stepNum."
                 _state.update {
                     it.copy(
                         pendingConfirmation = PendingConfirmation(
@@ -2213,7 +2309,7 @@ class JarvisEngine private constructor(context: Context) {
                     )
                 }
                 if (!_state.value.isMuted) {
-                    speakReply("Confirm step $stepNum.", autoFollowUp = false)
+                    speakReply(cue, autoFollowUp = false)
                 }
             }
             is SafetyDecision.Allow -> {
@@ -2235,7 +2331,7 @@ class JarvisEngine private constructor(context: Context) {
                 releaseWakeLock()
                 return@launch
             }
-            val outcome = if (step.action == ActionType.TAKE_SCREENSHOT) {
+            var outcome = if (step.action == ActionType.TAKE_SCREENSHOT) {
                 withTimeoutOrNull(4500L) {
                     suspendCancellableCoroutine<ExecutionResult> { cont ->
                         MyControlAccessibilityService.captureVoiceScreenshot { res ->
@@ -2246,8 +2342,22 @@ class JarvisEngine private constructor(context: Context) {
             } else {
                 actionExecutor.execute(stepAction)
             }
+            // Retry a failed SCREEN_ACTION once after 850ms if preceded by an app launch or UI action.
+            if (outcome is ExecutionResult.Error &&
+                step.action == ActionType.SCREEN_ACTION &&
+                previousQueuedStepAction != null &&
+                !MyControlAccessibilityService.emergencyStopped.get()
+            ) {
+                appendLog(LogLevel.INFO, "Step $stepNum UI still loading — retrying once after 850ms...")
+                delay(850L)
+                if (!MyControlAccessibilityService.emergencyStopped.get()) {
+                    outcome = actionExecutor.execute(stepAction)
+                }
+            }
+            val isHindiUi = _state.value.selectedLocale == SpeechLocaleOption.HINGLISH
             when (outcome) {
                 is ExecutionResult.Success -> {
+                    previousQueuedStepAction = step.action
                     completedStepsInQueue.add(step)
                     appendLog(LogLevel.EXEC, "Step $stepNum/$totalStepsInCurrentPlan OK ($stepLabel): ${outcome.message}")
                     if (pendingStepQueue.isNotEmpty()) {
@@ -2260,10 +2370,11 @@ class JarvisEngine private constructor(context: Context) {
                     clearStepQueue()
                     releaseWakeLock()
                     appendLog(LogLevel.SAFETY, "Step $stepNum BLOCKED: ${outcome.reason}")
+                    val cue = if (isHindiUi) "स्टेप $stepNum सुरक्षा के लिए रुका।" else "Step $stepNum blocked."
                     _state.update {
                         it.copy(
                             lastOverlayError = outcome.reason,
-                            latestAssistantReply = "Step $stepNum blocked.",
+                            latestAssistantReply = cue,
                             latestReplyId = nextReplyId(),
                             latestActionSummary = "Blocked",
                             pipeline = it.pipeline.copy(
@@ -2272,16 +2383,17 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    speakReply("Step $stepNum blocked.", autoFollowUp = shouldAutoFollowUpAfterError())
+                    speakReply(cue, autoFollowUp = shouldAutoFollowUpAfterError())
                 }
                 is ExecutionResult.Error -> {
                     clearStepQueue()
                     releaseWakeLock()
                     appendLog(LogLevel.ERROR, "Step $stepNum failed: ${outcome.message}")
+                    val cue = if (isHindiUi) "स्टेप $stepNum पूरा नहीं हो पाया।" else "Step $stepNum failed."
                     _state.update {
                         it.copy(
                             lastOverlayError = outcome.message,
-                            latestAssistantReply = "Step $stepNum failed.",
+                            latestAssistantReply = cue,
                             latestReplyId = nextReplyId(),
                             latestActionSummary = "Error",
                             pipeline = it.pipeline.copy(
@@ -2292,7 +2404,7 @@ class JarvisEngine private constructor(context: Context) {
                     }
                     val recover = shouldAutoFollowUpAfterError()
                     postActionAutoDelayMs = 2000L
-                    speakReply("Step $stepNum failed.", autoFollowUp = recover)
+                    speakReply(cue, autoFollowUp = recover)
                 }
             }
         }
@@ -2301,7 +2413,8 @@ class JarvisEngine private constructor(context: Context) {
     private fun evaluateAndDispatch(
         userCommand: String,
         action: AssistantAction,
-        allowVisionRetry: Boolean = false
+        allowVisionRetry: Boolean = false,
+        fromGemini: Boolean = false
     ) {
         if (MyControlAccessibilityService.emergencyStopped.get()) {
             releaseWakeLock()
@@ -2319,7 +2432,9 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
+        val isHindiUi = _state.value.selectedLocale == SpeechLocaleOption.HINGLISH
         val currentFg = MyControlAccessibilityService.foregroundPackage.value
+        val activePaymentSite = MyControlAccessibilityService.activePaymentSiteLabel.value
         val targetElementLabel = if (action.action == ActionType.SCREEN_ACTION) {
             val elements = latestScreenSnapshot?.elements
                 ?: MyControlAccessibilityService.getLastCapturedElements()
@@ -2336,16 +2451,19 @@ class JarvisEngine private constructor(context: Context) {
                 foregroundPackage = currentFg,
                 confirmAllActions = prefs.isConfirmAllActionsEnabled(),
                 screenCastEnabled = _state.value.screenCastEnabled,
-                targetElementLabel = targetElementLabel
+                targetElementLabel = targetElementLabel,
+                operatingManualFullControl = _state.value.operatingManualEnabled,
+                blockedPaymentSiteLabel = activePaymentSite
             )
         ) {
             is SafetyDecision.HardBlock -> {
                 releaseWakeLock()
                 appendLog(LogLevel.SAFETY, "HARD BLOCK: ${decision.reason}")
+                val cue = if (isHindiUi) "सुरक्षा के लिए यह काम ब्लॉक किया गया।" else "Blocked for safety."
                 _state.update {
                     it.copy(
                         lastOverlayError = decision.reason,
-                        latestAssistantReply = "Safety blocked.",
+                        latestAssistantReply = cue,
                         latestReplyId = nextReplyId(),
                         latestActionSummary = "Blocked",
                         pipeline = it.pipeline.copy(
@@ -2354,7 +2472,7 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply("Safety blocked.", autoFollowUp = false)
+                speakReply(cue, autoFollowUp = false)
             }
 
             is SafetyDecision.RequireConfirmation -> {
@@ -2380,15 +2498,20 @@ class JarvisEngine private constructor(context: Context) {
                 }
                 if (!_state.value.isMuted) {
                     val cue = if (action.isLowConfidence) {
-                        "Confirm command."
+                        if (isHindiUi) "कृपया इस काम की पुष्टि करें।" else "Please confirm this command."
                     } else {
-                        "Confirmation required."
+                        if (isHindiUi) "कृपया आगे बढ़ने से पहले पुष्टि करें।" else "Confirmation required."
                     }
                     speakReply(cue, autoFollowUp = false)
                 }
             }
 
-            is SafetyDecision.Allow -> executeActionNow(userCommand, action, allowVisionRetry = allowVisionRetry)
+            is SafetyDecision.Allow -> executeActionNow(
+                userCommand = userCommand,
+                action = action,
+                allowVisionRetry = allowVisionRetry,
+                fromGemini = fromGemini
+            )
         }
     }
 
@@ -2413,7 +2536,7 @@ class JarvisEngine private constructor(context: Context) {
             val stepNum = (totalStepsInCurrentPlan - pendingStepQueue.size).coerceAtLeast(1)
             executeQueuedStepNow(step, pending.action, stepNum, ShortReplyFormatter.summarizeStepLabel(step))
         } else {
-            executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
+            executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false, fromGemini = false)
         }
     }
 
@@ -2447,7 +2570,7 @@ class JarvisEngine private constructor(context: Context) {
             val stepNum = (totalStepsInCurrentPlan - pendingStepQueue.size).coerceAtLeast(1)
             executeQueuedStepNow(step, pending.action, stepNum, ShortReplyFormatter.summarizeStepLabel(step))
         } else {
-            executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
+            executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false, fromGemini = false)
         }
     }
 
@@ -2476,7 +2599,8 @@ class JarvisEngine private constructor(context: Context) {
     private fun executeActionNow(
         userCommand: String,
         action: AssistantAction,
-        allowVisionRetry: Boolean = false
+        allowVisionRetry: Boolean = false,
+        fromGemini: Boolean = false
     ) {
         if (MyControlAccessibilityService.emergencyStopped.get()) {
             releaseWakeLock()
@@ -2505,32 +2629,51 @@ class JarvisEngine private constructor(context: Context) {
                 } ?: ExecutionResult.Error(
                     "Screenshot timed out. Ensure JarvisLite Accessibility Service is active."
                 )
-                handleExecutionOutcome(userCommand, action, outcome, allowVisionRetry = false)
+                handleExecutionOutcome(userCommand, action, outcome, allowVisionRetry = false, fromGemini = fromGemini)
             }
             return
         }
 
         val outcome = actionExecutor.execute(action)
-        handleExecutionOutcome(userCommand, action, outcome, allowVisionRetry = allowVisionRetry)
+        handleExecutionOutcome(userCommand, action, outcome, allowVisionRetry = allowVisionRetry, fromGemini = fromGemini)
     }
 
     private fun handleExecutionOutcome(
         userCommand: String,
         action: AssistantAction,
         outcome: ExecutionResult,
-        allowVisionRetry: Boolean = false
+        allowVisionRetry: Boolean = false,
+        fromGemini: Boolean = false
     ) {
+        val localeTag = _state.value.selectedLocale.tag
+        val preferredAddr = activePreferredAddress()
+        val preferredLang = activePreferredLanguage()
+        val hasActiveRules = _state.value.customInstructionsEnabled && _state.value.customInstructions.any { it.enabled }
+
         when (outcome) {
             is ExecutionResult.Success -> {
                 val rawSpoken = outcome.spokenOverride?.takeIf { it.isNotBlank() } ?: action.spokenReply
-                val conciseSpoken = applyPreferredAddress(
-                    ShortReplyFormatter.formatFinalActionReply(action.action, action.target, rawSpoken)
-                )
+                val naturalSpoken = if (fromGemini && hasActiveRules && action.spokenReply.isNotBlank() && outcome.spokenOverride.isNullOrBlank()) {
+                    // Preserve Gemini's custom-instruction-guided reply instead of overwriting it!
+                    ShortReplyFormatter.applyNaturalAddress(
+                        ShortReplyFormatter.compress(action.spokenReply, maxWords = 18, maxChars = 120),
+                        preferredAddr
+                    )
+                } else {
+                    ShortReplyFormatter.formatNaturalActionReply(
+                        action = action.action,
+                        target = action.target,
+                        fallbackReply = rawSpoken,
+                        localeTag = localeTag,
+                        preferredAddress = preferredAddr,
+                        preferredLanguage = preferredLang
+                    )
+                }
                 appendLog(LogLevel.EXEC, outcome.message)
                 val summary = if (action.action == ActionType.NONE) "Reply" else "${action.rawActionName}: ${action.target}"
                 val turn = ChatTurn(
                     userText = userCommand,
-                    assistantReply = conciseSpoken,
+                    assistantReply = naturalSpoken,
                     actionSummary = summary,
                     timestamp = shortTimeFormatter.format(Date())
                 )
@@ -2541,7 +2684,7 @@ class JarvisEngine private constructor(context: Context) {
                     CommandPatternLearner.recordExecution(
                         existing = _state.value.learnedPatterns,
                         rawPhrase = userCommand,
-                        action = action.copy(spokenReply = conciseSpoken)
+                        action = action.copy(spokenReply = naturalSpoken)
                     ).also { saved ->
                         if (saved != _state.value.learnedPatterns) {
                             prefs.saveLearnedPatterns(saved)
@@ -2553,7 +2696,7 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { s ->
                     s.copy(
                         lastOverlayError = "",
-                        latestAssistantReply = conciseSpoken,
+                        latestAssistantReply = naturalSpoken,
                         latestReplyId = nextReplyId(),
                         latestActionSummary = outcome.message,
                         chatHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY),
@@ -2567,16 +2710,17 @@ class JarvisEngine private constructor(context: Context) {
                 val isStopRec = action.action == ActionType.SCREEN_RECORD &&
                     action.target.trim().equals("stop", ignoreCase = true)
                 postActionAutoDelayMs = if (action.action in APP_LAUNCH_DELAY_ACTIONS) 1350L else 550L
-                speakReply(conciseSpoken, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
+                speakReply(naturalSpoken, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
             }
 
             is ExecutionResult.Blocked -> {
                 releaseWakeLock()
                 appendLog(LogLevel.SAFETY, "BLOCKED: ${outcome.reason}")
+                val cue = if (localeTag.startsWith("hi", ignoreCase = true)) "सुरक्षा के लिए ब्लॉक किया गया।" else "Blocked for safety."
                 _state.update {
                     it.copy(
                         lastOverlayError = outcome.reason,
-                        latestAssistantReply = "Blocked.",
+                        latestAssistantReply = cue,
                         latestReplyId = nextReplyId(),
                         latestActionSummary = "Blocked",
                         pipeline = it.pipeline.copy(
@@ -2585,7 +2729,7 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply("Blocked.", autoFollowUp = shouldAutoFollowUpAfterError())
+                speakReply(cue, autoFollowUp = shouldAutoFollowUpAfterError())
             }
 
             is ExecutionResult.Error -> {
@@ -2605,8 +2749,8 @@ class JarvisEngine private constructor(context: Context) {
                 }
                 releaseWakeLock()
                 appendLog(LogLevel.ERROR, "Execution failed: ${outcome.message}")
-                val shortErr = ShortReplyFormatter.compress(outcome.message, maxWords = 6, maxChars = 48)
-                    .ifBlank { "Action failed." }
+                val shortErr = ShortReplyFormatter.compress(outcome.message, maxWords = 8, maxChars = 60)
+                    .ifBlank { if (localeTag.startsWith("hi", ignoreCase = true)) "यह काम नहीं हो पाया।" else "Action failed." }
                 _state.update {
                     it.copy(
                         lastOverlayError = outcome.message,
@@ -3063,6 +3207,23 @@ class JarvisEngine private constructor(context: Context) {
         val updated = prefs.clearCustomInstructions()
         _state.update { it.copy(customInstructions = updated) }
         appendLog(LogLevel.INFO, "Cleared all custom instructions.")
+    }
+
+    // --- v9.3 Actionable Jarvis Operating Manual ---
+    fun setOperatingManualEnabled(enabled: Boolean) {
+        prefs.setOperatingManualEnabled(enabled)
+        _state.update { it.copy(operatingManualEnabled = enabled) }
+        appendLog(
+            LogLevel.INFO,
+            "Jarvis Operating Manual: ${if (enabled) "ON (Full Non-Money Control, 12 steps)" else "OFF"}."
+        )
+    }
+
+    fun setOperatingManualCustomText(text: String) {
+        val clean = JarvisOperatingManual.sanitizeCustomNotes(text)
+        prefs.setOperatingManualCustomText(clean)
+        _state.update { it.copy(operatingManualCustomText = clean) }
+        appendLog(LogLevel.INFO, "Saved Operating Manual custom notes (${clean.length} chars).")
     }
 
     // --- v9.0 Voice Lock, 3-Sample Enrollment & Noise Cancellation ---

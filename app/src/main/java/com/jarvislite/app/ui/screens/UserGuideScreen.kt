@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.2",
+                        text = "User Guide · v9.3",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,11 +134,20 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "New in v9.2: Long Speech, Multi-Step, Wake-Word, Tap/Type & Auto-Listen",
+                title = "New in v9.3: 12-Step Commands, Operating Manual, Money-Site Shield & Natural Voice",
                 subtitle = if (isHinglish) {
-                    "• Patient Long-Speech (25s): Ab Jarvis beech me saans lene par jaldi cut nahi karega (2.2s pause patience, 25s max). Controls me 'Pause' pill se 1.1s / 1.5s / 2.2s badlein.\n• Multi-Step Smart Queue: Ek hi lambi baat me kai kaam bolein — 'Pehle torch on karo phir volume 50 percent karo' ya 'YouTube kholne se pehle volume kam karo'. Jarvis sahi order me ek-ek karke poora karega.\n• 'Hey Jarvis' Wake-Word: Controls → 'Hey Jarvis' ON karein; 'Jarvis' bolne par apne aap sunne lagega.\n• Continuous Auto-Listen (Fixed!): Ab 5 silent tries ke baad Auto-Listen band nahi hota, music pause nahi karta, error ke baad recover karta hai, aur Background Orb permission milte hi doosre apps par bhi chalta hai.\n• Upgraded Tap & Type: 'Subscribe dabao', 'लाइक दबाओ', 'Search me Arijit likho', ya 'hello world type karo' — fuzzy Hindi/English matching + Clipboard paste fallback!\n• Cancel Button ON/OFF Switch: Controls ya Settings se 'Cancel Button' OFF karein to kahin bhi Cancel button nahi dikhega.\n• Ultra-Short Results & No Repeats: Sirf 2-5 words me final natija ('Torch ON.', 'Done (2/2)...') — purana command baar-baar popup nahi hoga!"
+                    "• 3 se 12 Steps tak Multi-Step Commands: Ek hi saans me 3, 4, ya 12 kaam tak bolein ('pehle torch on karo, phir volume 50% karo, phir YouTube kholo, phir Search me Arijit likho aur search karo' ya 'YouTube kholne se pehle torch on karo aur volume 50% karo'). Audio recording ab 35s tak sunegi aur app khulne ke baad failed UI tap ko 1 baar retry bhi karegi.\n• Jarvis Operating Manual (ON/OFF Switch): Controls → 'Operating Manual' (ya Settings) se ON/OFF karein. ON hone par non-money apps aur sites par full control milega.\n• Money/Payment Website Shield: Banking/UPI apps ke saath-saath Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, NetBanking, UPI PIN aur Card/CVV checkout pages hamesha hard-blocked rahenge.\n• Stronger 'Hey Jarvis' Activation: Offline ASR fail hone par turant cloud recognizer par switch, 14s watchdog, faster 250ms restart, aur 'Hai Jarvis' / 'हाय जार्विस' / 'Jervis' jaise variants ka support.\n• Saved Rules Ab Strictly Follow Honge: Aapke saved instructions system prompt ke TOP par jate hain aur har command ke saath yaad dilaye jate hain — Gemini ka custom reply overwrite nahi hoga.\n• Natural, Simple Bolne Wali Bhasha: Best hi-IN/en-IN voice selection aur aasan, seedhi everyday Hindi / English!"
                 } else {
-                    "• Patient Long-Speech (25s): Natural breathing pauses no longer cut off sentences (2.2s default silence patience, up to 25s). Cycle 1.1s / 1.5s / 2.2s from Controls.\n• Multi-Step Ordered Queue: Speak compound commands ('First turn torch on then volume 50%', 'YouTube kholne se pehle volume kam karo'). Steps execute sequentially with per-step SafetyPolicy checks.\n• 'Hey Jarvis' Wake-Word: Toggle 'Hey Jarvis' ON in Controls to wake automatically (1-breath or 2-step).\n• Continuous Auto-Listen Overhaul: No more 5-try cutoff, no music interruption on quiet retries, auto-recovery after transient errors, banking-shield pause/resume, and auto-start Background Orb.\n• Upgraded Tap & Type: Fuzzy Devanagari/English UI matching (900-node BFS) + Clipboard paste fallback + auto-open input box + Enter/Send fallback.\n• Toggleable Cancel Button: Hide or show Cancel Command everywhere (Home, Orb, HUD, Notification).\n• Ultra-Short Replies & No Repeats: 2-5 word outcomes shown once via monotonic reply IDs."
+                    "• 3 to 12-Step Multi-Step Commands: Speak up to 12 tasks in one sentence (including multi-clause 'se pehle', numbered sequences, 35s max audio, and automatic 1-time post-app-launch retry).\n• Jarvis Operating Manual (ON/OFF Toggle): Accessible from Controls, Settings, and Instructions → Operating Manual tab. Grants full control across non-financial apps and websites when ON.\n• Money & Payment Website Shield: Hard-blocks banking/UPI apps AND payment portals/checkouts (Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, netbanking, UPI PIN, CVV/card screens).\n• Stronger 'Hey Jarvis' Activation: Instant cloud fallback when on-device recognition fails, 14s hung-session watchdog, 250ms restart, all-hypothesis partial matching, and fuzzy Indian ASR variants.\n• Stronger Custom Instructions: Placed at the very top of the system prompt + per-turn inline reminder; preserves Gemini's rule-following replies.\n• Natural, Simple Spoken Voice: Best local hi-IN/en-IN voice selection, 0.96x natural cadence, Hinglish detection, and warm everyday phrasing."
+                }
+            ) {}
+
+            GuideCard(
+                title = "Earlier in v9.2: Long Speech, Multi-Step, Wake-Word, Tap/Type & Auto-Listen",
+                subtitle = if (isHinglish) {
+                    "• Patient Long-Speech (35s): Ab Jarvis beech me saans lene par jaldi cut nahi karega (2.2s pause patience, 35s max). Controls me 'Pause' pill se 1.1s / 1.5s / 2.2s badlein.\n• Multi-Step Smart Queue: Ek hi lambi baat me kai kaam bolein — Jarvis sahi order me ek-ek karke poora karega.\n• Continuous Auto-Listen (Fixed!): Ab 5 silent tries ke baad Auto-Listen band nahi hota, music pause nahi karta, error ke baad recover karta hai, aur Background Orb permission milte hi doosre apps par bhi chalta hai.\n• Upgraded Tap & Type: 'Subscribe dabao', 'लाइक दबाओ', 'Search me Arijit likho', ya 'hello world type karo' — fuzzy Hindi/English matching + Clipboard paste fallback!\n• Cancel Button ON/OFF Switch: Controls ya Settings se 'Cancel Button' OFF karein to kahin bhi Cancel button nahi dikhega.\n• Zero Repeats: Purana command baar-baar popup nahi hoga!"
+                } else {
+                    "• Patient Long-Speech (35s): Natural breathing pauses no longer cut off sentences (2.2s default silence patience, up to 35s). Cycle 1.1s / 1.5s / 2.2s from Controls.\n• Continuous Auto-Listen Overhaul: No more 5-try cutoff, no music interruption on quiet retries, auto-recovery after transient errors, banking/payment-site shield pause/resume, and auto-start Background Orb.\n• Upgraded Tap & Type: Fuzzy Devanagari/English UI matching (900-node BFS) + Clipboard paste fallback + auto-open input box + Enter/Send fallback.\n• Toggleable Cancel Button: Hide or show Cancel Command everywhere (Home, Orb, HUD, Notification).\n• Zero Repeats: Outcomes shown once via monotonic reply IDs."
                 }
             ) {}
 
@@ -265,7 +274,16 @@ fun UserGuideScreen(
                 }
             ) {
                 CommandGroup(
-                    heading = "New in v9.1 (Screenshot & Screen Recording)",
+                    heading = "New in v9.3 (Multi-Step 3–4 Steps)",
+                    commands = listOf(
+                        "Pehle torch on karo, phir volume 50 percent karo, phir YouTube kholo",
+                        "YouTube kholne se pehle torch on karo aur volume 50 percent karo",
+                        "1. torch on karo 2. volume down 3. camera kholo"
+                    ),
+                    onTryCommand = onTryCommand
+                )
+                CommandGroup(
+                    heading = "Screenshot & Screen Recording (v9.1)",
                     commands = listOf(
                         "screenshot lo",
                         "screen recording start karo",

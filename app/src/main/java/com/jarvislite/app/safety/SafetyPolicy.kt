@@ -40,6 +40,13 @@ object SafetyPolicy {
         "checkout",
         "purchase",
         "confirm payment",
+        "netbanking",
+        "cvv",
+        "debit card",
+        "credit card",
+        "withdraw",
+        "recharge",
+        "bill pay",
         "factory reset",
         "format"
     )
@@ -49,20 +56,26 @@ object SafetyPolicy {
         foregroundPackage: String?,
         confirmAllActions: Boolean,
         screenCastEnabled: Boolean = false,
-        targetElementLabel: String? = null
+        targetElementLabel: String? = null,
+        operatingManualFullControl: Boolean = false,
+        blockedPaymentSiteLabel: String? = null
     ): SafetyDecision {
-        // 1. Hard block: never inspect, screenshot, record, tap, or gesture inside sensitive financial apps.
+        // 1. Hard block: never inspect, screenshot, record, tap, or gesture inside sensitive financial apps OR payment websites.
         val isStopScreenRecord = action.action == ActionType.SCREEN_RECORD &&
             action.target.trim().equals("stop", ignoreCase = true)
         val isCaptureOrControlAction = action.action == ActionType.SCREEN_ACTION ||
             action.action == ActionType.TAKE_SCREENSHOT ||
             (action.action == ActionType.SCREEN_RECORD && !isStopScreenRecord)
-        if (isCaptureOrControlAction &&
-            SensitiveAppBlocklist.isBlockedPackage(foregroundPackage)
-        ) {
+        if (isCaptureOrControlAction && SensitiveAppBlocklist.isBlockedPackage(foregroundPackage)) {
             val label = SensitiveAppBlocklist.describeBlockedPackage(foregroundPackage)
             return SafetyDecision.HardBlock(
                 "Blocked for your safety: $label is on the Sensitive App Blocklist. " +
+                    "All screen reading, screenshots, screen recording, and tap actions are disabled."
+            )
+        }
+        if (isCaptureOrControlAction && !blockedPaymentSiteLabel.isNullOrBlank()) {
+            return SafetyDecision.HardBlock(
+                "Blocked for your safety: $blockedPaymentSiteLabel is protected by the Money/Payment Site Shield. " +
                     "All screen reading, screenshots, screen recording, and tap actions are disabled."
             )
         }
@@ -88,7 +101,7 @@ object SafetyPolicy {
             )
         }
 
-        // 3. Always confirm sensitive UI target flag or sensitive intent keywords (even in Screen Cast mode).
+        // 3. Always confirm sensitive UI target flag or sensitive intent keywords (even in Screen Cast / Manual mode).
         if (action.isSensitiveScreenTarget && action.action != ActionType.NONE) {
             val preview = targetElementLabel?.takeIf { it.isNotBlank() } ?: action.target
             return SafetyDecision.RequireConfirmation(
@@ -106,11 +119,14 @@ object SafetyPolicy {
             )
         }
 
-        // 4. Outside blocked apps, safe navigation gestures run directly; taps/typing require
-        //    either active Live Screen Cast mode or explicit confirmation.
+        // 4. Outside blocked apps/payment sites, safe navigation runs directly; taps/typing run directly
+        //    when Live Screen Cast or Jarvis Operating Manual Full Control is ON.
         if (action.action == ActionType.SCREEN_ACTION) {
             val parsed = ScreenActionTargetParser.parse(action.target)
-            if (!ScreenActionTargetParser.isSafeNavigation(parsed) && !screenCastEnabled) {
+            if (!ScreenActionTargetParser.isSafeNavigation(parsed) &&
+                !screenCastEnabled &&
+                !operatingManualFullControl
+            ) {
                 return SafetyDecision.RequireConfirmation(
                     "Screen tap/click interacts directly with the active app's UI."
                 )

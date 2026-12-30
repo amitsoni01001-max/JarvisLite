@@ -491,7 +491,7 @@ class DirectAudioRecorder(
         private const val ZERO_RETRY_MIC_MS = 450L
         private const val ZERO_AUDIO_DETECT_MS = 950L
         private const val MIN_SPEECH_MS = 280L
-        private const val MAX_DURATION_SECONDS = 25
+        private const val MAX_DURATION_SECONDS = 35
         private const val ENROLLMENT_MAX_DURATION_SECONDS = 4
     }
 }

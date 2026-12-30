@@ -65,7 +65,9 @@ class GeminiApiClient {
         recentHistory: List<ChatTurn> = emptyList(),
         screenSnapshot: ScreenSnapshot? = null,
         customInstructionsBlock: String = "",
-        learnedPatternsBlock: String = ""
+        learnedPatternsBlock: String = "",
+        operatingManualBlock: String = "",
+        customInstructionsReminder: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (userCommand.isBlank()) {
             return@withContext GeminiCallResult.Error(
@@ -85,6 +87,10 @@ class GeminiApiClient {
                 append(screenSnapshot.toPromptContext())
                 append("\n")
             }
+            if (customInstructionsReminder.isNotBlank()) {
+                append(customInstructionsReminder)
+                append("\n")
+            }
             append("User command: $userCommand")
         }
         val userParts = JSONArray().put(JSONObject().put("text", contextLine))
@@ -96,7 +102,8 @@ class GeminiApiClient {
                 recentHistory = recentHistory,
                 requireTranscript = false,
                 customInstructionsBlock = customInstructionsBlock,
-                learnedPatternsBlock = learnedPatternsBlock
+                learnedPatternsBlock = learnedPatternsBlock,
+                operatingManualBlock = operatingManualBlock
             )
         }
     }
@@ -110,7 +117,9 @@ class GeminiApiClient {
         recentHistory: List<ChatTurn> = emptyList(),
         screenSnapshot: ScreenSnapshot? = null,
         customInstructionsBlock: String = "",
-        learnedPatternsBlock: String = ""
+        learnedPatternsBlock: String = "",
+        operatingManualBlock: String = "",
+        customInstructionsReminder: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (wavBytes.size <= 44) {
             return@withContext GeminiCallResult.Error(
@@ -123,8 +132,8 @@ class GeminiApiClient {
         val cleanModel = sanitizeModelName(model)
         val base64Audio = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val prompt = buildString {
-            append("Listen carefully to ONLY this NEW attached audio command (may be a long multi-step Hindi, Hinglish, or English sentence).\n")
-            append("Strip any leading wake word like 'Jarvis' / 'Hey Jarvis' / 'जार्विस' when choosing action(s).\n")
+            append("Listen carefully to ONLY this NEW attached audio command (may be a long multi-step Hindi, Hinglish, or English sentence with 2 to 12 tasks).\n")
+            append("Strip any leading wake word like 'Jarvis' / 'Hey Jarvis' / 'Hai Jarvis' / 'जार्विस' when choosing action(s).\n")
             append("User preferred speech locale: $localeTag\n")
             if (!foregroundPackage.isNullOrBlank()) {
                 append("Active foreground app package: $foregroundPackage\n")
@@ -133,11 +142,15 @@ class GeminiApiClient {
                 append(screenSnapshot.toPromptContext())
                 append("\n")
             }
+            if (customInstructionsReminder.isNotBlank()) {
+                append(customInstructionsReminder)
+                append("\n")
+            }
             append("1. FIRST transcribe ONLY what is clearly spoken in this audio verbatim into 'transcript'. Do NOT reuse or guess previous commands.\n")
-            append("2. Select the EXACT matching 'action' and English/Latin 'target'. If the user asks for 2 or more tasks in one sentence, emit an ordered 'steps' array (max 6) in logical execution order (e.g., '<B> se pehle <A>' puts A first; open app before tapping/typing inside it with delay_ms=2000). Set top-level action/target to step 1.\n")
-            append("3. Write an ULTRA-SHORT 'spoken_reply': 2-5 words max for device actions (e.g., 'Torch ON.', 'YouTube open.', 'Done (2/2): Torch ON, Vol 50%.'). Never repeat the user's command back.\n")
+            append("2. Select the EXACT matching 'action' and English/Latin 'target'. If the user asks for 2 or more tasks in one sentence, emit ALL requested tasks in an ordered 'steps' array (max 12 — never stop at 2 when more are requested) in logical execution order (e.g., '<B> se pehle <A>' puts A first; open app before tapping/typing/screenshot inside it with delay_ms=2400). Set top-level action/target to step 1.\n")
+            append("3. Write a natural, simple, conversational 'spoken_reply': short and warm in everyday Hindi (Devanagari, easy words) when locale is hi-IN, or simple English when en-IN — ALWAYS honoring any User Saved Rules above. Never echo the user's command back verbatim.\n")
             append("4. NEVER guess or invent an action when the audio is noisy, ambiguous, muffled, or cut off: set 'confidence' to \"low\" (or action \"none\" if unintelligible) so the app asks confirmation.\n")
-            append("5. Set 'sensitive_target' to true ONLY if tapping/typing involves payment, buy/order/checkout, delete/uninstall, password/OTP, send message, or logout.\n")
+            append("5. Set 'sensitive_target' to true ONLY if tapping/typing involves payment, buy/order/checkout, delete/uninstall, password/OTP, send message, or logout. Hard-refuse banking/UPI apps and payment/checkout websites with action \"none\".\n")
             append("6. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"confidence\":\"high\",\"action\":\"none\",\"target\":\"\",\"sensitive_target\":false,\"spoken_reply\":\"\"}.")
         }
         val userParts = JSONArray()
@@ -158,7 +171,8 @@ class GeminiApiClient {
                 recentHistory = recentHistory,
                 requireTranscript = true,
                 customInstructionsBlock = customInstructionsBlock,
-                learnedPatternsBlock = learnedPatternsBlock
+                learnedPatternsBlock = learnedPatternsBlock,
+                operatingManualBlock = operatingManualBlock
             )
         }
     }
@@ -352,14 +366,19 @@ class GeminiApiClient {
         recentHistory: List<ChatTurn>,
         requireTranscript: Boolean,
         customInstructionsBlock: String = "",
-        learnedPatternsBlock: String = ""
+        learnedPatternsBlock: String = "",
+        operatingManualBlock: String = ""
     ): JSONObject {
         val fullSystemPrompt = buildString {
-            append(SYSTEM_PROMPT)
             if (customInstructionsBlock.isNotBlank()) {
-                append("\n\n")
                 append(customInstructionsBlock)
+                append("\n\n")
             }
+            if (operatingManualBlock.isNotBlank()) {
+                append(operatingManualBlock)
+                append("\n\n")
+            }
+            append(SYSTEM_PROMPT)
             if (learnedPatternsBlock.isNotBlank()) {
                 append("\n\n")
                 append(learnedPatternsBlock)
@@ -498,7 +517,7 @@ class GeminiApiClient {
         val generationConfig = JSONObject()
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
-            .put("maxOutputTokens", 1536)
+            .put("maxOutputTokens", 2048)
 
         // Gemini 2.5 and 3.x models optimize reasoning at default temperature.
         if (!cleanModel.startsWith("gemini-3", ignoreCase = true) &&
@@ -537,26 +556,27 @@ class GeminiApiClient {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private const val SYSTEM_PROMPT = """
-You are J.A.R.V.I.S (JarvisLite Mark-85), a sharp, poised Iron Man-style personal Android AI assistant with Live Screen Cast Vision. You understand Hindi (Devanagari), Hinglish, and English commands (including long multi-step sentences).
+You are J.A.R.V.I.S (JarvisLite Mark-85), a sharp, helpful personal Android AI assistant with Live Screen Cast Vision. You understand Hindi (Devanagari), Hinglish, and English commands (including long 3-12 step sentences).
 Return ONLY a strict JSON object with these keys:
-{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Ultra-short 2-5 word reply", "confidence": "high", "sensitive_target": false}
+{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Short, natural, simple reply", "confidence": "high", "sensitive_target": false}
 (When 2+ actions are requested, add optional "steps": [{"action":"...","target":"...","delay_ms":600,"sensitive_target":false}]. When audio is attached, also include "transcript": "exact words heard".)
 
 CRITICAL RULES:
+- ALWAYS obey any USER CUSTOM INSTRUCTIONS at the top of the system prompt FIRST (name, tone, language, preferred apps, triggers, and reply style).
 - ALWAYS write "action" and "target" in English/Latin characters even if the user spoke Hindi Devanagari (e.g., "यूट्यूब खोलो" -> target "YouTube", "सुबह 7 बजे अलार्म" -> target "07:00").
-- Strip any wake word ("Jarvis", "Hey Jarvis", "जार्विस") from commands.
-- ULTRA-SHORT REPLIES: Keep "spoken_reply" to 2-5 words for device actions (e.g., "Torch ON.", "YouTube open.", "Done (2/2): Torch ON, Vol 50%."). For Q&A use 1 concise sentence. NEVER repeat the user's command text back.
+- Strip any wake word ("Jarvis", "Hey Jarvis", "Hai Jarvis", "जार्विस") from commands.
+- NATURAL, SIMPLE SPOKEN REPLIES: Use warm, easy, everyday Hindi (Devanagari script) when user locale is hi-IN, or simple clear English when en-IN (unless User Custom Instructions request a different language/style). Keep action replies brief (3-8 words), Q&A to 1-2 short simple sentences, and avoid clipped abbreviations like "Vol-" or "Rec Stop". NEVER repeat the user's command text back.
 
-MULTI-STEP ORDERING RULES:
-- If user asks for 2-6 tasks in one sentence, put ALL tasks in "steps" in LOGICAL EXECUTION ORDER (and set top-level action/target to steps[0]).
-- Respect reversed Hindi order: "<B> se pehle <A>" means execute A FIRST, then B!
-- When opening an app before tapping/typing/screenshot inside it, set delay_ms=2000 on the open_app step.
+MULTI-STEP ORDERING RULES (UP TO 12 STEPS):
+- If user asks for 2 to 12 tasks in one sentence, put ALL tasks in "steps" in LOGICAL EXECUTION ORDER (never stop at 2 steps when more are asked!) and set top-level action/target to steps[0].
+- Respect reversed Hindi order: "<B> se pehle <A>" means execute ALL steps of A FIRST, then ALL steps of B!
+- When opening an app before tapping/typing/screenshot inside it, set delay_ms=2400 on the open_app step.
 
 EXAMPLES:
-1. "Pehle torch on karo phir volume 50 percent karo" -> {"action":"toggle_flashlight","target":"on","steps":[{"action":"toggle_flashlight","target":"on","delay_ms":550},{"action":"adjust_volume","target":"set:50","delay_ms":0}],"spoken_reply":"Done (2/2): Torch ON, Vol 50%."}
-2. "YouTube kholne se pehle volume kam karo" -> {"action":"adjust_volume","target":"down","steps":[{"action":"adjust_volume","target":"down","delay_ms":550},{"action":"open_app","target":"YouTube","delay_ms":0}],"spoken_reply":"Done (2/2): Vol-, YouTube."}
-3. "Search me Arijit likho aur search karo" -> {"action":"screen_action","target":"type_into_label:Search|Arijit|enter","spoken_reply":"Typed."}
-4. "Subscribe button dabao" -> {"action":"screen_action","target":"click_text:Subscribe","spoken_reply":"Tapped."}
+1. "Pehle torch on karo phir volume 50 percent karo" -> {"action":"toggle_flashlight","target":"on","steps":[{"action":"toggle_flashlight","target":"on","delay_ms":550},{"action":"adjust_volume","target":"set:50","delay_ms":0}],"spoken_reply":"टॉर्च चालू हो गई और आवाज़ 50 प्रतिशत कर दी।"}
+2. "YouTube kholne se pehle torch on karo aur volume 50 percent karo" -> {"action":"toggle_flashlight","target":"on","steps":[{"action":"toggle_flashlight","target":"on","delay_ms":550},{"action":"adjust_volume","target":"set:50","delay_ms":550},{"action":"open_app","target":"YouTube","delay_ms":0}],"spoken_reply":"तीनों काम हो गए: टॉर्च चालू, आवाज़ 50 प्रतिशत और यूट्यूब खुल गया।"}
+3. "Pehle torch on karo, phir volume 50 percent karo, phir YouTube kholo, phir Search me Arijit likho aur search karo" -> {"action":"toggle_flashlight","target":"on","steps":[{"action":"toggle_flashlight","target":"on","delay_ms":550},{"action":"adjust_volume","target":"set:50","delay_ms":550},{"action":"open_app","target":"YouTube","delay_ms":2400},{"action":"screen_action","target":"type_into_label:Search|Arijit|enter","delay_ms":0}],"spoken_reply":"चारों काम पूरे कर रहा हूँ।"}
+4. "Subscribe button dabao" -> {"action":"screen_action","target":"click_text:Subscribe","spoken_reply":"टैप कर दिया।"}
 
 LIVE SCREEN CAST / VISION RULES (when LIVE SCREEN CAST ACTIVE + screenshot/UI map are provided):
 - Ignore the tiny floating J.A.R.V.I.S orb/HUD on the screen edge.
@@ -566,7 +586,7 @@ LIVE SCREEN CAST / VISION RULES (when LIVE SCREEN CAST ACTIVE + screenshot/UI ma
 - To long-press/hold an item, use "long_press_xy:<x>,<y>".
 - To tap a search/input box AND type in one step, use "type_into:<x>,<y>|<text>|enter" OR "type_into_label:<field>|<text>[|enter]".
 - To type into an already focused text box, use "type_text:<text>" or "type_text:<text>|enter".
-- If the user asks what is on screen ("screen par kya hai?", "read this", "yeh kya hai?"), answer in 1 short sentence in spoken_reply with action "none".
+- If the user asks what is on screen ("screen par kya hai?", "read this", "yeh kya hai?"), answer in 1 short simple sentence in spoken_reply with action "none".
 - Set "sensitive_target": true for ANY tap/type involving payment, UPI, buy now, place order, checkout, delete, uninstall, password, OTP, send message, or logout.
 
 Confidence rule:
@@ -590,14 +610,14 @@ Supported actions (20 total) and exact target formats:
 14. open_settings -> "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
 15. device_status -> "battery", "time", "date", or "system"
 16. screen_cast -> "on", "off", or "toggle"
-17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps)
-18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps)
+17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps or payment websites)
+18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps or payment websites)
 19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "type_into_label:<field>|<text>[|enter]", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
 20. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
 
-Persona & Safety rules:
-- NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). Decline politely with action "none".
-- Keep spoken_reply ultra-short, calm, and direct. Match the user's language when replying to Q&A.
+Safety rules:
+- NEVER execute payment transfers, UPI actions, OTP reading, card/CVV entry, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps) OR money/payment/checkout/netbanking websites (Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, bank portals). Decline politely in simple language with action "none".
+- Keep spoken_reply natural, calm, simple, and concise.
 """
     }
 }

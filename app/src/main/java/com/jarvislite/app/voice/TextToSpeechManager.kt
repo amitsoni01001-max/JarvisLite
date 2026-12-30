@@ -5,11 +5,12 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import java.util.Locale
 
 /**
- * Android TextToSpeech wrapper supporting Hindi (Devanagari), Indian English,
- * mute toggle, and utterance completion callbacks for hands-free listening.
+ * Android TextToSpeech wrapper supporting Hindi (Devanagari), Hinglish, and Indian English,
+ * selecting the clearest local voice with natural speech cadence.
  */
 class TextToSpeechManager(
     context: Context,
@@ -18,12 +19,17 @@ class TextToSpeechManager(
 
     private var tts: TextToSpeech? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var bestHindiVoice: Voice? = null
+    private var bestEnglishVoice: Voice? = null
 
     @Volatile
     private var isReady = false
 
     @Volatile
     var isMuted: Boolean = false
+
+    @Volatile
+    var preferredLocaleTag: String = "hi-IN"
 
     @Volatile
     var onUtteranceStart: ((String) -> Unit)? = null
@@ -35,7 +41,14 @@ class TextToSpeechManager(
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 isReady = true
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                val engine = tts
+                engine?.setSpeechRate(0.96f)
+                engine?.setPitch(1.0f)
+                if (engine != null) {
+                    bestHindiVoice = selectBestVoice(engine, Locale("hi", "IN"))
+                    bestEnglishVoice = selectBestVoice(engine, Locale("en", "IN"))
+                }
+                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         val id = utteranceId.orEmpty()
                         mainHandler.post { onUtteranceStart?.invoke(id) }
@@ -57,7 +70,7 @@ class TextToSpeechManager(
                         mainHandler.post { onUtteranceDone?.invoke(id) }
                     }
                 })
-                onStatus("TextToSpeech initialized.")
+                onStatus("TextToSpeech ready (hi-IN=${bestHindiVoice != null}, en-IN=${bestEnglishVoice != null}).")
             } else {
                 isReady = false
                 onStatus("TextToSpeech initialization failed (status=$status).")
@@ -69,25 +82,28 @@ class TextToSpeechManager(
      * Speaks the text aloud and returns the utterance ID if queued, or null if skipped.
      */
     fun speak(text: String): String? {
-        val message = text.trim()
-        if (message.isEmpty() || isMuted) return null
+        val raw = text.trim()
+        if (raw.isEmpty() || isMuted) return null
         val engine = tts
         if (!isReady || engine == null) {
-            onStatus("TTS skipped (engine not ready): $message")
+            onStatus("TTS skipped (engine not ready): $raw")
             return null
         }
 
-        val targetLocale = if (containsDevanagari(message)) {
-            Locale("hi", "IN")
-        } else {
-            Locale("en", "IN")
-        }
+        val useHindi = containsDevanagari(raw) ||
+            (preferredLocaleTag.startsWith("hi", ignoreCase = true) && looksHinglish(raw))
+        val targetLocale = if (useHindi) Locale("hi", "IN") else Locale("en", "IN")
+        val message = cleanForSpeech(raw, isHindi = useHindi)
+        if (message.isEmpty()) return null
 
-        val langStatus = engine.setLanguage(targetLocale)
-        if (langStatus == TextToSpeech.LANG_MISSING_DATA ||
-            langStatus == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            engine.setLanguage(Locale.getDefault())
+        val cachedVoice = if (useHindi) bestHindiVoice else bestEnglishVoice
+        if (cachedVoice != null) {
+            val voiceApplied = runCatching { engine.setVoice(cachedVoice) }.getOrDefault(TextToSpeech.ERROR)
+            if (voiceApplied != TextToSpeech.SUCCESS) {
+                applyLocaleFallback(engine, targetLocale)
+            }
+        } else {
+            applyLocaleFallback(engine, targetLocale)
         }
 
         val utteranceId = "jarvislite-${System.currentTimeMillis()}"
@@ -105,10 +121,70 @@ class TextToSpeechManager(
             tts?.shutdown()
         }
         tts = null
+        bestHindiVoice = null
+        bestEnglishVoice = null
         isReady = false
+    }
+
+    private fun applyLocaleFallback(engine: TextToSpeech, targetLocale: Locale) {
+        val langStatus = engine.setLanguage(targetLocale)
+        if (langStatus == TextToSpeech.LANG_MISSING_DATA ||
+            langStatus == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            engine.setLanguage(Locale.getDefault())
+        }
+    }
+
+    private fun selectBestVoice(engine: TextToSpeech, targetLocale: Locale): Voice? {
+        return runCatching {
+            val voices = engine.voices.orEmpty()
+            val matching = voices.filter { v ->
+                v.locale.language.equals(targetLocale.language, ignoreCase = true) &&
+                    !v.features.contains("notInstalled")
+            }
+            val preferredCountry = matching.filter {
+                it.locale.country.equals(targetLocale.country, ignoreCase = true)
+            }.ifEmpty { matching }
+
+            val localFirst = preferredCountry.filterNot { it.isNetworkConnectionRequired }
+                .ifEmpty { preferredCountry }
+
+            localFirst.maxByOrNull { it.quality }
+        }.getOrNull()
+    }
+
+    private fun cleanForSpeech(raw: String, isHindi: Boolean): String {
+        var s = raw
+            .replace(Regex("[*_`#]+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        s = s.replace("Vol+", if (isHindi) "आवाज़ बढ़ा दी" else "volume up")
+        s = s.replace("Vol-", if (isHindi) "आवाज़ कम कर दी" else "volume down")
+        s = s.replace("Rec Stop", if (isHindi) "रिकॉर्डिंग सेव" else "recording stopped")
+        s = s.replace("Cast ON", if (isHindi) "स्क्रीन कास्ट चालू" else "screen cast on")
+        s = s.replace("Cast OFF", if (isHindi) "स्क्रीन कास्ट बंद" else "screen cast off")
+        s = Regex("\\((\\d+)\\s*/\\s*(\\d+)\\)").replace(s) { m ->
+            if (isHindi) "${m.groupValues[2]} में से ${m.groupValues[1]}" else "${m.groupValues[1]} of ${m.groupValues[2]}"
+        }
+        return s.trim()
     }
 
     private fun containsDevanagari(text: String): Boolean {
         return text.any { ch -> ch in '\u0900'..'\u097F' }
+    }
+
+    private fun looksHinglish(text: String): Boolean {
+        val lower = text.lowercase()
+        return HINGLISH_MARKERS.any { marker ->
+            Regex("\\b${Regex.escape(marker)}\\b").containsMatchIn(lower)
+        }
+    }
+
+    companion object {
+        private val HINGLISH_MARKERS = listOf(
+            "hoon", "hai", "hain", "karo", "khol", "band", "chalu", "aap",
+            "mera", "meri", "tum", "raha", "rahi", "gaya", "gayi", "nahi",
+            "abhi", "pehle", "phir", "sirf", "batao", "sunao", "ji", "ho"
+        )
     }
 }

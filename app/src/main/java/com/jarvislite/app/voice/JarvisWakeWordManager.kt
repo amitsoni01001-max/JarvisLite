@@ -32,10 +32,13 @@ class JarvisWakeWordManager(
     private var speechRecognizer: SpeechRecognizer? = null
     private var restartRunnable: Runnable? = null
     private var partialWakeRunnable: Runnable? = null
+    private var sessionWatchdogRunnable: Runnable? = null
     private var desiredRunning: Boolean = false
     private var activeLocaleTag: String = "hi-IN"
     private var forceImmediateOnWake: Boolean = false
     private var isListeningNow: Boolean = false
+    private var avoidOnDeviceRecognizer: Boolean = false
+    private var currentUsingOnDevice: Boolean = false
     private var consecutiveHardErrors: Int = 0
     private var lastPartialWithWake: String = ""
 
@@ -88,9 +91,14 @@ class JarvisWakeWordManager(
             override fun onReadyForSpeech(params: Bundle?) {
                 if (mySessionId != sessionCounter.get() || !desiredRunning) return
                 isListeningNow = true
+                resetSessionWatchdog(mySessionId)
             }
 
-            override fun onBeginningOfSpeech() = Unit
+            override fun onBeginningOfSpeech() {
+                if (mySessionId != sessionCounter.get() || !desiredRunning) return
+                resetSessionWatchdog(mySessionId)
+            }
+
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
@@ -101,8 +109,9 @@ class JarvisWakeWordManager(
 
             override fun onError(error: Int) {
                 if (mySessionId != sessionCounter.get()) return
-                cancelPartialWake()
+                cancelScheduled()
                 isListeningNow = false
+                val failedOnDevice = currentUsingOnDevice
                 destroyRecognizer()
                 if (!desiredRunning) return
 
@@ -110,13 +119,32 @@ class JarvisWakeWordManager(
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         consecutiveHardErrors = 0
-                        scheduleRestart(500L)
+                        scheduleRestart(QUIET_RESTART_MS)
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         desiredRunning = false
                         onStandbyStateChanged(false)
                     }
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        consecutiveHardErrors++
+                        if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
+                            desiredRunning = false
+                            onStandbyStateChanged(false)
+                            onFallbackToDirectAudioStandby(
+                                "Wake-word SpeechRecognizer busy (error $error) — switched to Direct Audio standby."
+                            )
+                        } else {
+                            scheduleRestart(BUSY_RESTART_MS)
+                        }
+                    }
                     else -> {
+                        // Instant fallback from on-device pack failures (e.g., error 12/13/5) to cloud service!
+                        if (failedOnDevice && !avoidOnDeviceRecognizer) {
+                            avoidOnDeviceRecognizer = true
+                            consecutiveHardErrors = 0
+                            scheduleRestart(QUIET_RESTART_MS)
+                            return
+                        }
                         consecutiveHardErrors++
                         if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
                             desiredRunning = false
@@ -125,7 +153,7 @@ class JarvisWakeWordManager(
                                 "Wake-word SpeechRecognizer stopped (error $error) — switched to Direct Audio standby."
                             )
                         } else {
-                            scheduleRestart(1800L)
+                            scheduleRestart(ERROR_RESTART_MS)
                         }
                     }
                 }
@@ -133,7 +161,7 @@ class JarvisWakeWordManager(
 
             override fun onResults(results: Bundle?) {
                 if (mySessionId != sessionCounter.get()) return
-                cancelPartialWake()
+                cancelScheduled()
                 isListeningNow = false
                 destroyRecognizer()
                 if (!desiredRunning) return
@@ -148,23 +176,23 @@ class JarvisWakeWordManager(
                     onStandbyStateChanged(false)
                     onWakeWordDetected(trimmed, cmd, false)
                 } else {
-                    scheduleRestart(450L)
+                    scheduleRestart(QUIET_RESTART_MS)
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 if (mySessionId != sessionCounter.get() || !desiredRunning) return
-                val partial = partialResults
+                resetSessionWatchdog(mySessionId)
+                val matches = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
                     .orEmpty()
-                if (partial.isEmpty() || !VoiceprintEngine.containsWakeWord(partial)) return
+                val partial = matches.firstOrNull { VoiceprintEngine.containsWakeWord(it) }?.trim().orEmpty()
+                if (partial.isEmpty()) return
 
                 lastPartialWithWake = partial
                 val remaining = VoiceprintEngine.extractCommandAfterWakeWord(partial)
                 if (forceImmediateOnWake) {
-                    cancelPartialWake()
+                    cancelScheduled()
                     isListeningNow = false
                     sessionCounter.incrementAndGet()
                     destroyRecognizer()
@@ -174,13 +202,14 @@ class JarvisWakeWordManager(
                     return
                 }
 
-                // If user said only "Jarvis", wait 550ms to see if a full command follows immediately.
+                // If user said only "Hey Jarvis", wait 700ms to see if a full multi-step command follows immediately.
                 if (remaining.isEmpty()) {
                     cancelPartialWake()
                     val r = Runnable {
                         if (mySessionId != sessionCounter.get() || !desiredRunning) return@Runnable
                         val latestRem = VoiceprintEngine.extractCommandAfterWakeWord(lastPartialWithWake)
                         if (latestRem.isEmpty()) {
+                            cancelScheduled()
                             isListeningNow = false
                             sessionCounter.incrementAndGet()
                             destroyRecognizer()
@@ -211,28 +240,40 @@ class JarvisWakeWordManager(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLocaleTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLocaleTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
         }
+
+        resetSessionWatchdog(mySessionId)
 
         try {
             recognizer.startListening(intent)
             isListeningNow = true
         } catch (_: Exception) {
+            cancelScheduled()
             isListeningNow = false
+            val failedOnDevice = currentUsingOnDevice
             destroyRecognizer()
+            if (failedOnDevice && !avoidOnDeviceRecognizer) {
+                avoidOnDeviceRecognizer = true
+                consecutiveHardErrors = 0
+                scheduleRestart(QUIET_RESTART_MS)
+                return
+            }
             consecutiveHardErrors++
             if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
                 desiredRunning = false
                 onStandbyStateChanged(false)
                 onFallbackToDirectAudioStandby("Failed to start wake-word listener — switched to Direct Audio standby.")
             } else {
-                scheduleRestart(1800L)
+                scheduleRestart(ERROR_RESTART_MS)
             }
         }
     }
 
     private fun createBestRecognizer(): SpeechRecognizer? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (!avoidOnDeviceRecognizer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val onDeviceOk = runCatching {
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
             }.getOrDefault(false)
@@ -240,10 +281,14 @@ class JarvisWakeWordManager(
                 val od = runCatching {
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
                 }.getOrNull()
-                if (od != null) return od
+                if (od != null) {
+                    currentUsingOnDevice = true
+                    return od
+                }
             }
         }
 
+        currentUsingOnDevice = false
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             return null
         }
@@ -281,6 +326,19 @@ class JarvisWakeWordManager(
         return components.firstOrNull()
     }
 
+    private fun resetSessionWatchdog(sessionId: Long) {
+        cancelSessionWatchdog()
+        val r = Runnable {
+            if (sessionId != sessionCounter.get() || !desiredRunning) return@Runnable
+            cancelPartialWake()
+            isListeningNow = false
+            destroyRecognizer()
+            scheduleRestart(QUIET_RESTART_MS)
+        }
+        sessionWatchdogRunnable = r
+        mainHandler.postDelayed(r, SESSION_WATCHDOG_MS)
+    }
+
     private fun scheduleRestart(delayMs: Long) {
         cancelScheduled()
         val r = Runnable {
@@ -292,12 +350,18 @@ class JarvisWakeWordManager(
         mainHandler.postDelayed(r, delayMs)
     }
 
+    private fun cancelSessionWatchdog() {
+        sessionWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        sessionWatchdogRunnable = null
+    }
+
     private fun cancelPartialWake() {
         partialWakeRunnable?.let { mainHandler.removeCallbacks(it) }
         partialWakeRunnable = null
     }
 
     private fun cancelScheduled() {
+        cancelSessionWatchdog()
         cancelPartialWake()
         restartRunnable?.let { mainHandler.removeCallbacks(it) }
         restartRunnable = null
@@ -306,6 +370,7 @@ class JarvisWakeWordManager(
     private fun destroyRecognizer() {
         val current = speechRecognizer
         speechRecognizer = null
+        currentUsingOnDevice = false
         if (current != null) {
             runCatching { current.cancel() }
             runCatching { current.destroy() }
@@ -321,7 +386,11 @@ class JarvisWakeWordManager(
     }
 
     companion object {
-        private const val MAX_HARD_ERRORS = 4
-        private const val STANDALONE_WAKE_GRACE_MS = 550L
+        private const val MAX_HARD_ERRORS = 6
+        private const val STANDALONE_WAKE_GRACE_MS = 700L
+        private const val QUIET_RESTART_MS = 250L
+        private const val BUSY_RESTART_MS = 600L
+        private const val ERROR_RESTART_MS = 1400L
+        private const val SESSION_WATCHDOG_MS = 14_000L
     }
 }

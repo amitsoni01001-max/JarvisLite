@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -75,6 +76,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -124,7 +126,7 @@ private val PhaseRed = Color(0xFFFF3B30)
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen keeping the exact
  * 10-layer Gold-and-Cyan Central Arc Reactor untouched as the serene sole centerpiece.
- * All controls, Custom Instructions, permissions, chat, and logs live inside the
+ * All controls, Custom Instructions, Operating Manual, permissions, chat, and logs live inside the
  * frosted-glass slide-up Control Center sheet (minimized by default).
  */
 @Composable
@@ -133,6 +135,8 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
+    onOpenOperatingManual: () -> Unit,
+    onToggleOperatingManual: (Boolean) -> Unit,
     onOpenVoiceSecurity: () -> Unit,
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
@@ -215,7 +219,9 @@ fun HomeScreen(
         else -> "Ready"
     }
     val centerCaption = when {
-        uiState.sensitiveAppActive -> "Paused on banking / UPI app"
+        uiState.sensitiveAppActive ->
+            if (!uiState.activePaymentSiteLabel.isNullOrBlank()) "Paused on payment site"
+            else "Paused on banking / UPI app"
         isStopped -> uiState.killSwitchBanner.orEmpty()
         uiState.totalStepsCount > 1 && uiState.activeStepIndex > 0 ->
             "Step ${uiState.activeStepIndex}/${uiState.totalStepsCount} · ${uiState.activeStepSummary}"
@@ -543,6 +549,11 @@ fun HomeScreen(
                     controlCenterOpen = false
                     onOpenInstructions()
                 },
+                onOpenOperatingManual = {
+                    controlCenterOpen = false
+                    onOpenOperatingManual()
+                },
+                onToggleOperatingManual = onToggleOperatingManual,
                 onOpenVoiceSecurity = {
                     controlCenterOpen = false
                     onOpenVoiceSecurity()
@@ -589,6 +600,8 @@ private fun ControlCenterSheet(
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
+    onOpenOperatingManual: () -> Unit,
+    onToggleOperatingManual: (Boolean) -> Unit,
     onOpenVoiceSecurity: () -> Unit,
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
@@ -922,6 +935,68 @@ private fun ControlCenterSheet(
                             activeColor = StarkMarkGold,
                             onClick = { onToggleShowCancelButton(!uiState.showCancelCommandButton) },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Jarvis Operating Manual Quick Toggle Card (Full Non-Money Control Playbook)
+                Surface(
+                    color = if (uiState.operatingManualEnabled) StarkEmerald.copy(alpha = 0.14f) else GlassCardBg,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.operatingManualEnabled) StarkEmerald.copy(alpha = 0.45f) else GlassBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenOperatingManual() }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (uiState.operatingManualEnabled) StarkEmerald else Color.White.copy(alpha = 0.10f)
+                                )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MenuBook,
+                                contentDescription = null,
+                                tint = if (uiState.operatingManualEnabled) StarkBgDeep else StarkTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Operating Manual",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (uiState.operatingManualEnabled) {
+                                    "ON · Full Control · Money/Payment Sites Excluded"
+                                } else {
+                                    "OFF · Tap to open playbook"
+                                },
+                                fontSize = 10.5.sp,
+                                color = if (uiState.operatingManualEnabled) StarkEmerald else StarkTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = uiState.operatingManualEnabled,
+                            onCheckedChange = onToggleOperatingManual
                         )
                     }
                 }

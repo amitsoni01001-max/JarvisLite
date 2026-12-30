@@ -394,11 +394,13 @@ object VoiceprintEngine {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (lower.isEmpty()) return false
+        val words = lower.split(' ').filter { it.isNotEmpty() }
+        if (words.any { isFuzzyJarvisWord(it) }) return true
         return WAKE_PHRASES.any { token ->
             if (token.contains(' ')) {
                 lower.contains(token)
             } else {
-                lower.split(' ').any { it == token } || lower.contains(token)
+                words.any { it == token } || lower.contains(token)
             }
         }
     }
@@ -420,39 +422,110 @@ object VoiceprintEngine {
             .replace(Regex("\\s+"), " ")
             .trim(',', '.', ':', ';', '!', '?', '—', '–', '-', ' ')
             .trim()
+        if (stripped != raw) return stripped
+
+        // Fuzzy leading wake word stripping (e.g., "Hey Jarvus torch on karo" -> "torch on karo")
+        val tokens = raw.split(Regex("\\s+")).toMutableList()
+        if (tokens.isNotEmpty()) {
+            val firstClean = tokens[0].lowercase().replace(Regex("[^\\p{L}\\p{M}]"), "")
+            val secondClean = tokens.getOrNull(1)?.lowercase()?.replace(Regex("[^\\p{L}\\p{M}]"), "").orEmpty()
+            if (isFuzzyJarvisWord(firstClean)) {
+                return tokens.drop(1).joinToString(" ")
+                    .trimStart(',', '.', ':', ';', '!', '?', '—', '–', '-', ' ')
+                    .trim()
+            }
+            if (firstClean in WAKE_PREFIX_WORDS && isFuzzyJarvisWord(secondClean)) {
+                return tokens.drop(2).joinToString(" ")
+                    .trimStart(',', '.', ':', ';', '!', '?', '—', '–', '-', ' ')
+                    .trim()
+            }
+        }
         return stripped
     }
 
+    private fun isFuzzyJarvisWord(word: String): Boolean {
+        if (word.length !in 5..8) return false
+        val first = word[0]
+        if (first != 'j' && first != 'z') return false
+        if (word == "jarvis") return true
+        return levenshteinDistance(word, "jarvis") <= 1
+    }
+
+    private fun levenshteinDistance(a: String, b: String): Int {
+        val m = a.length
+        val n = b.length
+        var prev = IntArray(n + 1) { it }
+        var curr = IntArray(n + 1)
+        for (i in 1..m) {
+            curr[0] = i
+            for (j in 1..n) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    curr[j - 1] + 1,
+                    prev[j] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            val tmp = prev
+            prev = curr
+            curr = tmp
+        }
+        return prev[n]
+    }
+
+    private val WAKE_PREFIX_WORDS = setOf(
+        "hey", "hai", "hay", "he", "ok", "okay", "hi", "hello", "are", "sun", "suno",
+        "हे", "हाय", "है", "ओके", "अरे", "सुनो", "हेलो"
+    )
+
     private val WAKE_PHRASES = listOf(
         "hey jarvis",
+        "hai jarvis",
+        "hay jarvis",
+        "he jarvis",
         "ok jarvis",
         "okay jarvis",
         "hi jarvis",
         "hello jarvis",
         "are jarvis",
         "sun jarvis",
+        "suno jarvis",
         "jarvis",
         "jarvish",
         "jarves",
         "jarvas",
         "jarviz",
         "jarbas",
+        "jarbis",
+        "jervis",
+        "jaarvis",
+        "jarwis",
+        "jarviss",
+        "zarvis",
+        "charvis",
         "हे जार्विस",
+        "हाय जार्विस",
+        "है जार्विस",
         "ओके जार्विस",
         "अरे जार्विस",
+        "सुनो जार्विस",
+        "हेलो जार्विस",
         "जार्विस",
         "जर्विस",
         "जार्बिस",
-        "जाविस"
+        "जाविस",
+        "जार्विश",
+        "जारविस",
+        "जेर्विस"
     )
 
     private val LEADING_WAKE_REGEX = Regex(
-        "^(?:(?:hey|ok|okay|hi|hello|are|sun|हे|ओके|अरे)\\s+)?(?:jarvis|jarvish|jarves|jarvas|jarviz|jarbas|जार्विस|जर्विस|जार्बिस|जाविस)(?=[\\s,.:;!?\\-—–]|$)",
+        "^(?:(?:hey|hai|hay|he|ok|okay|hi|hello|are|sun|suno|हे|हाय|है|ओके|अरे|सुनो|हेलो)\\s+)?(?:jarvis|jarvish|jarves|jarvas|jarviz|jarbas|jarbis|jervis|jaarvis|jarwis|jarviss|zarvis|charvis|जार्विस|जर्विस|जार्बिस|जाविस|जार्विश|जारविस|जेर्विस)(?=[\\s,.:;!?\\-—–]|$)",
         RegexOption.IGNORE_CASE
     )
 
     private val INLINE_WAKE_REGEX = Regex(
-        "(?:(?<![\\p{L}\\p{M}])(?:(?:hey|ok|okay|hi|hello|are|sun|हे|ओके|अरे)\\s+)?(?:jarvis|jarvish|jarves|jarvas|jarviz|jarbas|जार्विस|जर्विस|जार्बिस|जाविस)(?![\\p{L}\\p{M}]))",
+        "(?:(?<![\\p{L}\\p{M}])(?:(?:hey|hai|hay|he|ok|okay|hi|hello|are|sun|suno|हे|हाय|है|ओके|अरे|सुनो|हेलो)\\s+)?(?:jarvis|jarvish|jarves|jarvas|jarviz|jarbas|jarbis|jervis|jaarvis|jarwis|jarviss|zarvis|charvis|जार्विस|जर्विस|जार्बिस|जाविस|जार्विश|जारविस|जेर्विस)(?![\\p{L}\\p{M}]))",
         RegexOption.IGNORE_CASE
     )
 

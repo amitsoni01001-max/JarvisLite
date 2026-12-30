@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
@@ -94,6 +95,8 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
+    onOpenOperatingManual: () -> Unit,
+    onToggleOperatingManual: (Boolean) -> Unit,
     onOpenVoiceSecurity: () -> Unit,
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
@@ -156,7 +159,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.2",
+                        text = "Settings · v9.3",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -184,6 +187,56 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Jarvis Operating Manual (with inline ON/OFF Switch)
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.operatingManualEnabled) okFg.copy(alpha = 0.55f)
+                    else if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenOperatingManual() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MenuBook,
+                        contentDescription = null,
+                        tint = if (uiState.operatingManualEnabled) okFg else colors.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Jarvis Operating Manual",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = if (uiState.operatingManualEnabled) {
+                                "ON · Full Control (12 steps) · Money/Payment Sites Excluded"
+                            } else {
+                                "OFF · Tap to view/edit playbook"
+                            },
+                            fontSize = 12.sp,
+                            color = if (uiState.operatingManualEnabled) okFg else colors.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uiState.operatingManualEnabled,
+                        onCheckedChange = onToggleOperatingManual
+                    )
+                }
+            }
+
             // Custom Instructions (Gemini Style)
             val activeRulesCount = if (uiState.customInstructionsEnabled) {
                 uiState.customInstructions.count { it.enabled }
@@ -1008,7 +1061,7 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "PhonePe, Google Pay, Paytm, BHIM, and Indian banking apps are hardcoded as blocked in AccessibilityService. Screen reading and clicks immediately abort whenever one is in the foreground.",
+                        text = "PhonePe, Google Pay, Paytm, BHIM, Indian banking/trading apps AND payment/checkout/netbanking websites (Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, UPI PIN, Card/CVV pages) are hardcoded as blocked in AccessibilityService. Screen reading, screenshots, recording, and taps immediately abort whenever one is open.",
                         fontSize = 12.sp,
                         color = colors.onSurfaceVariant
                     )

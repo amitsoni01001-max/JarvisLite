@@ -51,6 +51,9 @@ class MyControlAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
 
+    @Volatile
+    private var lastPaymentSiteScanMs: Long = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -65,12 +68,49 @@ class MyControlAccessibilityService : AccessibilityService() {
                 return
             }
             _foregroundPackage.value = pkg
-            val blocked = SensitiveAppBlocklist.isBlockedPackage(pkg)
-            _isSensitiveAppActive.value = blocked
-            // Mandatory guardrail: immediately return without reading window content.
-            if (blocked) {
+            val blockedPkg = SensitiveAppBlocklist.isBlockedPackage(pkg)
+            if (blockedPkg) {
+                // Mandatory guardrail: immediately return without reading window content.
+                _activePaymentSiteLabel.value = null
+                _isSensitiveAppActive.value = true
                 lastCapturedElements = emptyList()
                 return
+            }
+
+            val eventType = event.eventType
+            val isWindowState = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            val isWindowContent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            if (!isWindowState && !isWindowContent) return
+
+            if (isWindowState && !SensitiveAppBlocklist.isBrowserPackage(pkg)) {
+                _activePaymentSiteLabel.value = null
+                _isSensitiveAppActive.value = false
+            }
+
+            val now = System.currentTimeMillis()
+            if (isWindowState || now - lastPaymentSiteScanMs >= PAYMENT_SITE_SCAN_INTERVAL_MS) {
+                lastPaymentSiteScanMs = now
+                val root = getTargetAppRootNode()
+                if (root != null) {
+                    try {
+                        val rootPkg = root.packageName?.toString()
+                        if (!rootPkg.isNullOrBlank() && SensitiveAppBlocklist.isBlockedPackage(rootPkg)) {
+                            _foregroundPackage.value = rootPkg
+                            _activePaymentSiteLabel.value = null
+                            _isSensitiveAppActive.value = true
+                            lastCapturedElements = emptyList()
+                            return
+                        }
+                        val siteLabel = detectBlockedPaymentSiteOnRoot(root)
+                        _activePaymentSiteLabel.value = siteLabel
+                        _isSensitiveAppActive.value = (siteLabel != null)
+                        if (siteLabel != null) {
+                            lastCapturedElements = emptyList()
+                        }
+                    } finally {
+                        recycleSafely(root)
+                    }
+                }
             }
         }
     }
@@ -82,6 +122,7 @@ class MyControlAccessibilityService : AccessibilityService() {
             instance = null
         }
         _isConnected.value = false
+        _activePaymentSiteLabel.value = null
         _isSensitiveAppActive.value = false
         lastCapturedElements = emptyList()
         return super.onUnbind(intent)
@@ -92,6 +133,7 @@ class MyControlAccessibilityService : AccessibilityService() {
             instance = null
         }
         _isConnected.value = false
+        _activePaymentSiteLabel.value = null
         _isSensitiveAppActive.value = false
         lastCapturedElements = emptyList()
         runCatching { screenshotExecutor.shutdownNow() }
@@ -130,11 +172,22 @@ class MyControlAccessibilityService : AccessibilityService() {
             }
             if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) {
                 _foregroundPackage.value = rootPkg
+                _activePaymentSiteLabel.value = null
                 _isSensitiveAppActive.value = true
                 lastCapturedElements = emptyList()
                 onResult(null)
                 return
             }
+            val siteLabel = detectBlockedPaymentSiteOnRoot(root)
+            if (siteLabel != null) {
+                _activePaymentSiteLabel.value = siteLabel
+                _isSensitiveAppActive.value = true
+                lastCapturedElements = emptyList()
+                onResult(null)
+                return
+            }
+            _activePaymentSiteLabel.value = null
+            _isSensitiveAppActive.value = false
             val size = getFullScreenSize()
             screenW = size.first
             screenH = size.second
@@ -256,11 +309,20 @@ class MyControlAccessibilityService : AccessibilityService() {
                 if (!rootPkg.isNullOrBlank() && rootPkg != packageName) {
                     _foregroundPackage.value = rootPkg
                     val blocked = SensitiveAppBlocklist.isBlockedPackage(rootPkg)
-                    _isSensitiveAppActive.value = blocked
                     if (blocked) {
                         val label = SensitiveAppBlocklist.describeBlockedPackage(rootPkg)
+                        _activePaymentSiteLabel.value = null
+                        _isSensitiveAppActive.value = true
                         lastCapturedElements = emptyList()
                         onResult(ExecutionResult.Blocked("Blocked: $label is protected by the Sensitive App Blocklist."))
+                        return
+                    }
+                    val siteLabel = detectBlockedPaymentSiteOnRoot(peekRoot)
+                    _activePaymentSiteLabel.value = siteLabel
+                    _isSensitiveAppActive.value = (siteLabel != null)
+                    if (siteLabel != null) {
+                        lastCapturedElements = emptyList()
+                        onResult(ExecutionResult.Blocked("Blocked: $siteLabel is protected (Money/Payment Site Shield)."))
                         return
                     }
                 }
@@ -424,12 +486,22 @@ class MyControlAccessibilityService : AccessibilityService() {
             if (!rootPkg.isNullOrBlank() && rootPkg != packageName) {
                 _foregroundPackage.value = rootPkg
                 val blocked = SensitiveAppBlocklist.isBlockedPackage(rootPkg)
-                _isSensitiveAppActive.value = blocked
                 if (blocked) {
                     val label = SensitiveAppBlocklist.describeBlockedPackage(rootPkg)
+                    _activePaymentSiteLabel.value = null
+                    _isSensitiveAppActive.value = true
                     lastCapturedElements = emptyList()
                     return ExecutionResult.Blocked(
                         "Ignored: $label is protected by the Sensitive App Blocklist."
+                    )
+                }
+                val siteLabel = detectBlockedPaymentSiteOnRoot(root)
+                _activePaymentSiteLabel.value = siteLabel
+                _isSensitiveAppActive.value = (siteLabel != null)
+                if (siteLabel != null) {
+                    lastCapturedElements = emptyList()
+                    return ExecutionResult.Blocked(
+                        "Ignored: $siteLabel is protected by the Money/Payment Site Shield."
                     )
                 }
             }
@@ -1051,6 +1123,47 @@ class MyControlAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun detectBlockedPaymentSiteOnRoot(root: AccessibilityNodeInfo): String? {
+        val collected = mutableListOf<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < MAX_PAYMENT_SCAN_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            val count = node.childCount
+            for (i in 0 until count) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+            if (!node.isVisibleToUser) continue
+
+            val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+            val isUrlBar = viewId.contains("url") ||
+                viewId.contains("location_bar") ||
+                viewId.contains("address") ||
+                viewId.contains("omnibox")
+
+            val text = node.text?.toString()?.trim().orEmpty()
+            if (text.isNotEmpty() && (isUrlBar || text.length <= 120)) {
+                collected.add(text)
+            }
+            if (isUrlBar) continue
+
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            if (desc.isNotEmpty() && desc.length <= 120) {
+                collected.add(desc)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val hint = node.hintText?.toString()?.trim().orEmpty()
+                if (hint.isNotEmpty() && hint.length <= 120) {
+                    collected.add(hint)
+                }
+            }
+        }
+        return SensitiveAppBlocklist.detectBlockedPaymentSiteInTexts(collected)
+    }
+
     @Suppress("DEPRECATION")
     private fun recycleSafely(node: AccessibilityNodeInfo) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -1062,6 +1175,8 @@ class MyControlAccessibilityService : AccessibilityService() {
         private const val MAX_NODE_VISITS = 900
         private const val MAX_SNAPSHOT_NODES = 700
         private const val MAX_SNAPSHOT_ELEMENTS = 60
+        private const val MAX_PAYMENT_SCAN_NODES = 140
+        private const val PAYMENT_SITE_SCAN_INTERVAL_MS = 450L
         private const val MAX_ANCESTOR_HOPS = 6
 
         @Volatile
@@ -1080,6 +1195,9 @@ class MyControlAccessibilityService : AccessibilityService() {
 
         private val _isSensitiveAppActive = MutableStateFlow(false)
         val isSensitiveAppActive: StateFlow<Boolean> = _isSensitiveAppActive.asStateFlow()
+
+        private val _activePaymentSiteLabel = MutableStateFlow<String?>(null)
+        val activePaymentSiteLabel: StateFlow<String?> = _activePaymentSiteLabel.asStateFlow()
 
         private val _tapVisualEvent = MutableStateFlow<TapVisualEvent?>(null)
         val tapVisualEvent: StateFlow<TapVisualEvent?> = _tapVisualEvent.asStateFlow()

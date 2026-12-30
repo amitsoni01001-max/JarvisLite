@@ -116,10 +116,10 @@ class ScreenRecordService : Service() {
                     emitErrorAndStop("Screen recording permission data missing.")
                     return START_NOT_STICKY
                 }
-                if (SensitiveAppBlocklist.isBlockedPackage(MyControlAccessibilityService.foregroundPackage.value)) {
-                    val label = SensitiveAppBlocklist.describeBlockedPackage(
-                        MyControlAccessibilityService.foregroundPackage.value
-                    )
+                val activeSiteLabel = MyControlAccessibilityService.activePaymentSiteLabel.value
+                val fgPkg = MyControlAccessibilityService.foregroundPackage.value
+                if (SensitiveAppBlocklist.isBlockedPackage(fgPkg) || !activeSiteLabel.isNullOrBlank()) {
+                    val label = activeSiteLabel ?: SensitiveAppBlocklist.describeBlockedPackage(fgPkg)
                     _lastEvent.value = ScreenRecordEvent.StoppedForSafety(
                         appLabel = label,
                         savedFileName = null,
@@ -309,7 +309,8 @@ class ScreenRecordService : Service() {
             MyControlAccessibilityService.isSensitiveAppActive.collect { active ->
                 if (active && _isRecording.value) {
                     val pkg = MyControlAccessibilityService.foregroundPackage.value
-                    val label = SensitiveAppBlocklist.describeBlockedPackage(pkg)
+                    val label = MyControlAccessibilityService.activePaymentSiteLabel.value
+                        ?: SensitiveAppBlocklist.describeBlockedPackage(pkg)
                     stopRecordingAndFinish(abortedForSafety = true, safetyLabel = label)
                 }
             }

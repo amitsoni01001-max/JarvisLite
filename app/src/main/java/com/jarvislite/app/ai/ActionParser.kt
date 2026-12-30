@@ -133,7 +133,7 @@ object ActionParser {
         val stepsArray = json.optJSONArray("steps")
         val parsedSteps = mutableListOf<PlannedStep>()
         if (stepsArray != null) {
-            val limit = minOf(stepsArray.length(), 6)
+            val limit = minOf(stepsArray.length(), MultiStepCommandParser.MAX_STEPS)
             for (i in 0 until limit) {
                 val obj = stepsArray.optJSONObject(i) ?: continue
                 val sa = obj.optString("action", "").trim()

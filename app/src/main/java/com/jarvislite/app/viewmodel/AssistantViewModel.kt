@@ -91,6 +91,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearCustomInstructions() = engine.clearCustomInstructions()
 
+    // --- v9.3 Actionable Jarvis Operating Manual ---
+    fun setOperatingManualEnabled(enabled: Boolean) = engine.setOperatingManualEnabled(enabled)
+
+    fun setOperatingManualCustomText(text: String) = engine.setOperatingManualCustomText(text)
+
     // --- v9.0 Voice Lock & Noise Cancellation ---
     fun setVoiceLockEnabled(enabled: Boolean) = engine.setVoiceLockEnabled(enabled)
 

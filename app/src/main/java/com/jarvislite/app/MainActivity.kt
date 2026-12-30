@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
             JarvisLiteTheme(starkHud = uiState.starkHudTheme) {
                 var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
+                var instructionsInitialTab by rememberSaveable { mutableStateOf(0) }
                 var pendingAutoStartOverlay by rememberSaveable { mutableStateOf(false) }
                 var suppressNextAutoLock by remember { mutableStateOf(false) }
 
@@ -239,9 +240,9 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_RESUME -> {
-                                assistantViewModel.setUiInForeground(true)
                                 assistantViewModel.refreshSystemStatuses()
                                 assistantViewModel.onAppResumed(suppressNextAutoLock)
+                                assistantViewModel.setUiInForeground(true)
                                 suppressNextAutoLock = false
                                 val liveState = assistantViewModel.uiState.value
                                 if (pendingAutoStartOverlay && Settings.canDrawOverlays(this@MainActivity)) {
@@ -317,7 +318,10 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleInstruction = { assistantViewModel.toggleCustomInstruction(it) },
                                 onDeleteInstruction = { assistantViewModel.deleteCustomInstruction(it) },
-                                onClearAll = { assistantViewModel.clearCustomInstructions() }
+                                onClearAll = { assistantViewModel.clearCustomInstructions() },
+                                initialTab = instructionsInitialTab,
+                                onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
+                                onSaveOperatingManualNotes = { assistantViewModel.setOperatingManualCustomText(it) }
                             )
                         }
 
@@ -371,7 +375,15 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onOpenGuide = { currentRoute = AppRoute.GUIDE },
-                                onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
+                                onOpenInstructions = {
+                                    instructionsInitialTab = 0
+                                    currentRoute = AppRoute.INSTRUCTIONS
+                                },
+                                onOpenOperatingManual = {
+                                    instructionsInitialTab = 1
+                                    currentRoute = AppRoute.INSTRUCTIONS
+                                },
+                                onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onSaveSettings = { key, model, confirmAll ->
                                     assistantViewModel.saveSettings(key, model, confirmAll)
@@ -408,7 +420,15 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                                 onOpenGuide = { currentRoute = AppRoute.GUIDE },
-                                onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
+                                onOpenInstructions = {
+                                    instructionsInitialTab = 0
+                                    currentRoute = AppRoute.INSTRUCTIONS
+                                },
+                                onOpenOperatingManual = {
+                                    instructionsInitialTab = 1
+                                    currentRoute = AppRoute.INSTRUCTIONS
+                                },
+                                onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onLockNow = { assistantViewModel.lockAppNow() },
                                 onToggleOverlay = requestOverlayToggle,

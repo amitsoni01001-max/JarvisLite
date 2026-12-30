@@ -4,9 +4,15 @@ import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AssistantAction
 import com.jarvislite.app.model.CustomInstructionItem
 
+enum class PreferredSpeechLanguage {
+    HINGLISH,
+    HINDI_DEVANAGARI,
+    ENGLISH
+}
+
 /**
  * Pure-Kotlin helper that sanitizes and formats Gemini-style Custom Instructions
- * ("Saved Rules") into a safe numbered system-prompt block.
+ * ("Saved Rules") into a high-priority system-prompt block and per-turn reminder.
  */
 object CustomInstructionFormatter {
 
@@ -16,13 +22,34 @@ object CustomInstructionFormatter {
     private val ACTION_OVERRIDE_KEYWORDS = setOf(
         "open", "kholo", "khol", "use", "spotify", "youtube", "music", "gaana", "song",
         "whatsapp", "call", "chrome", "browser", "maps", "alarm", "timer", "volume",
-        "torch", "camera", "app", "instead", "always open", "hamesha"
+        "torch", "camera", "screenshot", "record", "screen cast", "app", "instead",
+        "ke bajay", "ki jagah", "shortcut", "mode", "always open", "hamesha"
+    )
+
+    private val CONDITIONAL_OR_BEHAVIOR_KEYWORDS = listOf(
+        "jab ", "agar ", "when ", "if ", "whenever ", "kabhi ", "mat ", "never ",
+        "don't ", "do not ", "instead", "ke bajay", "ki jagah", "har jawab",
+        "har baar", "har command", "every reply", "every time", "always say",
+        "hamesha bolo", "shortcut", "mode", "marathi", "gujarati", "punjabi",
+        "bengali", "tamil", "telugu", "urdu", "shayari", "joke", "detail",
+        "detailed", "lamba", "जब ", "अगर ", "कभी ", "मत ", "हर जवाब", "हर बार"
+    )
+
+    private val SIMPLE_ADDRESS_OR_LANG_MARKERS = listOf(
+        "call me", "address me", "my name is", "mera naam", "bol kar", "bulao",
+        "bula", "hindi me", "hindi mein", "saral hindi", "simple hindi",
+        "shuddh hindi", "pure hindi", "devanagari", "hinglish", "in english",
+        "english me", "english mein", "only english", "sirf english",
+        "short", "chhota", "chhoti", "simple", "saral", "polite", "friendly",
+        "हिंदी में", "सरल हिंदी", "आसान हिंदी"
     )
 
     private val ADDRESS_PATTERNS = listOf(
-        Regex("(?:call|address)\\s+me\\s+(?:as\\s+)?['\"]?([\\p{L}0-9]{2,20})['\"]?", RegexOption.IGNORE_CASE),
-        Regex("mujhe\\s+(?:hamesha\\s+)?['\"]([\\p{L}0-9]{2,20})['\"]\\s*(?:bol|keh|bula)", RegexOption.IGNORE_CASE),
-        Regex("mujhe\\s+(?:hamesha\\s+)?([\\p{L}0-9]{2,20})\\s+bol\\s*kar", RegexOption.IGNORE_CASE)
+        Regex("(?:call|address)\\s+me\\s+(?:as\\s+)?['\"]?([\\p{L}\\p{M}0-9]{2,20}(?:\\s+(?:ji|sir|bhai|boss|जी))?)['\"]?", RegexOption.IGNORE_CASE),
+        Regex("mujhe\\s+(?:hamesha\\s+)?['\"]([\\p{L}\\p{M}0-9]{2,20}(?:\\s+(?:ji|sir|bhai|boss|जी))?)['\"]\\s*(?:bol|keh|bula|address)", RegexOption.IGNORE_CASE),
+        Regex("mujhe\\s+(?:hamesha\\s+)?([\\p{L}\\p{M}0-9]{2,20}(?:\\s+(?:ji|sir|bhai|boss|जी))?)\\s+(?:bol\\s*kar|keh\\s*kar|bulao|bula)", RegexOption.IGNORE_CASE),
+        Regex("(?:my\\s+name\\s+is|mera\\s+naam)\\s+['\"]?([\\p{L}\\p{M}0-9]{2,20}(?:\\s+(?:ji|जी))?)['\"]?(?:\\s+hai)?", RegexOption.IGNORE_CASE),
+        Regex("मुझे\\s+(?:हमेशा\\s+)?['\"]?([\\p{L}\\p{M}0-9]{2,20}(?:\\s+(?:जी|सर|भाई))?)['\"]?\\s*(?:बोल|कह|बुला)", RegexOption.IGNORE_CASE)
     )
 
     fun sanitizeRuleText(raw: String): String {
@@ -51,8 +78,8 @@ object CustomInstructionFormatter {
 
         return buildString {
             appendLine(
-                "USER CUSTOM INSTRUCTIONS (Saved Info — FOLLOW STRICTLY for user's name, persona, language, " +
-                    "preferred apps, shortcuts, and reply style; NEVER override banking/UPI blocklist or mandatory safety confirmations):"
+                "HIGHEST PRIORITY — USER CUSTOM INSTRUCTIONS (Saved Info — FOLLOW STRICTLY on every turn for user's name, persona, language, " +
+                    "preferred apps, shortcuts, triggers, and reply style; NEVER override banking/UPI blocklist, payment website shield, or mandatory safety confirmations):"
             )
             activeRules.forEachIndexed { index, rule ->
                 append(index + 1)
@@ -65,10 +92,62 @@ object CustomInstructionFormatter {
         }
     }
 
+    fun formatTurnReminder(
+        instructions: List<CustomInstructionItem>,
+        enabled: Boolean
+    ): String {
+        if (!enabled) return ""
+        val activeRules = instructions
+            .asSequence()
+            .filter { it.enabled }
+            .map { sanitizeRuleText(it.text) }
+            .filter { it.isNotEmpty() }
+            .take(12)
+            .toList()
+        if (activeRules.isEmpty()) return ""
+        val joined = activeRules.mapIndexed { idx, r -> "${idx + 1}. $r" }.joinToString(" | ")
+        return "[OBEY USER SAVED RULES STRICTLY: $joined]"
+    }
+
+    fun extractPreferredLanguage(
+        instructions: List<CustomInstructionItem>,
+        enabled: Boolean
+    ): PreferredSpeechLanguage? {
+        if (!enabled) return null
+        val combined = instructions
+            .filter { it.enabled }
+            .joinToString(" ") { sanitizeRuleText(it.text).lowercase() }
+        if (combined.isBlank()) return null
+
+        val wantsHindi = combined.contains("hindi me") ||
+            combined.contains("hindi mein") ||
+            combined.contains("shuddh hindi") ||
+            combined.contains("pure hindi") ||
+            combined.contains("devanagari") ||
+            combined.contains("saral hindi") ||
+            combined.contains("simple hindi") ||
+            combined.contains("हिंदी में") ||
+            combined.contains("सरल हिंदी")
+        val wantsHinglish = combined.contains("hinglish")
+        val wantsEnglish = combined.contains("only english") ||
+            combined.contains("sirf english") ||
+            combined.contains("in english") ||
+            combined.contains("english me") ||
+            combined.contains("english mein") ||
+            combined.contains("speak english")
+
+        return when {
+            wantsEnglish && !wantsHindi && !wantsHinglish -> PreferredSpeechLanguage.ENGLISH
+            wantsHindi -> PreferredSpeechLanguage.HINDI_DEVANAGARI
+            wantsHinglish -> PreferredSpeechLanguage.HINGLISH
+            else -> null
+        }
+    }
+
     /**
      * Checks whether active Custom Instructions could change how a deterministic local command
-     * executes (e.g., "Music ke liye Spotify kholo"). Pure persona/tone rules return false so
-     * fast-path commands execute in <20 ms!
+     * executes or speaks. Routes conditional, trigger, behavioral, app-override, and non-trivial
+     * saved rules to Gemini so saved instructions are ALWAYS respected.
      */
     fun ruleMayAffectCommand(
         instructions: List<CustomInstructionItem>,
@@ -83,19 +162,22 @@ object CustomInstructionFormatter {
             .filter { it.isNotEmpty() }
         if (activeRules.isEmpty()) return false
         if (localAction == null) return true
+
         if (localAction.action in setOf(
                 ActionType.SCREEN_CAST,
                 ActionType.TAKE_SCREENSHOT,
                 ActionType.SCREEN_RECORD
             )
         ) {
-            return false
+            return activeRules.any { r ->
+                r.contains("screenshot") || r.contains("record") || r.contains("screen cast")
+            }
         }
 
         val commandWords = command.lowercase()
             .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\s]"), " ")
             .split(' ')
-            .filter { it.length >= 4 }
+            .filter { it.length >= 3 }
 
         val targetLower = localAction.target.lowercase()
         val actionHints = when (localAction.action) {
@@ -107,36 +189,43 @@ object CustomInstructionFormatter {
             ActionType.NAVIGATE_MAPS -> listOf("maps", "route", "navigation")
             ActionType.SET_ALARM -> listOf("alarm")
             ActionType.SET_TIMER -> listOf("timer")
-            ActionType.ADJUST_VOLUME -> listOf("volume", "sound")
+            ActionType.ADJUST_VOLUME -> listOf("volume", "sound", "awaz", "awaaz")
             ActionType.TOGGLE_FLASHLIGHT -> listOf("torch", "flashlight")
             ActionType.OPEN_CAMERA -> listOf("camera", "photo", "selfie")
             else -> emptyList()
         }.filter { it.isNotBlank() }
 
         for (rule in activeRules) {
-            val hasActionOverride = ACTION_OVERRIDE_KEYWORDS.any { kw -> rule.contains(kw) }
-            if (!hasActionOverride) continue
-            if (actionHints.any { hint -> rule.contains(hint) }) return true
+            if (CONDITIONAL_OR_BEHAVIOR_KEYWORDS.any { kw -> rule.contains(kw) }) return true
             if (commandWords.any { word -> rule.contains(word) }) return true
+            val hasActionOverride = ACTION_OVERRIDE_KEYWORDS.any { kw -> rule.contains(kw) }
+            if (hasActionOverride && actionHints.any { hint -> rule.contains(hint) }) return true
+            if (!isPureSimpleNameOrLanguageRule(rule)) return true
         }
         return false
     }
 
+    private fun isPureSimpleNameOrLanguageRule(ruleLower: String): Boolean {
+        return SIMPLE_ADDRESS_OR_LANG_MARKERS.any { marker -> ruleLower.contains(marker) }
+    }
+
     /**
-     * Extracts preferred user address title (e.g., "Boss" from "Mujhe hamesha 'Boss' bol kar address karo")
-     * so even <20 ms local fast-path replies honor the user's saved greeting.
+     * Extracts preferred user address title (e.g., "Boss", "Amit ji", "अमित जी")
+     * so even local fast-path and fallback replies honor the user's saved greeting.
      */
     fun extractPreferredAddressName(
         instructions: List<CustomInstructionItem>,
         enabled: Boolean
     ): String? {
         if (!enabled) return null
+        val rejected = setOf("hamesha", "always", "sirf", "only", "short", "simple", "polite", "hindi", "english", "hinglish")
         for (item in instructions) {
             if (!item.enabled) continue
             val text = sanitizeRuleText(item.text)
             for (regex in ADDRESS_PATTERNS) {
                 val candidate = regex.find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-                if (candidate.isNotEmpty() && !candidate.equals("hamesha", ignoreCase = true)) {
+                val firstWord = candidate.substringBefore(' ').lowercase()
+                if (candidate.isNotEmpty() && firstWord !in rejected) {
                     return candidate
                 }
             }

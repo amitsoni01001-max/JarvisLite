@@ -41,7 +41,7 @@ class SpeechRecognizerManager(
     private var speechRecognizer: SpeechRecognizer? = null
     private var watchdogRunnable: Runnable? = null
 
-    fun startListening(localeTag: String) {
+    fun startListening(localeTag: String, silenceMs: Long = 2200L) {
         runOnMain {
             val mySessionId = sessionCounter.incrementAndGet()
             cancelWatchdog()
@@ -153,6 +153,7 @@ class SpeechRecognizerManager(
 
             speechRecognizer = recognizer
 
+            val safeSilenceMs = silenceMs.coerceIn(1100L, 4000L)
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
                 putExtra(
@@ -162,7 +163,12 @@ class SpeechRecognizerManager(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, safeSilenceMs)
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    (safeSilenceMs - 400L).coerceAtLeast(1000L)
+                )
             }
 
             // 4.5-second watchdog: recover cleanly if the OEM speech service hangs before onReadyForSpeech.

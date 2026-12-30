@@ -6,6 +6,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.jarvislite.app.ai.CommandPatternLearner
 import com.jarvislite.app.ai.CustomInstructionFormatter
+import com.jarvislite.app.ai.JarvisOperatingManual
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AllowedPasscodeUser
 import com.jarvislite.app.model.CustomInstructionItem
@@ -558,6 +559,21 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putBoolean(KEY_WAKE_WORD_ALWAYS_ON, enabled).apply()
     }
 
+    // --- v9.3 Actionable Jarvis Operating Manual ---
+    fun isOperatingManualEnabled(): Boolean = prefs.getBoolean(KEY_OPERATING_MANUAL_ENABLED, true)
+
+    fun setOperatingManualEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OPERATING_MANUAL_ENABLED, enabled).apply()
+    }
+
+    fun getOperatingManualCustomText(): String =
+        prefs.getString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, "").orEmpty().trim()
+
+    fun setOperatingManualCustomText(text: String) {
+        val clean = JarvisOperatingManual.sanitizeCustomNotes(text)
+        prefs.edit().putString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, clean).apply()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
@@ -618,5 +634,7 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_SHOW_CANCEL_CMD_BUTTON = "show_cancel_cmd_button"
         private const val KEY_SPEECH_PAUSE_MODE = "speech_pause_mode"
         private const val KEY_WAKE_WORD_ALWAYS_ON = "wake_word_always_on"
+        private const val KEY_OPERATING_MANUAL_ENABLED = "operating_manual_enabled"
+        private const val KEY_OPERATING_MANUAL_CUSTOM_TEXT = "operating_manual_custom_text"
     }
 }

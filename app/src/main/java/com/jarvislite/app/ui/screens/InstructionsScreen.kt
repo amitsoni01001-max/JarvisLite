@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -28,6 +29,7 @@ import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,7 +55,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
 import com.jarvislite.app.ai.CustomInstructionFormatter
+import com.jarvislite.app.ai.JarvisOperatingManual
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.ui.theme.StarkBgDeep
@@ -67,8 +72,8 @@ import com.jarvislite.app.ui.theme.StarkTextPrimary
 import com.jarvislite.app.ui.theme.StarkTextSecondary
 
 /**
- * Dedicated Gemini-style "Custom Instructions" (Saved Rules) screen.
- * Saved rules persist in EncryptedSharedPreferences and guide every voice, text, and Screen Cast reply.
+ * Dedicated Gemini-style "Custom Instructions" (Saved Rules) AND actionable
+ * "Jarvis Operating Manual" screen with independent ON/OFF switches.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,19 +85,28 @@ fun InstructionsScreen(
     onUpdateInstruction: (String, String) -> Unit,
     onToggleInstruction: (String) -> Unit,
     onDeleteInstruction: (String) -> Unit,
-    onClearAll: () -> Unit
+    onClearAll: () -> Unit,
+    initialTab: Int = 0,
+    onToggleOperatingManual: (Boolean) -> Unit = {},
+    onSaveOperatingManualNotes: (String) -> Unit = {}
 ) {
+    var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var draftRule by rememberSaveable { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<CustomInstructionItem?>(null) }
     var editingText by remember { mutableStateOf("") }
+    var manualIsHinglish by rememberSaveable { mutableStateOf(true) }
+    var manualNotesDraft by rememberSaveable(uiState.operatingManualCustomText) {
+        mutableStateOf(uiState.operatingManualCustomText)
+    }
+    var manualNotesSavedVisible by remember { mutableStateOf(false) }
 
     val starterRules = remember {
         listOf(
+            "Hamesha saral Hindi me baat karo",
             "Mujhe hamesha 'Boss' bol kar address karo",
-            "Hamesha short aur simple Hinglish me jawab do",
             "Music ke liye hamesha Spotify kholo",
-            "Har jawab polite aur friendly rakho",
-            "Reply hamesha 1 chhoti line me do"
+            "Jab main office mode bolun to volume mute karo aur WhatsApp kholo",
+            "Har jawab polite aur chhota rakho"
         )
     }
 
@@ -172,27 +186,40 @@ fun InstructionsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Custom Instructions",
+                            text = if (selectedTab == 0) "Custom Instructions" else "Jarvis Operating Manual",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = StarkMarkGold
                         )
                         Text(
-                            text = if (uiState.customInstructionsEnabled) {
-                                "$activeCount active · Gemini-style Saved Rules"
+                            text = if (selectedTab == 0) {
+                                if (uiState.customInstructionsEnabled) {
+                                    "$activeCount active · Top-Priority Saved Rules"
+                                } else {
+                                    "Saved Rules paused globally"
+                                }
                             } else {
-                                "Paused globally"
+                                if (uiState.operatingManualEnabled) {
+                                    "ACTIVE · Full Non-Money Control (12 steps)"
+                                } else {
+                                    "OFF · Conservative Mode"
+                                }
                             },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.5.sp,
-                            color = if (uiState.customInstructionsEnabled) StarkEmerald else StarkTextSecondary
+                            color = if ((selectedTab == 0 && uiState.customInstructionsEnabled) ||
+                                (selectedTab == 1 && uiState.operatingManualEnabled)
+                            ) StarkEmerald else StarkTextSecondary
                         )
                     }
                 },
                 actions = {
                     Switch(
-                        checked = uiState.customInstructionsEnabled,
-                        onCheckedChange = onToggleEnabled,
+                        checked = if (selectedTab == 0) uiState.customInstructionsEnabled else uiState.operatingManualEnabled,
+                        onCheckedChange = { checked ->
+                            if (selectedTab == 0) onToggleEnabled(checked)
+                            else onToggleOperatingManual(checked)
+                        },
                         modifier = Modifier.padding(end = 10.dp)
                     )
                 }
@@ -207,237 +234,529 @@ fun InstructionsScreen(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Info card
+            // Apple-style 2-tab segmented switcher
             Surface(
-                color = Color(0xFF101B2D),
-                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF0A1424),
+                shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = StarkMarkGold,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Yahan apni pasand ke rules save karein (jaise Gemini 'Saved Info'). J.A.R.V.I.S. har voice, text, aur Screen Cast command me in rules ko follow karega.",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = StarkTextSecondary
-                    )
-                }
-            }
-
-            // Add new rule card
-            Surface(
-                color = Color(0xFF101B2D),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Add New Instruction",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = StarkNeonCyan
-                    )
-                    OutlinedTextField(
-                        value = draftRule,
-                        onValueChange = { draftRule = it.take(CustomInstructionFormatter.MAX_RULE_CHARS) },
-                        placeholder = {
-                            Text(
-                                text = "e.g., Mujhe hamesha 'Boss' bol kar baat karo...",
-                                fontSize = 12.5.sp,
-                                color = StarkTextSecondary
-                            )
-                        },
-                        maxLines = 3,
+                    val isRules = selectedTab == 0
+                    Surface(
+                        color = if (isRules) StarkNeonCyan.copy(alpha = 0.18f) else Color.Transparent,
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = StarkBgDeep,
-                            unfocusedContainerColor = StarkBgDeep,
-                            focusedBorderColor = StarkNeonCyan,
-                            unfocusedBorderColor = StarkBorderCyan,
-                            focusedTextColor = StarkTextPrimary,
-                            unfocusedTextColor = StarkTextPrimary,
-                            cursorColor = StarkNeonCyan
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        border = if (isRules) BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.55f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = 0 }
                     ) {
-                        Text(
-                            text = "${draftRule.length}/${CustomInstructionFormatter.MAX_RULE_CHARS}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = StarkTextSecondary
-                        )
-                        Button(
-                            onClick = {
-                                if (draftRule.isNotBlank()) {
-                                    onAddInstruction(draftRule)
-                                    draftRule = ""
-                                }
-                            },
-                            enabled = draftRule.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = StarkNeonCyan,
-                                contentColor = StarkBgDeep,
-                                disabledContainerColor = StarkSurfaceElevated,
-                                disabledContentColor = StarkTextSecondary.copy(alpha = 0.5f)
-                            )
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Save,
+                                imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                tint = if (isRules) StarkMarkGold else StarkTextSecondary,
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save Instruction", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text(
+                                text = "Saved Rules ($activeCount)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isRules) StarkTextPrimary else StarkTextSecondary
+                            )
+                        }
+                    }
+
+                    val isManual = selectedTab == 1
+                    Surface(
+                        color = if (isManual) StarkEmerald.copy(alpha = 0.18f) else Color.Transparent,
+                        shape = RoundedCornerShape(12.dp),
+                        border = if (isManual) BorderStroke(1.dp, StarkEmerald.copy(alpha = 0.55f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = 1 }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MenuBook,
+                                contentDescription = null,
+                                tint = if (isManual) StarkEmerald else StarkTextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Operating Manual",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isManual) StarkTextPrimary else StarkTextSecondary
+                            )
                         }
                     }
                 }
             }
 
-            // 1-Tap Starter Examples
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Quick Starter Examples (1-Tap Add)",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = StarkMarkGold
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (selectedTab == 0) {
+                // Info card
+                Surface(
+                    color = Color(0xFF101B2D),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    starterRules.forEach { sample ->
-                        AssistChip(
-                            onClick = { onAddInstruction(sample) },
-                            label = {
-                                Text(
-                                    text = "+ $sample",
-                                    fontSize = 11.sp,
-                                    color = StarkTextPrimary
-                                )
-                            },
-                            border = AssistChipDefaults.assistChipBorder(
-                                enabled = true,
-                                borderColor = StarkBorderCyan
-                            ),
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = StarkSurface
-                            )
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = StarkMarkGold,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Yahan apni pasand ke rules save karein (jaise Gemini 'Saved Info'). v9.3 me saved rules system prompt ke TOP par jate hain aur har voice, text, multi-step aur Screen Cast command me strictly follow hote hain.",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = StarkTextSecondary
                         )
                     }
                 }
-            }
 
-            // Saved Rules List
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Saved Instructions (${uiState.customInstructions.size})",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = StarkTextPrimary
-                )
-                if (uiState.customInstructions.isNotEmpty()) {
-                    TextButton(onClick = onClearAll) {
-                        Text("Clear All", color = StarkCrimson, fontSize = 12.sp)
-                    }
-                }
-            }
-
-            if (uiState.customInstructions.isEmpty()) {
+                // Add new rule card
                 Surface(
-                    color = StarkSurface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.5f)),
+                    color = Color(0xFF101B2D),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Abhi koi custom instruction saved nahi hai. Upar type karein ya starter example chip par tap karein.",
-                        fontSize = 12.sp,
-                        color = StarkTextSecondary,
-                        modifier = Modifier.padding(14.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Add New Instruction",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StarkNeonCyan
+                        )
+                        OutlinedTextField(
+                            value = draftRule,
+                            onValueChange = { draftRule = it.take(CustomInstructionFormatter.MAX_RULE_CHARS) },
+                            placeholder = {
+                                Text(
+                                    text = "e.g., Hamesha saral Hindi me jawab do aur mujhe 'Boss' bolo...",
+                                    fontSize = 12.5.sp,
+                                    color = StarkTextSecondary
+                                )
+                            },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = StarkBgDeep,
+                                unfocusedContainerColor = StarkBgDeep,
+                                focusedBorderColor = StarkNeonCyan,
+                                unfocusedBorderColor = StarkBorderCyan,
+                                focusedTextColor = StarkTextPrimary,
+                                unfocusedTextColor = StarkTextPrimary,
+                                cursorColor = StarkNeonCyan
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${draftRule.length}/${CustomInstructionFormatter.MAX_RULE_CHARS}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = StarkTextSecondary
+                            )
+                            Button(
+                                onClick = {
+                                    if (draftRule.isNotBlank()) {
+                                        onAddInstruction(draftRule)
+                                        draftRule = ""
+                                    }
+                                },
+                                enabled = draftRule.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = StarkNeonCyan,
+                                    contentColor = StarkBgDeep,
+                                    disabledContainerColor = StarkSurfaceElevated,
+                                    disabledContentColor = StarkTextSecondary.copy(alpha = 0.5f)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Save,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save Instruction", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
+                        }
+                    }
                 }
-            } else {
-                uiState.customInstructions.forEach { rule ->
-                    val effectiveActive = uiState.customInstructionsEnabled && rule.enabled
+
+                // 1-Tap Starter Examples
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Quick Starter Examples (1-Tap Add)",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StarkMarkGold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        starterRules.forEach { sample ->
+                            AssistChip(
+                                onClick = { onAddInstruction(sample) },
+                                label = {
+                                    Text(
+                                        text = "+ $sample",
+                                        fontSize = 11.sp,
+                                        color = StarkTextPrimary
+                                    )
+                                },
+                                border = AssistChipDefaults.assistChipBorder(
+                                    enabled = true,
+                                    borderColor = StarkBorderCyan
+                                ),
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = StarkSurface
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Saved Rules List
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Saved Instructions (${uiState.customInstructions.size})",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = StarkTextPrimary
+                    )
+                    if (uiState.customInstructions.isNotEmpty()) {
+                        TextButton(onClick = onClearAll) {
+                            Text("Clear All", color = StarkCrimson, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                if (uiState.customInstructions.isEmpty()) {
                     Surface(
-                        color = if (effectiveActive) StarkSurfaceElevated else StarkSurface,
+                        color = StarkSurface,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (effectiveActive) StarkNeonCyan.copy(alpha = 0.55f)
-                            else StarkBorderCyan.copy(alpha = 0.45f)
-                        ),
+                        border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = "Abhi koi custom instruction saved nahi hai. Upar type karein ya starter example chip par tap karein.",
+                            fontSize = 12.sp,
+                            color = StarkTextSecondary,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    uiState.customInstructions.forEach { rule ->
+                        val effectiveActive = uiState.customInstructionsEnabled && rule.enabled
+                        Surface(
+                            color = if (effectiveActive) StarkSurfaceElevated else StarkSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (effectiveActive) StarkNeonCyan.copy(alpha = 0.55f)
+                                else StarkBorderCyan.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Switch(
-                                checked = rule.enabled,
-                                onCheckedChange = { onToggleInstruction(rule.id) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Switch(
+                                    checked = rule.enabled,
+                                    onCheckedChange = { onToggleInstruction(rule.id) }
+                                )
+                                Text(
+                                    text = rule.text,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    color = if (effectiveActive) StarkTextPrimary else StarkTextSecondary.copy(alpha = 0.65f),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        editingText = rule.text
+                                        editingItem = rule
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit instruction",
+                                        tint = StarkMarkGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteInstruction(rule.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete instruction",
+                                        tint = StarkCrimson,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // TAB 1: Actionable Jarvis Operating Manual
+                Surface(
+                    color = if (uiState.operatingManualEnabled) Color(0xFF072628) else Color(0xFF101B2D),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.operatingManualEnabled) StarkEmerald.copy(alpha = 0.6f)
+                        else Color.White.copy(alpha = 0.14f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiState.operatingManualEnabled) {
+                                    "Operating Manual: ACTIVE"
+                                } else {
+                                    "Operating Manual: OFF"
+                                },
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (uiState.operatingManualEnabled) StarkEmerald else StarkTextPrimary
                             )
                             Text(
-                                text = rule.text,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
-                                color = if (effectiveActive) StarkTextPrimary else StarkTextSecondary.copy(alpha = 0.65f),
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = {
-                                    editingText = rule.text
-                                    editingItem = rule
+                                text = if (uiState.operatingManualEnabled) {
+                                    "Full device & screen control (up to 12 steps) · Money/Payment apps & websites hard-excluded."
+                                } else {
+                                    "Paused — manual rules are NOT sent to Gemini and UI taps ask confirmation unless Screen Cast is ON."
                                 },
-                                modifier = Modifier.size(32.dp)
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = StarkTextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.operatingManualEnabled,
+                            onCheckedChange = onToggleOperatingManual
+                        )
+                    }
+                }
+
+                // Mandatory Money & Payment Site Exclusion Shield Banner
+                Surface(
+                    color = Color(0xFF062925),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, StarkEmerald.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = StarkEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Money/Payment Apps & Sites Excluded: PhonePe, GPay, Paytm, BHIM, banking/trading apps AUR Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, NetBanking, UPI PIN, Card/CVV checkout pages hamesha hard-blocked rahengi.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = StarkEmerald
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Operating Playbook (5 Chapters)",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = StarkMarkGold
+                    )
+                    FilterChip(
+                        selected = manualIsHinglish,
+                        onClick = { manualIsHinglish = !manualIsHinglish },
+                        label = {
+                            Text(
+                                text = if (manualIsHinglish) "Hinglish" else "English",
+                                fontSize = 11.sp
+                            )
+                        }
+                    )
+                }
+
+                JarvisOperatingManual.CHAPTERS.forEach { chapter ->
+                    Surface(
+                        color = Color(0xFF101B2D),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(13.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = if (manualIsHinglish) chapter.titleHinglish else chapter.titleEnglish,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = StarkNeonCyan
+                            )
+                            Text(
+                                text = if (manualIsHinglish) chapter.summaryHinglish else chapter.summaryEnglish,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = StarkTextSecondary
+                            )
+                        }
+                    }
+                }
+
+                // Custom Operating Manual Notes Editor
+                Surface(
+                    color = Color(0xFF101B2D),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Custom Manual Add-On Notes",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StarkMarkGold
+                        )
+                        Text(
+                            text = "Apne extra operating rules yahan likhein — jab Manual ON hoga, Jarvis inhe bhi playbook ke saath follow karega.",
+                            fontSize = 11.5.sp,
+                            color = StarkTextSecondary
+                        )
+                        OutlinedTextField(
+                            value = manualNotesDraft,
+                            onValueChange = {
+                                manualNotesDraft = it.take(JarvisOperatingManual.MAX_CUSTOM_NOTES_CHARS)
+                                manualNotesSavedVisible = false
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "e.g., Video open hone ke baad mute rakho. Subah alarm ke saath weather bhi batao...",
+                                    fontSize = 12.sp,
+                                    color = StarkTextSecondary
+                                )
+                            },
+                            minLines = 3,
+                            maxLines = 6,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = StarkBgDeep,
+                                unfocusedContainerColor = StarkBgDeep,
+                                focusedBorderColor = StarkNeonCyan,
+                                unfocusedBorderColor = StarkBorderCyan,
+                                focusedTextColor = StarkTextPrimary,
+                                unfocusedTextColor = StarkTextPrimary,
+                                cursorColor = StarkNeonCyan
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${manualNotesDraft.length}/${JarvisOperatingManual.MAX_CUSTOM_NOTES_CHARS}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = StarkTextSecondary
+                            )
+                            Button(
+                                onClick = {
+                                    onSaveOperatingManualNotes(manualNotesDraft)
+                                    manualNotesSavedVisible = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = StarkEmerald,
+                                    contentColor = StarkBgDeep
+                                )
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Edit instruction",
-                                    tint = StarkMarkGold,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Rounded.Save,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save Manual Notes", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
-                            IconButton(
-                                onClick = { onDeleteInstruction(rule.id) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete instruction",
-                                    tint = StarkCrimson,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        }
+                        if (manualNotesSavedVisible) {
+                            Text(
+                                text = "Manual notes saved securely.",
+                                fontSize = 11.5.sp,
+                                color = StarkEmerald,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
                 }
@@ -464,7 +783,7 @@ fun InstructionsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Safety note: Custom Instructions se Banking/UPI blocklist ya mandatory confirmation dialogs bypass nahi honge.",
+                        text = "Safety note: Custom Instructions ya Operating Manual se Banking/UPI apps, Payment websites, ya mandatory confirmation dialogs bypass nahi honge.",
                         fontSize = 11.sp,
                         color = StarkEmerald
                     )
