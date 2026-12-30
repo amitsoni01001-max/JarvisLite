@@ -42,12 +42,15 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -127,6 +130,8 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
+    onOpenVoiceSecurity: () -> Unit,
+    onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
     onToggleScreenCast: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -144,6 +149,7 @@ fun HomeScreen(
     onTextInputChange: (String) -> Unit,
     onSubmitText: () -> Unit,
     onRunQuickCommand: (String) -> Unit,
+    onCancelCommand: () -> Unit,
     onKillSwitchClick: () -> Unit,
     onClearLogs: () -> Unit,
     onConfirmPendingAction: () -> Unit,
@@ -166,6 +172,7 @@ fun HomeScreen(
     }
 
     val isStopped = uiState.killSwitchBanner != null
+    val isCommandBusy = uiState.isListening || uiState.isProcessing || uiState.isSpeaking || uiState.pendingConfirmation != null
     val activeRulesCount = if (uiState.customInstructionsEnabled) {
         uiState.customInstructions.count { it.enabled }
     } else {
@@ -295,10 +302,10 @@ fun HomeScreen(
                         isSpeaking = uiState.isSpeaking,
                         isStopped = isStopped,
                         onClick = {
-                            if (!uiState.micPermissionGranted) {
-                                onRequestMicPermission()
-                            } else {
-                                onToggleListening()
+                            when {
+                                !uiState.micPermissionGranted -> onRequestMicPermission()
+                                uiState.isProcessing || uiState.isSpeaking -> onCancelCommand()
+                                else -> onToggleListening()
                             }
                         },
                         modifier = Modifier.size(reactorSize)
@@ -330,6 +337,41 @@ fun HomeScreen(
                             }
                         }
                 )
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isCommandBusy,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
+                        color = Color(0xEE3B0B10),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Color(0xFFFF6B6B)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .padding(top = 14.dp)
+                            .clickable { onCancelCommand() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel Command",
+                                tint = Color(0xFFFFE4E6),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Cancel Command",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFFFE4E6)
+                            )
+                        }
+                    }
+                }
             }
 
             // Bottom — Single Apple-Style Minimized Pill + Home Indicator
@@ -429,6 +471,14 @@ fun HomeScreen(
                     controlCenterOpen = false
                     onOpenInstructions()
                 },
+                onOpenVoiceSecurity = {
+                    controlCenterOpen = false
+                    onOpenVoiceSecurity()
+                },
+                onLockNow = {
+                    controlCenterOpen = false
+                    onLockNow()
+                },
                 onToggleOverlay = onToggleOverlay,
                 onToggleScreenCast = onToggleScreenCast,
                 onToggleHandsFree = onToggleHandsFree,
@@ -442,6 +492,8 @@ fun HomeScreen(
                 onReplayReply = onReplayReply,
                 onTextInputChange = onTextInputChange,
                 onSubmitText = onSubmitText,
+                isCommandBusy = isCommandBusy,
+                onCancelCommand = onCancelCommand,
                 onRunQuickCommand = onRunQuickCommand,
                 onKillSwitchClick = onKillSwitchClick,
                 onClearLogs = onClearLogs
@@ -454,10 +506,14 @@ fun HomeScreen(
 private fun ControlCenterSheet(
     uiState: AssistantUiState,
     activeRulesCount: Int,
+    isCommandBusy: Boolean,
+    onCancelCommand: () -> Unit,
     onMinimize: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
+    onOpenVoiceSecurity: () -> Unit,
+    onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
     onToggleScreenCast: () -> Unit,
     onToggleHandsFree: (Boolean) -> Unit,
@@ -652,6 +708,20 @@ private fun ControlCenterSheet(
                             onClick = onReplayReply
                         )
                     }
+                    if (uiState.appLockEnabled) {
+                        MinimalPillButton(
+                            label = "Lock Now",
+                            icon = Icons.Rounded.Lock,
+                            onClick = onLockNow
+                        )
+                    }
+                    if (isCommandBusy) {
+                        MinimalPillButton(
+                            label = "Cancel Cmd",
+                            icon = Icons.Rounded.Close,
+                            onClick = onCancelCommand
+                        )
+                    }
                 }
 
                 // Apple Control Center 2x2 Big Squircle Toggle Tiles
@@ -735,6 +805,20 @@ private fun ControlCenterSheet(
                                 "Add personal rules like Gemini"
                             },
                             onClick = onOpenInstructions
+                        )
+                        MenuHairline()
+                        val lockChip = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"
+                        val voiceChip = if (uiState.voiceLockEnabled) {
+                            "Voice Lock (${uiState.voiceProfiles.count { it.enabled }})"
+                        } else {
+                            "Voice Lock OFF"
+                        }
+                        AppleMenuRow(
+                            icon = Icons.Rounded.Fingerprint,
+                            iconTint = if (uiState.appLockEnabled || uiState.voiceLockEnabled) PhaseGreen else StarkNeonCyan,
+                            title = "Voice Lock, App Lock & Patterns",
+                            subtitle = "$lockChip · $voiceChip · ${uiState.learnedPatterns.size} patterns",
+                            onClick = onOpenVoiceSecurity
                         )
                         MenuHairline()
                         AppleMenuRow(
@@ -881,7 +965,7 @@ private fun ControlCenterSheet(
                             icon = Icons.Rounded.StopCircle,
                             iconTint = PhaseRed,
                             title = "Emergency Stop (Kill Switch)",
-                            subtitle = "Stops voice, Screen Cast, Auto-Listen & TTS",
+                            subtitle = "Full stop: Screen Cast, Auto-Listen, Torch & Voice",
                             titleColor = Color(0xFFFCA5A5),
                             trailingIcon = null,
                             onClick = onKillSwitchClick

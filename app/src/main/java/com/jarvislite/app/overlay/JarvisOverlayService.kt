@@ -81,6 +81,7 @@ class JarvisOverlayService : Service() {
     private var orbColumn: LinearLayout? = null
     private var orbView: JarvisMiniOrbView? = null
     private var hudToggleChip: TextView? = null
+    private var cancelCmdChip: TextView? = null
     private var statusPill: TextView? = null
     private var hudPanel: LinearLayout? = null
     private var hudBadge: TextView? = null
@@ -88,6 +89,7 @@ class JarvisOverlayService : Service() {
     private var btnSpeak: TextView? = null
     private var btnCast: TextView? = null
     private var btnAuto: TextView? = null
+    private var btnCancelCmdHud: TextView? = null
     private var btnHeaderMute: TextView? = null
     private var confirmCard: LinearLayout? = null
     private var confirmTitle: TextView? = null
@@ -140,6 +142,10 @@ class JarvisOverlayService : Service() {
                 engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb stopped from notification.")
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_CANCEL_CMD -> {
+                engine.cancelCurrentCommand()
+                showTemporaryStatus("Command stopped — Ready", isError = false, autoHide = true)
             }
             ACTION_LISTEN -> {
                 if (hudExpanded) toggleHudExpanded()
@@ -232,13 +238,14 @@ class JarvisOverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val speakIntent = Intent(this, JarvisOverlayService::class.java).apply {
-            action = ACTION_LISTEN
+        val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null
+        val firstActionIntent = Intent(this, JarvisOverlayService::class.java).apply {
+            action = if (commandBusy) ACTION_CANCEL_CMD else ACTION_LISTEN
         }
-        val speakPending = PendingIntent.getService(
+        val firstActionPending = PendingIntent.getService(
             this,
-            2,
-            speakIntent,
+            if (commandBusy) 3 else 2,
+            firstActionIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -267,6 +274,7 @@ class JarvisOverlayService : Service() {
             state.isListening && state.isHearingSpeech -> "Hearing your voice..."
             state.isListening -> if (state.screenCastEnabled) "Vision listening... Speak now" else "Listening... Speak now"
             state.isProcessing -> if (state.screenCastEnabled) "Analyzing screen + command..." else "Thinking with Gemini..."
+            state.isSpeaking -> "Speaking reply..."
             state.screenCastEnabled -> "Screen Cast LIVE · Tap Speak over any app"
             state.handsFreeMode -> "Auto-Listen ON · Tap Speak anytime"
             micFgsActive -> "Ready (BG Mic active) · Tap Speak"
@@ -274,7 +282,7 @@ class JarvisOverlayService : Service() {
         }
 
         val castLabel = if (state.screenCastEnabled) "Cast ON" else "Cast"
-        val speakLabel = if (state.isListening) "Stop" else "Speak"
+        val firstActionLabel = if (commandBusy) "Cancel Cmd" else "Speak"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_jarvis)
@@ -283,14 +291,15 @@ class JarvisOverlayService : Service() {
             .setContentIntent(openPending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(0, speakLabel, speakPending)
+            .addAction(0, firstActionLabel, firstActionPending)
             .addAction(0, castLabel, castPending)
             .addAction(0, "Stop Orb", stopPending)
             .build()
     }
 
     private fun updateNotificationIfNeeded(state: AssistantUiState) {
-        val signature = "${state.sensitiveAppActive}|${state.isListening}|${state.isHearingSpeech}|${state.isProcessing}|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
+        val hasPending = state.pendingConfirmation != null
+        val signature = "${state.sensitiveAppActive}|${state.isListening}|${state.isHearingSpeech}|${state.isProcessing}|${state.isSpeaking}|$hasPending|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
         if (signature == lastNotificationSignature) return
         lastNotificationSignature = signature
         runCatching {
@@ -439,6 +448,27 @@ class JarvisOverlayService : Service() {
                 toggleHudExpanded()
             }
         }
+        val stopCmdChip = TextView(this).apply {
+            text = "✕ STOP"
+            gravity = Gravity.CENTER
+            textSize = 9.0f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFE4E6"))
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EE3B0B10"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#FF6B6B"))
+            }
+            elevation = dp(5).toFloat()
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.cancelCurrentCommand()
+                showTemporaryStatus("Command stopped — Ready", isError = false, autoHide = true)
+            }
+        }
         orbHolder.addView(orb, LinearLayout.LayoutParams(orbSize, orbSize))
         orbHolder.addView(
             hudChip,
@@ -446,6 +476,13 @@ class JarvisOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 dp(19)
             ).apply { topMargin = dp(2) }
+        )
+        orbHolder.addView(
+            stopCmdChip,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(3) }
         )
 
         val confirmParams = LinearLayout.LayoutParams(
@@ -550,7 +587,13 @@ class JarvisOverlayService : Service() {
                     } else if (!longPressTriggered) {
                         orb.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         if (hudExpanded) toggleHudExpanded()
-                        engine.toggleVoiceListening()
+                        val st = engine.state.value
+                        if (st.isProcessing || st.isSpeaking) {
+                            engine.cancelCurrentCommand()
+                            showTemporaryStatus("Command stopped — Ready", isError = false, autoHide = true)
+                        } else {
+                            engine.toggleVoiceListening()
+                        }
                     }
                     true
                 }
@@ -566,6 +609,7 @@ class JarvisOverlayService : Service() {
         orbColumn = orbHolder
         orbView = orb
         hudToggleChip = hudChip
+        cancelCmdChip = stopCmdChip
         statusPill = pill
         hudPanel = panel
         confirmCard = confirmBox
@@ -759,6 +803,28 @@ class JarvisOverlayService : Service() {
         primaryRow.addView(killBtn, weightParams(endMargin = 0))
         card.addView(primaryRow)
 
+        val cancelCmdBtn = TextView(this).apply {
+            text = "✕ Cancel Current Command (Keep Cast & Orb ON)"
+            gravity = Gravity.CENTER
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#FFE4E6"))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            visibility = View.GONE
+            background = makeRoundedBg("#3B0D14", "#FF6B6B", 10)
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.cancelCurrentCommand()
+            }
+        }
+        card.addView(
+            cancelCmdBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        )
+
         // Quick Actions Row 1: Scan | Torch | Vol + | Vol -
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -863,6 +929,7 @@ class JarvisOverlayService : Service() {
         btnSpeak = speakBtn
         btnCast = castBtn
         btnAuto = autoBtn
+        btnCancelCmdHud = cancelCmdBtn
         btnHeaderMute = muteIconTv
         return card
     }
@@ -1087,6 +1154,10 @@ class JarvisOverlayService : Service() {
             cornerRadius = dp(10).toFloat()
             setStroke(dp(1), Color.parseColor(chipBorderHex))
         }
+
+        val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null
+        cancelCmdChip?.visibility = if (commandBusy) View.VISIBLE else View.GONE
+        btnCancelCmdHud?.visibility = if (commandBusy) View.VISIBLE else View.GONE
 
         // Auto-dim inside JarvisLite's own UI so the orb never visually fights the Home screen.
         orbColumn?.alpha = if (engine.isUiVisible() && !hudExpanded) 0.45f else 1.0f
@@ -1841,6 +1912,7 @@ class JarvisOverlayService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.jarvislite.app.overlay.ACTION_STOP"
+        const val ACTION_CANCEL_CMD = "com.jarvislite.app.overlay.ACTION_CANCEL_CMD"
         const val ACTION_LISTEN = "com.jarvislite.app.overlay.ACTION_LISTEN"
         const val ACTION_TOGGLE_AUTOLISTEN = "com.jarvislite.app.overlay.ACTION_TOGGLE_AUTOLISTEN"
         const val ACTION_TOGGLE_CAST = "com.jarvislite.app.overlay.ACTION_TOGGLE_CAST"

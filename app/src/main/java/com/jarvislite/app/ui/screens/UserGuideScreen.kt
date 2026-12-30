@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v8.0",
+                        text = "User Guide · v9.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,7 +134,16 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "0. Apple-Clean HUD, 5-Color Orb & Custom Rules (v8.0)",
+                title = "0. Security, Voice Lock, Noise Cancel & Turbo Speed (v9.0)",
+                subtitle = if (isHinglish) {
+                    "Controls → Voice Lock, App Lock & Patterns me jakar sab set karein:\n\n• App Lock (Fingerprint + Passcode): Apna Fingerprint ya Owner PIN set karein aur 'Allowed People' me family/dosto ka alag passcode jodein. Security settings badalne ke liye Owner check laga rahega.\n• Voice Lock (Sirf Meri / Allowed Aawaz): 3 quick voice samples record karke apni aur allowed logon ki aawaz enroll karein. Unrecognized speakers Gemini API call se pehle hi reject ho jate hain.\n• Noise Cancellation & Stray-Voice Filter: Hardware NoiseSuppressor + EchoCanceler + 120Hz high-pass + FFT denoising fan/TV/door ki aawaz kaat dete hain. Auto-Listen me 'Jarvis' Wake-Word Guard bhi ON kar sakte hain.\n• Learned Command Patterns: Baar-baar bole gaye commands Jarvis seekh kar <10 ms me chalaata hai (Safety check active rahta hai).\n• Turbo Speed Mode: Fast 580ms silence cutoff, smart Screen Cast skip, aur keep-alive HTTP connection.\n• 1-Tap Cancel Command: Galat sunne ya galat process hone par sirf woh current command rokne ke liye '✕ Cancel Command' (ya floating orb par '✕ STOP' / notification 'Cancel Cmd') dabayein — Screen Cast aur Orb chalu rahenge."
+                } else {
+                    "Open Controls → Voice Lock, App Lock & Patterns to configure:\n\n• App Lock (Fingerprint + Passcode): Unlock JarvisLite with your fingerprint, owner passcode, or individual passcodes for allowed family/guests.\n• Voice Lock: Enroll 3 samples of your voice (plus additional approved speakers). Unknown voices are blocked on-device before calling Gemini.\n• Noise Cancellation: Hardware NoiseSuppressor/AEC + 120Hz high-pass + FFT spectral subtraction + optional 'Jarvis' Wake-Word Guard for Auto-Listen.\n• Learned Command Patterns: Repeat phrases execute in <10 ms on-device (still routed through SafetyPolicy) and guide Gemini prompts.\n• Turbo Speed Mode: Fast 580ms end-of-speech cutoff, smart Screen Cast skip, and HTTP keep-alive.\n• 1-Tap Cancel Command: Tap '✕ Cancel Command' (or floating '✕ STOP' / notification 'Cancel Cmd') to stop ONLY the current command while keeping Screen Cast, Auto-Listen & Orb ON."
+                }
+            ) {}
+
+            GuideCard(
+                title = "0b. Apple-Clean HUD, 5-Color Orb & Custom Rules",
                 subtitle = if (isHinglish) {
                     "Home screen par sirf aapka Gold-Cyan Central Arc Reactor hai. Neeche '⌃ Controls' dabakar Apple Control Center kholein aur 'Minimize ⌄' se wapas chhupa dein.\n\nBackground Orb Colors:\n• Cyan/Gold = Ready\n• Green = Listening (aawaz sun raha hai)\n• Orange = Thinking (processing ho rahi hai)\n• Purple = Output (jawab bol raha hai)\n• Red = Stopped / Shield / Error\n\nCustom Instructions: Controls → Custom Instructions me apne rules save karein (Gemini Saved Info jaise) — Jarvis unhe har command me follow karega."
                 } else {

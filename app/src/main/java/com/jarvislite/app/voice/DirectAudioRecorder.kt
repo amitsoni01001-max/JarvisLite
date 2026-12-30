@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import com.jarvislite.app.model.NoiseCancellationLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,19 +20,19 @@ import kotlin.math.min
 /**
  * Direct microphone recorder using Android AudioRecord (16kHz, 16-bit mono PCM -> WAV).
  *
- * v4.1 FIXES:
- * - Replaces spike-prone peakSustain with mean-calibrated pure RMS hysteresis VAD.
- * - Requires 2 consecutive loud chunks (~128ms) before speech onset so fan gusts/clicks don't trigger recording.
- * - Cuts silent tail cleanly after 950ms and caps duration at 8s (prevents 5.7s/143KB noise uploads).
- * - Trims dead leading/trailing silence (200ms pre/post roll) and applies gentle soft-speech auto-gain.
- * - Still detects OS-zeroed background mic frames (peakAbs == 0 for >= 950ms).
+ * v9.0 RELIABILITY & SPEED:
+ * - Immediate VAD right after 64ms settle (no lockout window; quiet-only calibration never poisoned by voice).
+ * - OEM-safe AudioSource priority (VOICE_RECOGNITION -> MIC) with automatic 1-time MIC retry if zeros arrive.
+ * - Adaptive silence cutoff (880ms for short speech so pauses after "Jarvis" never clip; 680ms/820ms after).
+ * - Hardware NoiseSuppressor & AcousticEchoCanceler + 120 Hz high-pass + gentle spectral subtraction.
+ * - Optional manual-tap soft-speech fallback (off during Auto-Listen and voice enrollment).
  */
 class DirectAudioRecorder(
     private val onListeningChanged: (Boolean) -> Unit,
     private val onRmsChanged: (Float) -> Unit,
     private val onSpeechDetectedChanged: (Boolean) -> Unit,
     private val onStatusUpdate: (String) -> Unit,
-    private val onAudioCaptured: (wavBytes: ByteArray, durationMs: Long) -> Unit,
+    private val onAudioCaptured: (wavBytes: ByteArray, cleanPcm: ShortArray, durationMs: Long) -> Unit,
     private val onError: (String) -> Unit,
     private val onMicSilencedByOs: (String) -> Unit = {}
 ) {
@@ -45,7 +48,13 @@ class DirectAudioRecorder(
     fun isRecording(): Boolean = isRecordingActive
 
     @SuppressLint("MissingPermission")
-    fun startRecording(noSpeechTimeoutMs: Long = DEFAULT_NO_SPEECH_TIMEOUT_MS) {
+    fun startRecording(
+        noSpeechTimeoutMs: Long = DEFAULT_NO_SPEECH_TIMEOUT_MS,
+        noiseCancellationLevel: NoiseCancellationLevel = NoiseCancellationLevel.STANDARD,
+        silenceAutoStopMs: Long = FAST_SILENCE_AUTO_STOP_MS,
+        enrollmentMode: Boolean = false,
+        allowSoftSpeechFallback: Boolean = true
+    ) {
         if (isRecordingActive) return
         stopRequested.set(false)
         cancelRequested.set(false)
@@ -61,18 +70,62 @@ class DirectAudioRecorder(
             }
 
             val bufferBytes = max(minBufBytes * 2, sampleRate / 5 * 2) // >= 200ms buffer
-            val recorder = createRecorder(sampleRate, channelConfig, audioFormat, bufferBytes)
-            if (recorder == null) {
+            val created = createRecorder(noiseCancellationLevel, sampleRate, channelConfig, audioFormat, bufferBytes)
+            if (created == null) {
                 emitMain {
                     onError("Could not initialize microphone AudioRecord. Check Mic permission or close other mic apps.")
                 }
                 return@launch
             }
 
-            val maxSamples = sampleRate * MAX_DURATION_SECONDS
+            var recorder = created.first
+            var activeSource = created.second
+            var retriedWithMic = (activeSource == MediaRecorder.AudioSource.MIC)
+            var noiseSuppressor: NoiseSuppressor? = null
+            var echoCanceler: AcousticEchoCanceler? = null
+
+            fun attachHardwareFx(target: AudioRecord) {
+                if (noiseCancellationLevel == NoiseCancellationLevel.OFF) return
+                val sessionId = target.audioSessionId
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = runCatching {
+                        NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    }.getOrNull()
+                }
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = runCatching {
+                        AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                    }.getOrNull()
+                }
+            }
+
+            fun releaseRecorderAndFx() {
+                runCatching { noiseSuppressor?.release() }
+                noiseSuppressor = null
+                runCatching { echoCanceler?.release() }
+                echoCanceler = null
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+            }
+
+            attachHardwareFx(recorder)
+
+            val maxSec = if (enrollmentMode) ENROLLMENT_MAX_DURATION_SECONDS else MAX_DURATION_SECONDS
+            val maxSamples = sampleRate * maxSec
             val captured = ShortArray(maxSamples)
             var totalSamples = 0
-            val chunk = ShortArray(CHUNK_SAMPLES)
+            val rawChunk = ShortArray(CHUNK_SAMPLES)
+            val filteredChunk = ShortArray(CHUNK_SAMPLES)
+            val hpFilter = AudioDspProcessor.HighPassFilterState()
+            val effectiveSilenceStopMs = if (enrollmentMode) ENROLLMENT_SILENCE_AUTO_STOP_MS else silenceAutoStopMs
+            val calibSamples = ShortArray(sampleRate / 2) // up to 500ms genuinely quiet ambient frames
+            var calibSampleCount = 0
+
+            val requiredOnsetChunks = when (noiseCancellationLevel) {
+                NoiseCancellationLevel.OFF -> 2
+                NoiseCancellationLevel.STANDARD -> 2
+                NoiseCancellationLevel.AGGRESSIVE -> 3
+            }
 
             try {
                 recorder.startRecording()
@@ -85,15 +138,16 @@ class DirectAudioRecorder(
                 emitMain {
                     onListeningChanged(true)
                     onSpeechDetectedChanged(false)
-                    onStatusUpdate("Listening... Speak now")
+                    onStatusUpdate(if (enrollmentMode) "Recording voice sample..." else "Listening... Speak now")
                 }
 
-                val startTimeMs = System.currentTimeMillis()
+                var startTimeMs = System.currentTimeMillis()
                 var calibRmsSum = 0f
                 var calibCount = 0
                 var ambientRms = 0.02f
                 var maxPeakAbs = 0
                 var maxObservedRms = 0f
+                var speechLikeChunksTotal = 0
                 var consecutiveLoudChunks = 0
 
                 var speechDetected = false
@@ -104,19 +158,27 @@ class DirectAudioRecorder(
                 var silencedByOs = false
 
                 while (!cancelRequested.get() && totalSamples < maxSamples) {
-                    val readCount = recorder.read(chunk, 0, chunk.size)
+                    val readCount = recorder.read(rawChunk, 0, rawChunk.size)
                     if (readCount <= 0) {
                         if (stopRequested.get()) break
                         continue
                     }
 
+                    // Keep raw PCM in captured[] from sample 0 so first syllable is never clipped.
                     val copyLen = min(readCount, maxSamples - totalSamples)
-                    System.arraycopy(chunk, 0, captured, totalSamples, copyLen)
+                    System.arraycopy(rawChunk, 0, captured, totalSamples, copyLen)
                     totalSamples += copyLen
 
-                    val rms = WavEncoder.computeRmsNormalized(chunk, readCount)
-                    val chunkPeak = WavEncoder.computePeakAbs(chunk, readCount)
-                    if (chunkPeak > maxPeakAbs) maxPeakAbs = chunkPeak
+                    val activeChunk = if (noiseCancellationLevel != NoiseCancellationLevel.OFF) {
+                        hpFilter.processChunk(rawChunk, readCount, filteredChunk)
+                        filteredChunk
+                    } else {
+                        rawChunk
+                    }
+
+                    val metrics = AudioDspProcessor.analyzeChunk(activeChunk, readCount)
+                    val rms = metrics.rmsNormalized
+                    if (metrics.peakAbs > maxPeakAbs) maxPeakAbs = metrics.peakAbs
                     if (rms > maxObservedRms) maxObservedRms = rms
 
                     val nowMs = System.currentTimeMillis()
@@ -124,47 +186,103 @@ class DirectAudioRecorder(
 
                     emitMain { onRmsChanged(rms) }
 
-                    // Immediate detection of Android/OEM background mic silencing (all-zero frames)
+                    // Seamless 1-time fallback from VOICE_RECOGNITION/VOICE_COMMUNICATION to MIC if zero frames arrive.
+                    if (elapsedMs >= ZERO_RETRY_MIC_MS &&
+                        maxPeakAbs == 0 &&
+                        !retriedWithMic &&
+                        !stopRequested.get()
+                    ) {
+                        retriedWithMic = true
+                        val fallbackRec = runCatching {
+                            AudioRecord(
+                                MediaRecorder.AudioSource.MIC,
+                                sampleRate,
+                                channelConfig,
+                                audioFormat,
+                                bufferBytes
+                            )
+                        }.getOrNull()
+                        if (fallbackRec != null && fallbackRec.state == AudioRecord.STATE_INITIALIZED) {
+                            releaseRecorderAndFx()
+                            recorder = fallbackRec
+                            activeSource = MediaRecorder.AudioSource.MIC
+                            attachHardwareFx(recorder)
+                            runCatching { recorder.startRecording() }
+                            hpFilter.reset()
+                            totalSamples = 0
+                            calibSampleCount = 0
+                            calibRmsSum = 0f
+                            calibCount = 0
+                            maxPeakAbs = 0
+                            maxObservedRms = 0f
+                            consecutiveLoudChunks = 0
+                            speechLikeChunksTotal = 0
+                            startTimeMs = System.currentTimeMillis()
+                            continue
+                        } else {
+                            fallbackRec?.let { runCatching { it.release() } }
+                        }
+                    }
+
+                    // Immediate detection of Android/OEM background mic silencing (all-zero frames).
                     if (elapsedMs >= ZERO_AUDIO_DETECT_MS && maxPeakAbs == 0 && !stopRequested.get()) {
                         silencedByOs = true
                         break
                     }
 
-                    when {
-                        elapsedMs <= STARTUP_SETTLE_MS -> {
-                            // Skip speaker/hardware startup transient
-                        }
-                        elapsedMs <= CALIBRATION_END_MS -> {
+                    if (elapsedMs > STARTUP_SETTLE_MS) {
+                        // Collect genuinely quiet frames ONLY for calibration so user speech never poisons ambientRms!
+                        if (!speechDetected && rms < 0.065f && calibSampleCount < calibSamples.size) {
                             calibRmsSum += rms
                             calibCount++
-                            ambientRms = (calibRmsSum / calibCount.coerceAtLeast(1)).coerceIn(0.008f, 0.12f)
-                        }
-                        else -> {
-                            val onsetThreshold = max(0.045f, ambientRms * 1.85f + 0.018f).coerceAtMost(0.24f)
-                            val sustainThreshold = max(0.030f, ambientRms * 1.40f + 0.010f).coerceAtMost(0.17f)
-
-                            if (!speechDetected) {
-                                if (rms >= onsetThreshold) {
-                                    consecutiveLoudChunks++
-                                    if (consecutiveLoudChunks >= ONSET_CONSECUTIVE_CHUNKS) {
-                                        speechDetected = true
-                                        speechStartMs = nowMs
-                                        speechStartSample = (totalSamples - copyLen * ONSET_CONSECUTIVE_CHUNKS)
-                                            .coerceAtLeast(0)
-                                        lastLoudMs = nowMs
-                                        lastLoudSample = totalSamples
-                                        emitMain {
-                                            onSpeechDetectedChanged(true)
-                                            onStatusUpdate("Hearing your voice...")
-                                        }
-                                    }
-                                } else {
-                                    consecutiveLoudChunks = 0
-                                }
-                            } else if (rms >= sustainThreshold) {
-                                lastLoudMs = nowMs
-                                lastLoudSample = totalSamples
+                            ambientRms = (calibRmsSum / calibCount.coerceAtLeast(1)).coerceIn(0.008f, 0.08f)
+                            val space = calibSamples.size - calibSampleCount
+                            if (space > 0) {
+                                val toCopy = min(readCount, space)
+                                System.arraycopy(activeChunk, 0, calibSamples, calibSampleCount, toCopy)
+                                calibSampleCount += toCopy
                             }
+                        }
+
+                        val onsetThreshold: Float
+                        val sustainThreshold: Float
+                        when (noiseCancellationLevel) {
+                            NoiseCancellationLevel.AGGRESSIVE -> {
+                                onsetThreshold = max(0.068f, ambientRms * 2.05f + 0.024f).coerceAtMost(0.28f)
+                                sustainThreshold = max(0.034f, ambientRms * 1.45f + 0.011f).coerceAtMost(0.18f)
+                            }
+                            NoiseCancellationLevel.STANDARD -> {
+                                onsetThreshold = max(0.046f, ambientRms * 1.75f + 0.016f).coerceAtMost(0.22f)
+                                sustainThreshold = max(0.024f, ambientRms * 1.30f + 0.008f).coerceAtMost(0.15f)
+                            }
+                            NoiseCancellationLevel.OFF -> {
+                                onsetThreshold = max(0.040f, ambientRms * 1.65f + 0.014f).coerceAtMost(0.20f)
+                                sustainThreshold = max(0.022f, ambientRms * 1.25f + 0.007f).coerceAtMost(0.14f)
+                            }
+                        }
+
+                        if (!speechDetected) {
+                            if (AudioDspProcessor.isSpeechLikeChunk(metrics, onsetThreshold, noiseCancellationLevel)) {
+                                speechLikeChunksTotal++
+                                consecutiveLoudChunks++
+                                if (consecutiveLoudChunks >= requiredOnsetChunks) {
+                                    speechDetected = true
+                                    speechStartMs = nowMs
+                                    speechStartSample = (totalSamples - copyLen * requiredOnsetChunks)
+                                        .coerceAtLeast(0)
+                                    lastLoudMs = nowMs
+                                    lastLoudSample = totalSamples
+                                    emitMain {
+                                        onSpeechDetectedChanged(true)
+                                        onStatusUpdate(if (enrollmentMode) "Capturing sample..." else "Hearing your voice...")
+                                    }
+                                }
+                            } else {
+                                consecutiveLoudChunks = 0
+                            }
+                        } else if (rms >= sustainThreshold) {
+                            lastLoudMs = nowMs
+                            lastLoudSample = totalSamples
                         }
                     }
 
@@ -175,7 +293,13 @@ class DirectAudioRecorder(
                     if (speechDetected) {
                         val speechDuration = nowMs - speechStartMs
                         val silenceDuration = nowMs - lastLoudMs
-                        if (speechDuration >= MIN_SPEECH_MS && silenceDuration >= SILENCE_AUTO_STOP_MS) {
+                        // Adaptive silence window: allow natural pause after wake word ("Jarvis ... torch on").
+                        val dynamicStopMs = if (speechDuration < SHORT_SPEECH_BOUNDARY_MS) {
+                            max(effectiveSilenceStopMs, SHORT_SPEECH_SILENCE_MS)
+                        } else {
+                            effectiveSilenceStopMs
+                        }
+                        if (speechDuration >= MIN_SPEECH_MS && silenceDuration >= dynamicStopMs) {
                             break
                         }
                     } else if (elapsedMs >= noSpeechTimeoutMs) {
@@ -205,13 +329,16 @@ class DirectAudioRecorder(
 
                 val durationMs = System.currentTimeMillis() - startTimeMs
                 val userStopped = stopRequested.get()
-                val hasManualSpeech = userStopped && totalSamples >= sampleRate / 4 && maxPeakAbs >= 350
-                val hasSoftSpeech = !speechDetected && !userStopped &&
-                    maxPeakAbs >= 1200 &&
-                    maxObservedRms >= (ambientRms * 1.8f + 0.020f) &&
-                    totalSamples >= sampleRate / 2
+                val hasManualSpeech = userStopped && totalSamples >= sampleRate / 4 && maxPeakAbs >= 500
+                val hasSoftSpeechFallback = allowSoftSpeechFallback &&
+                    !speechDetected &&
+                    !userStopped &&
+                    speechLikeChunksTotal >= 2 &&
+                    maxPeakAbs >= 600 &&
+                    maxObservedRms >= (ambientRms * 1.85f + 0.018f) &&
+                    totalSamples >= sampleRate / 3
 
-                if (!speechDetected && !hasManualSpeech && !hasSoftSpeech) {
+                if (!speechDetected && !hasManualSpeech && !hasSoftSpeechFallback) {
                     emitMain { onError("No voice detected. Speak closer to mic and try again.") }
                     return@launch
                 }
@@ -220,8 +347,8 @@ class DirectAudioRecorder(
                     return@launch
                 }
 
-                // Trim dead leading/trailing silence (keep 200ms pre-roll and 200ms post-roll).
-                val padSamples = sampleRate / 5
+                // 160ms pre-roll / 160ms post-roll trim keeps first & last consonants intact.
+                val padSamples = sampleRate / 6
                 val trimStart: Int
                 val trimEnd: Int
                 if (speechDetected) {
@@ -237,10 +364,31 @@ class DirectAudioRecorder(
                     return@launch
                 }
 
-                val normalizedPcm = WavEncoder.normalizePcmForSpeech(captured, trimStart, trimLen)
-                val wavBytes = WavEncoder.encodePcm16Mono(normalizedPcm, normalizedPcm.size, sampleRate)
-                val trimmedDurationMs = (normalizedPcm.size * 1000L) / sampleRate
-                emitMain { onAudioCaptured(wavBytes, max(durationMs, trimmedDurationMs)) }
+                val rawSlice = ShortArray(trimLen)
+                System.arraycopy(captured, trimStart, rawSlice, 0, trimLen)
+
+                val calibRmsAvg = if (calibCount > 0) calibRmsSum / calibCount else 1f
+                val noiseSpectrum = if (
+                    noiseCancellationLevel != NoiseCancellationLevel.OFF &&
+                    calibSampleCount >= AudioDspProcessor.FFT_SIZE &&
+                    calibRmsAvg < 0.065f
+                ) {
+                    AudioDspProcessor.estimateNoiseSpectrum(calibSamples, calibSampleCount)
+                } else {
+                    null
+                }
+
+                val denoised = AudioDspProcessor.denoisePcm(rawSlice, noiseSpectrum, noiseCancellationLevel)
+                val maxBoost = if (noiseCancellationLevel == NoiseCancellationLevel.AGGRESSIVE) 2.8f else 4.0f
+                val cleanPcm = AudioDspProcessor.normalizeNearFieldSpeech(
+                    samples = denoised,
+                    minPeak = 450,
+                    maxGain = maxBoost,
+                    targetPeak = 20_000f
+                )
+                val wavBytes = WavEncoder.encodePcm16Mono(cleanPcm, cleanPcm.size, sampleRate)
+                val trimmedDurationMs = (cleanPcm.size * 1000L) / sampleRate
+                emitMain { onAudioCaptured(wavBytes, cleanPcm, max(durationMs, trimmedDurationMs)) }
             } catch (e: Exception) {
                 isRecordingActive = false
                 emitMain {
@@ -251,8 +399,7 @@ class DirectAudioRecorder(
                 }
             } finally {
                 isRecordingActive = false
-                runCatching { recorder.stop() }
-                runCatching { recorder.release() }
+                releaseRecorderAndFx()
             }
         }
     }
@@ -277,22 +424,36 @@ class DirectAudioRecorder(
 
     @SuppressLint("MissingPermission")
     private fun createRecorder(
+        noiseCancellationLevel: NoiseCancellationLevel,
         sampleRate: Int,
         channelConfig: Int,
         audioFormat: Int,
         bufferBytes: Int
-    ): AudioRecord? {
-        val sources = listOf(
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.DEFAULT
-        )
+    ): Pair<AudioRecord, Int>? {
+        val sources = when (noiseCancellationLevel) {
+            NoiseCancellationLevel.AGGRESSIVE -> listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+            NoiseCancellationLevel.STANDARD -> listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+            NoiseCancellationLevel.OFF -> listOf(
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+        }
         for (source in sources) {
             val rec = runCatching {
                 AudioRecord(source, sampleRate, channelConfig, audioFormat, bufferBytes)
             }.getOrNull()
             if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
-                return rec
+                return rec to source
             }
             rec?.let { runCatching { it.release() } }
         }
@@ -307,13 +468,17 @@ class DirectAudioRecorder(
 
     companion object {
         const val DEFAULT_NO_SPEECH_TIMEOUT_MS = 6500L
-        private const val CHUNK_SAMPLES = 1024 // ~64ms per read at 16kHz
-        private const val STARTUP_SETTLE_MS = 120L
-        private const val CALIBRATION_END_MS = 360L
+        const val FAST_SILENCE_AUTO_STOP_MS = 680L
+        const val STANDARD_SILENCE_AUTO_STOP_MS = 820L
+        private const val SHORT_SPEECH_BOUNDARY_MS = 1100L
+        private const val SHORT_SPEECH_SILENCE_MS = 880L
+        private const val ENROLLMENT_SILENCE_AUTO_STOP_MS = 720L
+        private const val CHUNK_SAMPLES = 512 // 32ms per read at 16kHz -> fast onset reaction
+        private const val STARTUP_SETTLE_MS = 64L
+        private const val ZERO_RETRY_MIC_MS = 450L
         private const val ZERO_AUDIO_DETECT_MS = 950L
-        private const val ONSET_CONSECUTIVE_CHUNKS = 2
-        private const val MIN_SPEECH_MS = 300L
-        private const val SILENCE_AUTO_STOP_MS = 950L
-        private const val MAX_DURATION_SECONDS = 8
+        private const val MIN_SPEECH_MS = 260L
+        private const val MAX_DURATION_SECONDS = 7
+        private const val ENROLLMENT_MAX_DURATION_SECONDS = 4
     }
 }

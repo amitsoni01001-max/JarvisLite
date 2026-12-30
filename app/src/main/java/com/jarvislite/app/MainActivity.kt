@@ -16,12 +16,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -30,10 +34,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.overlay.JarvisOverlayService
+import com.jarvislite.app.security.BiometricAuthHelper
+import com.jarvislite.app.ui.screens.AppLockScreen
 import com.jarvislite.app.ui.screens.HomeScreen
 import com.jarvislite.app.ui.screens.InstructionsScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
 import com.jarvislite.app.ui.screens.UserGuideScreen
+import com.jarvislite.app.ui.screens.VoiceSecurityScreen
 import com.jarvislite.app.ui.theme.JarvisLiteTheme
 import com.jarvislite.app.viewmodel.AssistantViewModel
 
@@ -41,7 +48,8 @@ private enum class AppRoute {
     HOME,
     SETTINGS,
     GUIDE,
-    INSTRUCTIONS
+    INSTRUCTIONS,
+    VOICE_SECURITY
 }
 
 class MainActivity : ComponentActivity() {
@@ -69,6 +77,18 @@ class MainActivity : ComponentActivity() {
             JarvisLiteTheme(starkHud = uiState.starkHudTheme) {
                 var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
                 var pendingAutoStartOverlay by rememberSaveable { mutableStateOf(false) }
+                var suppressNextAutoLock by remember { mutableStateOf(false) }
+
+                val triggerBiometricUnlock: () -> Unit = {
+                    BiometricAuthHelper.authenticate(
+                        activity = this@MainActivity,
+                        title = "Unlock J.A.R.V.I.S.",
+                        subtitle = "Touch fingerprint sensor to open JarvisLite",
+                        onSuccess = { assistantViewModel.unlockWithBiometric() },
+                        onFallbackToPasscode = { /* Keep passcode keypad visible */ },
+                        onError = { err -> assistantViewModel.logUiMessage(LogLevel.INFO, "Biometric: $err") }
+                    )
+                }
 
                 val micPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -120,6 +140,7 @@ class MainActivity : ComponentActivity() {
                         stopOverlayService(assistantViewModel)
                     } else if (!Settings.canDrawOverlays(this@MainActivity)) {
                         pendingAutoStartOverlay = true
+                        suppressNextAutoLock = true
                         assistantViewModel.logUiMessage(
                             LogLevel.INFO,
                             "Grant 'Display over other apps' permission — Floating Orb will auto-start when you return."
@@ -131,6 +152,7 @@ class MainActivity : ComponentActivity() {
                             Manifest.permission.POST_NOTIFICATIONS
                         ) != PackageManager.PERMISSION_GRANTED
                     ) {
+                        suppressNextAutoLock = true
                         notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
                         startOverlayService(assistantViewModel)
@@ -141,6 +163,7 @@ class MainActivity : ComponentActivity() {
                     if (uiState.screenCastEnabled) {
                         assistantViewModel.setScreenCastEnabled(false)
                     } else if (!uiState.accessibilityServiceConnected) {
+                        suppressNextAutoLock = true
                         assistantViewModel.logUiMessage(
                             LogLevel.INFO,
                             "Enable 'JarvisLite Screen Control' in Accessibility Settings first to activate Live Screen Cast."
@@ -153,6 +176,7 @@ class MainActivity : ComponentActivity() {
                                 startOverlayService(assistantViewModel)
                             } else {
                                 pendingAutoStartOverlay = true
+                                suppressNextAutoLock = true
                                 assistantViewModel.logUiMessage(
                                     LogLevel.INFO,
                                     "Grant 'Display over other apps' so the Floating Orb can cast and tap over other apps."
@@ -164,6 +188,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val launchGoogleMicPopup: () -> Unit = {
+                    suppressNextAutoLock = true
                     val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(
                             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -188,6 +213,8 @@ class MainActivity : ComponentActivity() {
                             Lifecycle.Event.ON_RESUME -> {
                                 assistantViewModel.setUiInForeground(true)
                                 assistantViewModel.refreshSystemStatuses()
+                                assistantViewModel.onAppResumed(suppressNextAutoLock)
+                                suppressNextAutoLock = false
                                 val liveState = assistantViewModel.uiState.value
                                 if (pendingAutoStartOverlay && Settings.canDrawOverlays(this@MainActivity)) {
                                     pendingAutoStartOverlay = false
@@ -199,6 +226,9 @@ class MainActivity : ComponentActivity() {
                             Lifecycle.Event.ON_PAUSE -> {
                                 assistantViewModel.setUiInForeground(false)
                             }
+                            Lifecycle.Event.ON_STOP -> {
+                                assistantViewModel.onAppBackgrounded()
+                            }
                             else -> Unit
                         }
                     }
@@ -209,112 +239,198 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = currentRoute != AppRoute.HOME) {
+                BackHandler(enabled = !uiState.isAppLocked && currentRoute != AppRoute.HOME) {
                     if (currentRoute == AppRoute.SETTINGS) {
                         assistantViewModel.resetApiTestResult()
                     }
                     currentRoute = AppRoute.HOME
                 }
 
-                when (currentRoute) {
-                    AppRoute.GUIDE -> {
-                        UserGuideScreen(
-                            uiState = uiState,
-                            onNavigateBack = { currentRoute = AppRoute.HOME },
-                            onRequestMicPermission = {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onOpenSettings = { currentRoute = AppRoute.SETTINGS },
-                            onToggleOverlay = requestOverlayToggle,
-                            onToggleScreenCast = toggleScreenCast,
-                            onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
-                            onOpenOemBgPermissions = { openOemBackgroundPermissions() },
-                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onTryCommand = { cmd ->
-                                currentRoute = AppRoute.HOME
-                                assistantViewModel.runQuickCommand(cmd)
-                            }
-                        )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (currentRoute) {
+                        AppRoute.GUIDE -> {
+                            UserGuideScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onRequestMicPermission = {
+                                    suppressNextAutoLock = true
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onOpenSettings = { currentRoute = AppRoute.SETTINGS },
+                                onToggleOverlay = requestOverlayToggle,
+                                onToggleScreenCast = toggleScreenCast,
+                                onRequestBatteryExemption = {
+                                    suppressNextAutoLock = true
+                                    requestIgnoreBatteryOptimizations(assistantViewModel)
+                                },
+                                onOpenOemBgPermissions = {
+                                    suppressNextAutoLock = true
+                                    openOemBackgroundPermissions()
+                                },
+                                onOpenAccessibilitySettings = {
+                                    suppressNextAutoLock = true
+                                    openAccessibilitySettings()
+                                },
+                                onTryCommand = { cmd ->
+                                    currentRoute = AppRoute.HOME
+                                    assistantViewModel.runQuickCommand(cmd)
+                                }
+                            )
+                        }
+
+                        AppRoute.INSTRUCTIONS -> {
+                            InstructionsScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onToggleEnabled = { assistantViewModel.setCustomInstructionsEnabled(it) },
+                                onAddInstruction = { assistantViewModel.addCustomInstruction(it) },
+                                onUpdateInstruction = { id, text ->
+                                    assistantViewModel.updateCustomInstruction(id, text)
+                                },
+                                onToggleInstruction = { assistantViewModel.toggleCustomInstruction(it) },
+                                onDeleteInstruction = { assistantViewModel.deleteCustomInstruction(it) },
+                                onClearAll = { assistantViewModel.clearCustomInstructions() }
+                            )
+                        }
+
+                        AppRoute.VOICE_SECURITY -> {
+                            VoiceSecurityScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onSetAppLockEnabled = { assistantViewModel.setAppLockEnabled(it) },
+                                onSetFingerprintUnlockEnabled = { assistantViewModel.setFingerprintUnlockEnabled(it) },
+                                onSetAppLockTimeout = { assistantViewModel.setAppLockTimeout(it) },
+                                onSetOwnerPasscode = { pin, name -> assistantViewModel.setOwnerPasscode(pin, name) },
+                                onAddAllowedPasscodeUser = { name, pin -> assistantViewModel.addAllowedPasscodeUser(name, pin) },
+                                onToggleAllowedPasscodeUser = { assistantViewModel.toggleAllowedPasscodeUser(it) },
+                                onDeleteAllowedPasscodeUser = { assistantViewModel.deleteAllowedPasscodeUser(it) },
+                                onLockAppNow = { assistantViewModel.lockAppNow() },
+                                onVerifyOwnerPasscode = { assistantViewModel.verifyOwnerPasscode(it) },
+                                onTriggerOwnerFingerprint = triggerBiometricUnlock,
+                                onOpenBiometricSettings = {
+                                    suppressNextAutoLock = true
+                                    BiometricAuthHelper.openBiometricEnrollSettings(this@MainActivity)
+                                },
+                                onSetVoiceLockEnabled = { assistantViewModel.setVoiceLockEnabled(it) },
+                                onSetVoiceLockSensitivity = { assistantViewModel.setVoiceLockSensitivity(it) },
+                                onStartVoiceEnrollment = { name, isOwner -> assistantViewModel.startVoiceEnrollment(name, isOwner) },
+                                onRecordNextEnrollmentSample = { assistantViewModel.recordNextEnrollmentSample() },
+                                onStopVoiceRecording = { assistantViewModel.stopVoiceListening() },
+                                onCancelVoiceEnrollment = { assistantViewModel.cancelVoiceEnrollment() },
+                                onToggleVoiceProfile = { assistantViewModel.toggleVoiceProfile(it) },
+                                onDeleteVoiceProfile = { assistantViewModel.deleteVoiceProfile(it) },
+                                onSetNoiseCancellationLevel = { assistantViewModel.setNoiseCancellationLevel(it) },
+                                onSetWakeWordAutoListenOnly = { assistantViewModel.setWakeWordAutoListenOnly(it) },
+                                onRequestMicPermission = {
+                                    suppressNextAutoLock = true
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onSetPatternLearningEnabled = { assistantViewModel.setPatternLearningEnabled(it) },
+                                onSetTurboSpeedMode = { assistantViewModel.setTurboSpeedMode(it) },
+                                onTeachCustomPattern = { phrase, action, target ->
+                                    assistantViewModel.teachCustomPattern(phrase, action, target)
+                                },
+                                onTogglePinPattern = { assistantViewModel.togglePinPattern(it) },
+                                onDeleteLearnedPattern = { assistantViewModel.deleteLearnedPattern(it) },
+                                onClearLearnedPatterns = { assistantViewModel.clearLearnedPatterns() }
+                            )
+                        }
+
+                        AppRoute.SETTINGS -> {
+                            SettingsScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                                onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
+                                onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
+                                onSaveSettings = { key, model, confirmAll ->
+                                    assistantViewModel.saveSettings(key, model, confirmAll)
+                                },
+                                onClearApiKey = { assistantViewModel.clearApiKey() },
+                                onTestConnection = { key, model ->
+                                    assistantViewModel.testApiConnection(key, model)
+                                },
+                                onResetTestResult = { assistantViewModel.resetApiTestResult() },
+                                onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
+                                onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
+                                onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
+                                onToggleScreenCast = toggleScreenCast,
+                                onToggleStarkHudTheme = { assistantViewModel.toggleStarkHudTheme(it) },
+                                onToggleOverlay = requestOverlayToggle,
+                                onRequestBatteryExemption = {
+                                    suppressNextAutoLock = true
+                                    requestIgnoreBatteryOptimizations(assistantViewModel)
+                                },
+                                onOpenOemBgPermissions = {
+                                    suppressNextAutoLock = true
+                                    openOemBackgroundPermissions()
+                                },
+                                onClearConversationMemory = { assistantViewModel.clearConversationHistory() },
+                                onClearSavedNotes = { assistantViewModel.clearSavedNotes() }
+                            )
+                        }
+
+                        AppRoute.HOME -> {
+                            HomeScreen(
+                                uiState = uiState,
+                                onOpenSettings = { currentRoute = AppRoute.SETTINGS },
+                                onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                                onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
+                                onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
+                                onLockNow = { assistantViewModel.lockAppNow() },
+                                onToggleOverlay = requestOverlayToggle,
+                                onToggleScreenCast = toggleScreenCast,
+                                onToggleTheme = { assistantViewModel.toggleStarkHudTheme(!uiState.starkHudTheme) },
+                                onMicBadgeClick = {
+                                    suppressNextAutoLock = true
+                                    if (uiState.micPermissionGranted) openAppSettings()
+                                    else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onOpenAccessibilitySettings = {
+                                    suppressNextAutoLock = true
+                                    openAccessibilitySettings()
+                                },
+                                onRequestBatteryOptimization = {
+                                    suppressNextAutoLock = true
+                                    requestIgnoreBatteryOptimizations(assistantViewModel)
+                                },
+                                onRequestContactsPermission = {
+                                    suppressNextAutoLock = true
+                                    if (uiState.contactsPermissionGranted) openAppSettings()
+                                    else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                },
+                                onRequestMicPermission = {
+                                    suppressNextAutoLock = true
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onOpenGoogleMicPopup = launchGoogleMicPopup,
+                                onLocaleSelected = { assistantViewModel.onLocaleChange(it) },
+                                onToggleHandsFree = { assistantViewModel.toggleHandsFreeMode(it) },
+                                onToggleListening = { assistantViewModel.toggleVoiceListening() },
+                                onToggleMute = { assistantViewModel.toggleMute() },
+                                onReplayReply = { assistantViewModel.replayLatestReply() },
+                                onTextInputChange = { assistantViewModel.onTextInputChange(it) },
+                                onSubmitText = { assistantViewModel.submitTextCommand() },
+                                onRunQuickCommand = { assistantViewModel.runQuickCommand(it) },
+                                onCancelCommand = { assistantViewModel.cancelCurrentCommand() },
+                                onKillSwitchClick = { assistantViewModel.triggerEmergencyKillSwitch() },
+                                onClearLogs = { assistantViewModel.clearLogs() },
+                                onConfirmPendingAction = { assistantViewModel.confirmPendingAction() },
+                                onDisableConfirmAllAndRun = { assistantViewModel.disableConfirmAllAndExecutePending() },
+                                onDismissPendingAction = { assistantViewModel.dismissPendingAction() }
+                            )
+                        }
                     }
 
-                    AppRoute.INSTRUCTIONS -> {
-                        InstructionsScreen(
+                    // Full-screen Fingerprint & Passcode App Lock overlay
+                    if (uiState.isAppLocked) {
+                        BackHandler(enabled = true) {
+                            moveTaskToBack(true)
+                        }
+                        AppLockScreen(
                             uiState = uiState,
-                            onNavigateBack = { currentRoute = AppRoute.HOME },
-                            onToggleEnabled = { assistantViewModel.setCustomInstructionsEnabled(it) },
-                            onAddInstruction = { assistantViewModel.addCustomInstruction(it) },
-                            onUpdateInstruction = { id, text ->
-                                assistantViewModel.updateCustomInstruction(id, text)
-                            },
-                            onToggleInstruction = { assistantViewModel.toggleCustomInstruction(it) },
-                            onDeleteInstruction = { assistantViewModel.deleteCustomInstruction(it) },
-                            onClearAll = { assistantViewModel.clearCustomInstructions() }
-                        )
-                    }
-
-                    AppRoute.SETTINGS -> {
-                        SettingsScreen(
-                            uiState = uiState,
-                            onNavigateBack = { currentRoute = AppRoute.HOME },
-                            onOpenGuide = { currentRoute = AppRoute.GUIDE },
-                            onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
-                            onSaveSettings = { key, model, confirmAll ->
-                                assistantViewModel.saveSettings(key, model, confirmAll)
-                            },
-                            onClearApiKey = { assistantViewModel.clearApiKey() },
-                            onTestConnection = { key, model ->
-                                assistantViewModel.testApiConnection(key, model)
-                            },
-                            onResetTestResult = { assistantViewModel.resetApiTestResult() },
-                            onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
-                            onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
-                            onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
-                            onToggleScreenCast = toggleScreenCast,
-                            onToggleStarkHudTheme = { assistantViewModel.toggleStarkHudTheme(it) },
-                            onToggleOverlay = requestOverlayToggle,
-                            onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
-                            onOpenOemBgPermissions = { openOemBackgroundPermissions() },
-                            onClearConversationMemory = { assistantViewModel.clearConversationHistory() },
-                            onClearSavedNotes = { assistantViewModel.clearSavedNotes() }
-                        )
-                    }
-
-                    AppRoute.HOME -> {
-                        HomeScreen(
-                            uiState = uiState,
-                            onOpenSettings = { currentRoute = AppRoute.SETTINGS },
-                            onOpenGuide = { currentRoute = AppRoute.GUIDE },
-                            onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
-                            onToggleOverlay = requestOverlayToggle,
-                            onToggleScreenCast = toggleScreenCast,
-                            onToggleTheme = { assistantViewModel.toggleStarkHudTheme(!uiState.starkHudTheme) },
-                            onMicBadgeClick = {
-                                if (uiState.micPermissionGranted) openAppSettings()
-                                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onRequestBatteryOptimization = { requestIgnoreBatteryOptimizations(assistantViewModel) },
-                            onRequestContactsPermission = {
-                                if (uiState.contactsPermissionGranted) openAppSettings()
-                                else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                            },
-                            onRequestMicPermission = {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onOpenGoogleMicPopup = launchGoogleMicPopup,
-                            onLocaleSelected = { assistantViewModel.onLocaleChange(it) },
-                            onToggleHandsFree = { assistantViewModel.toggleHandsFreeMode(it) },
-                            onToggleListening = { assistantViewModel.toggleVoiceListening() },
-                            onToggleMute = { assistantViewModel.toggleMute() },
-                            onReplayReply = { assistantViewModel.replayLatestReply() },
-                            onTextInputChange = { assistantViewModel.onTextInputChange(it) },
-                            onSubmitText = { assistantViewModel.submitTextCommand() },
-                            onRunQuickCommand = { assistantViewModel.runQuickCommand(it) },
-                            onKillSwitchClick = { assistantViewModel.triggerEmergencyKillSwitch() },
-                            onClearLogs = { assistantViewModel.clearLogs() },
-                            onConfirmPendingAction = { assistantViewModel.confirmPendingAction() },
-                            onDisableConfirmAllAndRun = { assistantViewModel.disableConfirmAllAndExecutePending() },
-                            onDismissPendingAction = { assistantViewModel.dismissPendingAction() }
+                            onUnlockWithPasscode = { pin -> assistantViewModel.unlockWithPasscode(pin) },
+                            onTriggerFingerprint = triggerBiometricUnlock
                         )
                     }
                 }

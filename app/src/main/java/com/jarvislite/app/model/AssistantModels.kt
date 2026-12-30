@@ -235,3 +235,88 @@ data class CustomInstructionItem(
     val text: String,
     val enabled: Boolean = true
 )
+
+/**
+ * Hardware + DSP noise cancellation aggressiveness for DirectAudioRecorder.
+ */
+enum class NoiseCancellationLevel(val id: String, val label: String) {
+    OFF("off", "Off"),
+    STANDARD("standard", "Standard"),
+    AGGRESSIVE("aggressive", "Aggressive");
+
+    companion object {
+        fun fromId(id: String?): NoiseCancellationLevel {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
+        }
+    }
+}
+
+/**
+ * Cosine similarity threshold for on-device Voice Lock speaker verification.
+ */
+enum class VoiceLockSensitivity(val id: String, val label: String, val threshold: Float) {
+    RELAXED("relaxed", "Relaxed", 0.78f),
+    BALANCED("balanced", "Balanced", 0.84f),
+    STRICT("strict", "Strict", 0.89f);
+
+    companion object {
+        fun fromId(id: String?): VoiceLockSensitivity {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: BALANCED
+        }
+    }
+}
+
+/**
+ * Inactivity delay after backgrounding before App Lock re-engages.
+ */
+enum class AppLockTimeout(val id: String, val label: String, val delayMs: Long) {
+    IMMEDIATE("immediate", "Immediate", 0L),
+    THIRTY_SEC("30s", "30 sec", 30_000L),
+    TWO_MIN("2m", "2 min", 120_000L);
+
+    companion object {
+        fun fromId(id: String?): AppLockTimeout {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: IMMEDIATE
+        }
+    }
+}
+
+/**
+ * Enrolled speaker voiceprint profile persisted locally inside EncryptedSharedPreferences.
+ */
+data class VoiceProfile(
+    val id: String,
+    val name: String,
+    val isOwner: Boolean = false,
+    val embedding: List<Float>,
+    val sampleCount: Int = 3,
+    val enabled: Boolean = true,
+    val createdAtMs: Long = 0L
+)
+
+/**
+ * Learned user phrasing habit mapped to a repeatable device action.
+ */
+data class LearnedCommandPattern(
+    val id: String,
+    val normalizedPhrase: String,
+    val samplePhrase: String,
+    val action: ActionType,
+    val target: String,
+    val spokenReply: String,
+    val hitCount: Int = 1,
+    val pinned: Boolean = false,
+    val lastUsedMs: Long = 0L
+)
+
+/**
+ * Allowed user passcode record (salted SHA-256 hash; never stores plaintext PIN).
+ */
+data class AllowedPasscodeUser(
+    val id: String,
+    val name: String,
+    val isOwner: Boolean = false,
+    val passcodeHash: String,
+    val enabled: Boolean = true,
+    val createdAtMs: Long = 0L
+)

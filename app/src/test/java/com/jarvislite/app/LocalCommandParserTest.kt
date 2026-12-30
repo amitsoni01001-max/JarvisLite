@@ -103,5 +103,13 @@ class LocalCommandParserTest {
     fun leavesGeneralConversationForGemini() {
         assertNull(LocalCommandParser.parse("Tell me a funny joke about developers"))
         assertNull(LocalCommandParser.parse("Aaj ka weather kaisa lag raha hai?"))
+        // False-positive guards for v9.0 command accuracy
+        assertNull(LocalCommandParser.parse("light mode on"))
+        assertNull(LocalCommandParser.parse("screen light off"))
+        assertNull(LocalCommandParser.parse("meri aawaz voice lock"))
+        assertNull(LocalCommandParser.parse("meri selfie gallery me dikhao"))
+        assertNull(LocalCommandParser.parse("open first video"))
+        assertNull(LocalCommandParser.parse("ye photo kholo"))
+        assertNull(LocalCommandParser.parse("play game"))
     }
 }

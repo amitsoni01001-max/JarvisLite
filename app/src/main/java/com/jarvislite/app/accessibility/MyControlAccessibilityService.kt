@@ -174,17 +174,18 @@ class MyControlAccessibilityService : AccessibilityService() {
                                 if (src == null) {
                                     null
                                 } else {
-                                    val maxWidth = 540
+                                    val maxWidth = 480
                                     val target = if (src.width > maxWidth) {
                                         val ratio = maxWidth.toFloat() / src.width.toFloat()
                                         val newH = (src.height * ratio).toInt().coerceAtLeast(1)
-                                        scaledBitmap = Bitmap.createScaledBitmap(src, maxWidth, newH, true)
-                                        scaledBitmap!!
+                                        val created = Bitmap.createScaledBitmap(src, maxWidth, newH, true)
+                                        scaledBitmap = created
+                                        created
                                     } else {
                                         src
                                     }
                                     ByteArrayOutputStream().use { bos ->
-                                        target.compress(Bitmap.CompressFormat.JPEG, 62, bos)
+                                        target.compress(Bitmap.CompressFormat.JPEG, 55, bos)
                                         bos.toByteArray()
                                     }
                                 }
@@ -193,8 +194,10 @@ class MyControlAccessibilityService : AccessibilityService() {
                             null
                         } finally {
                             runCatching { hwBuffer.close() }
-                            if (scaledBitmap != null && scaledBitmap !== softBitmap) {
-                                runCatching { scaledBitmap?.recycle() }
+                            scaledBitmap?.let {
+                                if (it !== softBitmap) {
+                                    runCatching { it.recycle() }
+                                }
                             }
                             runCatching { softBitmap?.recycle() }
                             runCatching { hwBitmap?.recycle() }

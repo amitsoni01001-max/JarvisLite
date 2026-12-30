@@ -4,8 +4,15 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.jarvislite.app.ai.CommandPatternLearner
 import com.jarvislite.app.ai.CustomInstructionFormatter
+import com.jarvislite.app.model.ActionType
+import com.jarvislite.app.model.AllowedPasscodeUser
 import com.jarvislite.app.model.CustomInstructionItem
+import com.jarvislite.app.model.LearnedCommandPattern
+import com.jarvislite.app.model.VoiceProfile
+import com.jarvislite.app.security.AppLockManager
+import com.jarvislite.app.voice.VoiceprintEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -291,10 +298,249 @@ class SecurePrefsManager(context: Context) {
         return emptyList()
     }
 
+    // --- v9.0 Voice Lock & Approved Speakers ---
+    fun isVoiceLockEnabled(): Boolean = prefs.getBoolean(KEY_VOICE_LOCK_ENABLED, false)
+
+    fun setVoiceLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_LOCK_ENABLED, enabled).apply()
+    }
+
+    fun getVoiceLockSensitivity(): String {
+        val raw = prefs.getString(KEY_VOICE_LOCK_SENSITIVITY, "balanced").orEmpty().trim()
+        return raw.ifEmpty { "balanced" }
+    }
+
+    fun setVoiceLockSensitivity(id: String) {
+        prefs.edit().putString(KEY_VOICE_LOCK_SENSITIVITY, id.trim()).apply()
+    }
+
+    fun getVoiceProfiles(): List<VoiceProfile> {
+        val raw = prefs.getString(KEY_VOICE_PROFILES, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val embArr = obj.optJSONArray("embedding") ?: continue
+                    val emb = buildList {
+                        for (j in 0 until embArr.length()) {
+                            val d = embArr.optDouble(j, Double.NaN)
+                            if (d.isFinite()) add(d.toFloat())
+                        }
+                    }
+                    if (id.isNotEmpty() && name.isNotEmpty() && emb.size == VoiceprintEngine.EMBEDDING_DIM) {
+                        add(
+                            VoiceProfile(
+                                id = id,
+                                name = name,
+                                isOwner = obj.optBoolean("isOwner", false),
+                                embedding = emb,
+                                sampleCount = obj.optInt("sampleCount", 3),
+                                enabled = obj.optBoolean("enabled", true),
+                                createdAtMs = obj.optLong("createdAtMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }.take(VoiceprintEngine.MAX_PROFILES)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveVoiceProfiles(profiles: List<VoiceProfile>) {
+        val arr = JSONArray()
+        profiles.take(VoiceprintEngine.MAX_PROFILES).forEach { profile ->
+            val embArr = JSONArray()
+            profile.embedding.forEach { v -> embArr.put(v.toDouble()) }
+            arr.put(
+                JSONObject()
+                    .put("id", profile.id)
+                    .put("name", profile.name.take(36))
+                    .put("isOwner", profile.isOwner)
+                    .put("embedding", embArr)
+                    .put("sampleCount", profile.sampleCount)
+                    .put("enabled", profile.enabled)
+                    .put("createdAtMs", profile.createdAtMs)
+            )
+        }
+        prefs.edit().putString(KEY_VOICE_PROFILES, arr.toString()).apply()
+    }
+
+    fun addVoiceProfile(profile: VoiceProfile): List<VoiceProfile> {
+        val updated = (getVoiceProfiles().filterNot { it.id == profile.id } + profile)
+            .sortedByDescending { it.isOwner }
+            .take(VoiceprintEngine.MAX_PROFILES)
+        saveVoiceProfiles(updated)
+        return updated
+    }
+
+    fun toggleVoiceProfile(id: String): List<VoiceProfile> {
+        val updated = getVoiceProfiles().map { p ->
+            if (p.id == id) p.copy(enabled = !p.enabled) else p
+        }
+        saveVoiceProfiles(updated)
+        return updated
+    }
+
+    fun deleteVoiceProfile(id: String): List<VoiceProfile> {
+        val updated = getVoiceProfiles().filterNot { it.id == id }
+        saveVoiceProfiles(updated)
+        return updated
+    }
+
+    // --- v9.0 Noise Cancellation & Wake-Word Guard ---
+    fun getNoiseCancellationLevel(): String {
+        val raw = prefs.getString(KEY_NOISE_CANCELLATION_LEVEL, DEFAULT_NOISE_CANCELLATION).orEmpty().trim()
+        return raw.ifEmpty { DEFAULT_NOISE_CANCELLATION }
+    }
+
+    fun setNoiseCancellationLevel(levelId: String) {
+        prefs.edit().putString(KEY_NOISE_CANCELLATION_LEVEL, levelId.trim()).apply()
+    }
+
+    fun isWakeWordAutoListenOnly(): Boolean = prefs.getBoolean(KEY_WAKE_WORD_AUTO_ONLY, false)
+
+    fun setWakeWordAutoListenOnly(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_WORD_AUTO_ONLY, enabled).apply()
+    }
+
+    // --- v9.0 Command Pattern Learning & Turbo Speed ---
+    fun isPatternLearningEnabled(): Boolean = prefs.getBoolean(KEY_PATTERN_LEARNING_ENABLED, true)
+
+    fun setPatternLearningEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PATTERN_LEARNING_ENABLED, enabled).apply()
+    }
+
+    fun isTurboSpeedModeEnabled(): Boolean = prefs.getBoolean(KEY_TURBO_SPEED_MODE, true)
+
+    fun setTurboSpeedModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TURBO_SPEED_MODE, enabled).apply()
+    }
+
+    fun getLearnedPatterns(): List<LearnedCommandPattern> {
+        val raw = prefs.getString(KEY_LEARNED_PATTERNS, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val norm = obj.optString("normalizedPhrase").trim()
+                    val sample = obj.optString("samplePhrase").trim()
+                    val action = ActionType.fromWireName(obj.optString("action"))
+                    if (id.isNotEmpty() && norm.isNotEmpty() && sample.isNotEmpty() && action != ActionType.NONE) {
+                        add(
+                            LearnedCommandPattern(
+                                id = id,
+                                normalizedPhrase = norm,
+                                samplePhrase = sample,
+                                action = action,
+                                target = obj.optString("target"),
+                                spokenReply = obj.optString("spokenReply", "Done, sir."),
+                                hitCount = obj.optInt("hitCount", 1).coerceAtLeast(1),
+                                pinned = obj.optBoolean("pinned", false),
+                                lastUsedMs = obj.optLong("lastUsedMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }.take(CommandPatternLearner.MAX_LEARNED_PATTERNS)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveLearnedPatterns(patterns: List<LearnedCommandPattern>) {
+        val arr = JSONArray()
+        patterns.take(CommandPatternLearner.MAX_LEARNED_PATTERNS).forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("normalizedPhrase", p.normalizedPhrase)
+                    .put("samplePhrase", p.samplePhrase)
+                    .put("action", p.action.wireName)
+                    .put("target", p.target)
+                    .put("spokenReply", p.spokenReply)
+                    .put("hitCount", p.hitCount)
+                    .put("pinned", p.pinned)
+                    .put("lastUsedMs", p.lastUsedMs)
+            )
+        }
+        prefs.edit().putString(KEY_LEARNED_PATTERNS, arr.toString()).apply()
+    }
+
+    // --- v9.0 App Lock (Fingerprint + Multi-User Passcode) ---
+    fun isAppLockEnabled(): Boolean = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).apply()
+    }
+
+    fun isFingerprintUnlockEnabled(): Boolean = prefs.getBoolean(KEY_FINGERPRINT_UNLOCK_ENABLED, true)
+
+    fun setFingerprintUnlockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FINGERPRINT_UNLOCK_ENABLED, enabled).apply()
+    }
+
+    fun getAppLockTimeout(): String {
+        val raw = prefs.getString(KEY_APP_LOCK_TIMEOUT, "immediate").orEmpty().trim()
+        return raw.ifEmpty { "immediate" }
+    }
+
+    fun setAppLockTimeout(timeoutId: String) {
+        prefs.edit().putString(KEY_APP_LOCK_TIMEOUT, timeoutId.trim()).apply()
+    }
+
+    fun getAllowedPasscodeUsers(): List<AllowedPasscodeUser> {
+        val raw = prefs.getString(KEY_ALLOWED_PASSCODE_USERS, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val hash = obj.optString("passcodeHash").trim()
+                    if (id.isNotEmpty() && name.isNotEmpty() && hash.contains(':')) {
+                        add(
+                            AllowedPasscodeUser(
+                                id = id,
+                                name = name,
+                                isOwner = obj.optBoolean("isOwner", false),
+                                passcodeHash = hash,
+                                enabled = obj.optBoolean("enabled", true),
+                                createdAtMs = obj.optLong("createdAtMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }.take(AppLockManager.MAX_ALLOWED_USERS)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveAllowedPasscodeUsers(users: List<AllowedPasscodeUser>) {
+        val arr = JSONArray()
+        users.take(AppLockManager.MAX_ALLOWED_USERS).forEach { user ->
+            arr.put(
+                JSONObject()
+                    .put("id", user.id)
+                    .put("name", user.name.take(36))
+                    .put("isOwner", user.isOwner)
+                    .put("passcodeHash", user.passcodeHash)
+                    .put("enabled", user.enabled)
+                    .put("createdAtMs", user.createdAtMs)
+            )
+        }
+        prefs.edit().putString(KEY_ALLOWED_PASSCODE_USERS, arr.toString()).apply()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
         const val DEFAULT_VOICE_MODE = "auto"
+        const val DEFAULT_NOISE_CANCELLATION = "standard"
         private const val MAX_SAVED_NOTES = 20
 
         private val RETIRED_MODELS = setOf(
@@ -334,5 +580,17 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_SCREEN_CAST_ENABLED = "screen_cast_enabled"
         private const val KEY_CUSTOM_INSTRUCTIONS = "custom_instructions_json"
         private const val KEY_CUSTOM_INSTRUCTIONS_ENABLED = "custom_instructions_enabled"
+        private const val KEY_VOICE_LOCK_ENABLED = "voice_lock_enabled"
+        private const val KEY_VOICE_LOCK_SENSITIVITY = "voice_lock_sensitivity"
+        private const val KEY_VOICE_PROFILES = "voice_profiles_json"
+        private const val KEY_NOISE_CANCELLATION_LEVEL = "noise_cancellation_level"
+        private const val KEY_WAKE_WORD_AUTO_ONLY = "wake_word_auto_only"
+        private const val KEY_PATTERN_LEARNING_ENABLED = "pattern_learning_enabled"
+        private const val KEY_TURBO_SPEED_MODE = "turbo_speed_mode"
+        private const val KEY_LEARNED_PATTERNS = "learned_patterns_json"
+        private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        private const val KEY_FINGERPRINT_UNLOCK_ENABLED = "fingerprint_unlock_enabled"
+        private const val KEY_APP_LOCK_TIMEOUT = "app_lock_timeout"
+        private const val KEY_ALLOWED_PASSCODE_USERS = "allowed_passcode_users_json"
     }
 }

@@ -45,9 +45,11 @@ sealed class GeminiCallResult {
 class GeminiApiClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(24, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .build()
 
     fun cancelAll() {
@@ -62,7 +64,8 @@ class GeminiApiClient {
         foregroundPackage: String?,
         recentHistory: List<ChatTurn> = emptyList(),
         screenSnapshot: ScreenSnapshot? = null,
-        customInstructionsBlock: String = ""
+        customInstructionsBlock: String = "",
+        learnedPatternsBlock: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (userCommand.isBlank()) {
             return@withContext GeminiCallResult.Error(
@@ -92,7 +95,8 @@ class GeminiApiClient {
                 userParts = userParts,
                 recentHistory = recentHistory,
                 requireTranscript = false,
-                customInstructionsBlock = customInstructionsBlock
+                customInstructionsBlock = customInstructionsBlock,
+                learnedPatternsBlock = learnedPatternsBlock
             )
         }
     }
@@ -105,7 +109,8 @@ class GeminiApiClient {
         foregroundPackage: String?,
         recentHistory: List<ChatTurn> = emptyList(),
         screenSnapshot: ScreenSnapshot? = null,
-        customInstructionsBlock: String = ""
+        customInstructionsBlock: String = "",
+        learnedPatternsBlock: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (wavBytes.size <= 44) {
             return@withContext GeminiCallResult.Error(
@@ -118,7 +123,8 @@ class GeminiApiClient {
         val cleanModel = sanitizeModelName(model)
         val base64Audio = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val prompt = buildString {
-            append("Listen to the attached audio command (Hindi, Hinglish, or English).\n")
+            append("Listen carefully to ONLY this NEW attached audio command.\n")
+            append("Handle Indian-accented Hindi, Hinglish, and English clearly, including short 1-2 word commands like 'torch on', 'back', 'scroll down', 'YouTube kholo'.\n")
             append("User preferred speech locale: $localeTag\n")
             if (!foregroundPackage.isNullOrBlank()) {
                 append("Active foreground app package: $foregroundPackage\n")
@@ -127,12 +133,12 @@ class GeminiApiClient {
                 append(screenSnapshot.toPromptContext())
                 append("\n")
             }
-            append("1. Transcribe the user's speech verbatim into 'transcript'.\n")
-            append("2. Select the matching 'action' and English/Latin 'target'. If LIVE SCREEN CAST is attached, use it to tap/type/describe what is on screen.\n")
+            append("1. FIRST transcribe ONLY what is clearly spoken in this audio verbatim into 'transcript'. Do NOT reuse or guess previous commands.\n")
+            append("2. Select the EXACT matching 'action' and English/Latin 'target' strictly based on 'transcript'. If LIVE SCREEN CAST is attached, use it to tap/type/describe what is on screen.\n")
             append("3. Write a very short sharp J.A.R.V.I.S-style 'spoken_reply' matching the user's language (and any Custom Instructions).\n")
-            append("4. Set 'confidence' to \"high\" when speech is clear, or \"low\" ONLY when the voice was muffled, noisy, cut off, or ambiguous so the app asks confirmation.\n")
+            append("4. NEVER guess or invent an action when the audio is noisy, ambiguous, muffled, or cut off: set 'confidence' to \"low\" (or action \"none\" if unintelligible) so the app asks confirmation instead of executing the wrong command.\n")
             append("5. Set 'sensitive_target' to true ONLY if tapping/typing involves payment, buy/order/checkout, delete/uninstall, password/OTP, send message, or logout.\n")
-            append("6. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"action\":\"none\",\"target\":\"\",\"spoken_reply\":\"\",\"confidence\":\"high\"}.")
+            append("6. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"confidence\":\"high\",\"action\":\"none\",\"target\":\"\",\"sensitive_target\":false,\"spoken_reply\":\"\"}.")
         }
         val userParts = JSONArray()
             .put(JSONObject().put("text", prompt))
@@ -151,7 +157,8 @@ class GeminiApiClient {
                 userParts = userParts,
                 recentHistory = recentHistory,
                 requireTranscript = true,
-                customInstructionsBlock = customInstructionsBlock
+                customInstructionsBlock = customInstructionsBlock,
+                learnedPatternsBlock = learnedPatternsBlock
             )
         }
     }
@@ -344,12 +351,19 @@ class GeminiApiClient {
         userParts: JSONArray,
         recentHistory: List<ChatTurn>,
         requireTranscript: Boolean,
-        customInstructionsBlock: String = ""
+        customInstructionsBlock: String = "",
+        learnedPatternsBlock: String = ""
     ): JSONObject {
-        val fullSystemPrompt = if (customInstructionsBlock.isNotBlank()) {
-            "$SYSTEM_PROMPT\n\n$customInstructionsBlock"
-        } else {
-            SYSTEM_PROMPT
+        val fullSystemPrompt = buildString {
+            append(SYSTEM_PROMPT)
+            if (customInstructionsBlock.isNotBlank()) {
+                append("\n\n")
+                append(customInstructionsBlock)
+            }
+            if (learnedPatternsBlock.isNotBlank()) {
+                append("\n\n")
+                append(learnedPatternsBlock)
+            }
         }
         val systemInstruction = JSONObject().put(
             "parts",
@@ -357,22 +371,26 @@ class GeminiApiClient {
         )
 
         val contents = JSONArray()
-        recentHistory.takeLast(4).forEach { turn ->
-            contents.put(
-                JSONObject()
-                    .put("role", "user")
-                    .put("parts", JSONArray().put(JSONObject().put("text", turn.userText)))
-            )
-            val modelSummary = JSONObject()
-                .put("action", "none")
-                .put("target", "")
-                .put("spoken_reply", turn.assistantReply)
-                .toString()
-            contents.put(
-                JSONObject()
-                    .put("role", "model")
-                    .put("parts", JSONArray().put(JSONObject().put("text", modelSummary)))
-            )
+        // Do NOT prepend old command history for audio requests — prevents Flash-Lite audio models
+        // from repeating/hallucinating the previous command on short or noisy clips.
+        if (!requireTranscript) {
+            recentHistory.takeLast(4).forEach { turn ->
+                contents.put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", turn.userText)))
+                )
+                val modelSummary = JSONObject()
+                    .put("action", "none")
+                    .put("target", "")
+                    .put("spoken_reply", turn.assistantReply)
+                    .toString()
+                contents.put(
+                    JSONObject()
+                        .put("role", "model")
+                        .put("parts", JSONArray().put(JSONObject().put("text", modelSummary)))
+                )
+            }
         }
         contents.put(
             JSONObject()
@@ -426,20 +444,32 @@ class GeminiApiClient {
             .put("target")
             .put("spoken_reply")
 
-        if (requireTranscript) {
-            properties.put("transcript", JSONObject().put("type", "STRING"))
-            required.put("transcript")
-            required.put("confidence")
-        }
-
         val responseSchema = JSONObject()
             .put("type", "OBJECT")
             .put("properties", properties)
             .put("required", required)
 
+        if (requireTranscript) {
+            properties.put("transcript", JSONObject().put("type", "STRING"))
+            required.put("transcript")
+            required.put("confidence")
+            // Force Gemini to transcribe verbatim FIRST before selecting action/target.
+            responseSchema.put(
+                "propertyOrdering",
+                JSONArray()
+                    .put("transcript")
+                    .put("confidence")
+                    .put("action")
+                    .put("target")
+                    .put("sensitive_target")
+                    .put("spoken_reply")
+            )
+        }
+
         val generationConfig = JSONObject()
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
+            .put("maxOutputTokens", 1024)
 
         // Gemini 2.5 and 3.x models optimize reasoning at default temperature.
         if (!cleanModel.startsWith("gemini-3", ignoreCase = true) &&

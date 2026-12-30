@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -92,6 +93,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
+    onOpenVoiceSecurity: () -> Unit,
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
     onTestConnection: (apiKey: String, modelName: String) -> Unit,
@@ -150,7 +152,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v8.0",
+                        text = "Settings · v9.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -178,7 +180,7 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Custom Instructions (Gemini Style) — v8.0
+            // Custom Instructions (Gemini Style)
             val activeRulesCount = if (uiState.customInstructionsEnabled) {
                 uiState.customInstructions.count { it.enabled }
             } else {
@@ -230,6 +232,55 @@ fun SettingsScreen(
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = "Open Custom Instructions",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Voice Lock, App Lock & Patterns (v9.0)
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenVoiceSecurity() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = null,
+                        tint = okFg,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Voice Lock, App Lock & Patterns",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        val lockTag = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"
+                        val voiceTag = if (uiState.voiceLockEnabled) "Voice Lock ON (${uiState.voiceProfiles.count { it.enabled }})" else "Voice Lock OFF"
+                        Text(
+                            text = "$lockTag · $voiceTag · ${uiState.learnedPatterns.size} patterns",
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Open Voice Lock and App Lock",
                         tint = colors.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )

@@ -100,6 +100,9 @@ object LocalCommandParser {
     }
 
     private fun parseFlashlight(lower: String): AssistantAction? {
+        if (containsAny(lower, "screen light", "display light", "light mode", "brightness")) {
+            return null
+        }
         val mentionsTorch = containsAny(
             lower, "torch", "flashlight", "flash light", "टॉर्च", "फ्लैशलाइट", "फ्लैश लाइट", "light"
         )
@@ -118,6 +121,9 @@ object LocalCommandParser {
     }
 
     private fun parseVolume(lower: String): AssistantAction? {
+        if (containsAny(lower, "sound setting", "voice lock", "voice profile", "meri aawaz", "apni aawaz")) {
+            return null
+        }
         val mentionsVol = containsAny(lower, "volume", "awaz", "awaaz", "sound", "वॉल्यूम", "आवाज़", "आवाज")
         if (lower == "mute" || lower == "silent" || lower == "म्यूट" ||
             (mentionsVol && containsAny(lower, "mute", "silent", "zero", "म्यूट", "बंद"))
@@ -208,6 +214,7 @@ object LocalCommandParser {
     }
 
     private fun parseCamera(lower: String): AssistantAction? {
+        if (containsAny(lower, "gallery", "dikhao", "show", "delete")) return null
         return when {
             containsAny(lower, "selfie", "सेल्फी", "front camera") ->
                 buildAction(ActionType.OPEN_CAMERA, "selfie", "Selfie camera ready hai, sir.")
@@ -381,7 +388,9 @@ object LocalCommandParser {
         val gaana = Regex("^(?:play|gaana chalao|song chalao|गाना चलाओ)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
         if (gaana != null && !containsAny(lower, "video", "music")) {
             val q = gaana.groupValues[1].trim()
-            if (q.isNotEmpty() && !lower.startsWith("play store")) {
+            val qLower = q.lowercase()
+            val genericTargets = setOf("game", "next", "previous", "this", "that", "it", "again", "pause")
+            if (q.isNotEmpty() && !lower.startsWith("play store") && qLower !in genericTargets) {
                 return buildAction(ActionType.PLAY_YOUTUBE, q, "YouTube par $q chala raha hoon.")
             }
         }
@@ -454,6 +463,18 @@ object LocalCommandParser {
         return null
     }
 
+    private val NON_APP_NOUNS = setOf(
+        "video", "photo", "link", "page", "first", "second", "third",
+        "pehla", "doosra", "dusra", "this", "that", "ye", "yeh",
+        "chat", "reel", "post", "comment", "profile", "menu", "tab",
+        "option", "button", "notification"
+    )
+
+    private fun isNonAppTarget(cleanedLower: String): Boolean {
+        val tokens = cleanedLower.split(' ').filter { it.isNotBlank() }
+        return tokens.any { it in NON_APP_NOUNS }
+    }
+
     private fun parseOpenApp(raw: String, lower: String): AssistantAction? {
         val enOpen = Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
         if (enOpen != null) {
@@ -461,7 +482,7 @@ object LocalCommandParser {
             val cleaned = AppMatcher.translateDevanagariAppName(appRaw)
                 .replace(Regex("\\b(app|please|jarvis|karo|now)\\b", RegexOption.IGNORE_CASE), "")
                 .trim()
-            if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3) {
+            if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3 && !isNonAppTarget(cleaned.lowercase())) {
                 return buildAction(ActionType.OPEN_APP, cleaned, "$cleaned khol raha hoon.")
             }
         }
@@ -473,7 +494,7 @@ object LocalCommandParser {
             val cleaned = AppMatcher.translateDevanagariAppName(appRaw)
                 .replace(Regex("\\b(app|को|ऐप|एप्प|please)\\b", RegexOption.IGNORE_CASE), "")
                 .trim()
-            if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3) {
+            if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3 && !isNonAppTarget(cleaned.lowercase())) {
                 return buildAction(ActionType.OPEN_APP, cleaned, "$cleaned khol raha hoon.")
             }
         }

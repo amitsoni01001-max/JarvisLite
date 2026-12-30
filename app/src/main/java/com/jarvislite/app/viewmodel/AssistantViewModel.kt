@@ -4,9 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.core.JarvisEngine
+import com.jarvislite.app.model.ActionType
+import com.jarvislite.app.model.AppLockTimeout
 import com.jarvislite.app.model.LogLevel
+import com.jarvislite.app.model.NoiseCancellationLevel
 import com.jarvislite.app.model.SpeechLocaleOption
 import com.jarvislite.app.model.VoiceCaptureMode
+import com.jarvislite.app.model.VoiceLockSensitivity
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -60,6 +64,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun dismissPendingAction() = engine.dismissPendingAction()
 
+    fun cancelCurrentCommand() = engine.cancelCurrentCommand()
+
     fun triggerEmergencyKillSwitch() = engine.triggerEmergencyKillSwitch()
 
     fun clearLogs() = engine.clearLogs()
@@ -79,6 +85,69 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteCustomInstruction(id: String) = engine.deleteCustomInstruction(id)
 
     fun clearCustomInstructions() = engine.clearCustomInstructions()
+
+    // --- v9.0 Voice Lock & Noise Cancellation ---
+    fun setVoiceLockEnabled(enabled: Boolean) = engine.setVoiceLockEnabled(enabled)
+
+    fun setVoiceLockSensitivity(sensitivity: VoiceLockSensitivity) = engine.setVoiceLockSensitivity(sensitivity)
+
+    fun startVoiceEnrollment(speakerName: String, isOwner: Boolean) =
+        engine.startVoiceEnrollment(speakerName, isOwner)
+
+    fun recordNextEnrollmentSample() = engine.recordNextEnrollmentSample()
+
+    fun cancelVoiceEnrollment() = engine.cancelVoiceEnrollment()
+
+    fun toggleVoiceProfile(id: String) = engine.toggleVoiceProfile(id)
+
+    fun deleteVoiceProfile(id: String) = engine.deleteVoiceProfile(id)
+
+    fun setNoiseCancellationLevel(level: NoiseCancellationLevel) = engine.setNoiseCancellationLevel(level)
+
+    fun setWakeWordAutoListenOnly(enabled: Boolean) = engine.setWakeWordAutoListenOnly(enabled)
+
+    // --- v9.0 Command Pattern Learning & Turbo Speed ---
+    fun setPatternLearningEnabled(enabled: Boolean) = engine.setPatternLearningEnabled(enabled)
+
+    fun setTurboSpeedMode(enabled: Boolean) = engine.setTurboSpeedMode(enabled)
+
+    fun teachCustomPattern(phrase: String, action: ActionType, target: String) =
+        engine.teachCustomPattern(phrase, action, target)
+
+    fun togglePinPattern(id: String) = engine.togglePinPattern(id)
+
+    fun deleteLearnedPattern(id: String) = engine.deleteLearnedPattern(id)
+
+    fun clearLearnedPatterns() = engine.clearLearnedPatterns()
+
+    // --- v9.0 App Lock (Fingerprint + Multi-User Passcode) ---
+    fun unlockWithPasscode(pin: String): Pair<Boolean, String> = engine.unlockWithPasscode(pin)
+
+    fun unlockWithBiometric() = engine.unlockWithBiometric()
+
+    fun verifyOwnerPasscode(pin: String): Boolean = engine.verifyOwnerPasscode(pin)
+
+    fun lockAppNow() = engine.lockAppNow()
+
+    fun onAppBackgrounded() = engine.onAppBackgrounded()
+
+    fun onAppResumed(suppressAutoLock: Boolean) = engine.onAppResumed(suppressAutoLock)
+
+    fun setAppLockEnabled(enabled: Boolean): Pair<Boolean, String> = engine.setAppLockEnabled(enabled)
+
+    fun setFingerprintUnlockEnabled(enabled: Boolean) = engine.setFingerprintUnlockEnabled(enabled)
+
+    fun setAppLockTimeout(timeout: AppLockTimeout) = engine.setAppLockTimeout(timeout)
+
+    fun setOwnerPasscode(pin: String, ownerName: String): Pair<Boolean, String> =
+        engine.setOwnerPasscode(pin, ownerName)
+
+    fun addAllowedPasscodeUser(name: String, pin: String): Pair<Boolean, String> =
+        engine.addAllowedPasscodeUser(name, pin)
+
+    fun toggleAllowedPasscodeUser(id: String) = engine.toggleAllowedPasscodeUser(id)
+
+    fun deleteAllowedPasscodeUser(id: String) = engine.deleteAllowedPasscodeUser(id)
 
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) =
         engine.saveSettings(apiKey, modelName, confirmAll)

@@ -152,7 +152,7 @@ object AppMatcher {
                 }
             }
 
-            if (appBestScore >= 55 && (best == null || appBestScore > best.score)) {
+            if (appBestScore >= 58 && (best == null || appBestScore > best.score)) {
                 best = AppMatchResult(app, appBestScore)
             }
         }
@@ -192,8 +192,8 @@ object AppMatcher {
             similarityRatio(query, label),
             labelTokens.maxOfOrNull { similarityRatio(query, it) } ?: 0.0
         )
-        return if (similarity >= 0.55) {
-            (similarity * 74.0).toInt().coerceIn(55, 74)
+        return if (similarity >= 0.68) {
+            (similarity * 74.0).toInt().coerceIn(58, 74)
         } else {
             0
         }

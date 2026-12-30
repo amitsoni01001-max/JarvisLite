@@ -14,6 +14,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.accessibility.ScreenActionTargetParser
+import com.jarvislite.app.ai.CommandPatternLearner
 import com.jarvislite.app.ai.CustomInstructionFormatter
 import com.jarvislite.app.ai.GeminiApiClient
 import com.jarvislite.app.ai.GeminiCallResult
@@ -21,29 +22,40 @@ import com.jarvislite.app.ai.LocalCommandParser
 import com.jarvislite.app.data.SecurePrefsManager
 import com.jarvislite.app.executor.ActionExecutor
 import com.jarvislite.app.model.ActionType
+import com.jarvislite.app.model.AllowedPasscodeUser
 import com.jarvislite.app.model.ApiTestResult
+import com.jarvislite.app.model.AppLockTimeout
 import com.jarvislite.app.model.AssistantAction
 import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.model.DebugLogEntry
 import com.jarvislite.app.model.ExecutionResult
+import com.jarvislite.app.model.LearnedCommandPattern
 import com.jarvislite.app.model.LogLevel
+import com.jarvislite.app.model.NoiseCancellationLevel
 import com.jarvislite.app.model.PendingConfirmation
 import com.jarvislite.app.model.PipelineStageStatus
 import com.jarvislite.app.model.PipelineStatus
 import com.jarvislite.app.model.ScreenSnapshot
 import com.jarvislite.app.model.SpeechLocaleOption
 import com.jarvislite.app.model.VoiceCaptureMode
+import com.jarvislite.app.model.VoiceLockSensitivity
+import com.jarvislite.app.model.VoiceProfile
 import com.jarvislite.app.safety.SafetyDecision
 import com.jarvislite.app.safety.SafetyPolicy
 import com.jarvislite.app.safety.SensitiveAppBlocklist
+import com.jarvislite.app.security.AppLockManager
+import com.jarvislite.app.security.BiometricAuthHelper
+import com.jarvislite.app.security.BiometricHardwareStatus
 import com.jarvislite.app.voice.DirectAudioRecorder
 import com.jarvislite.app.voice.SpeechRecognizerManager
 import com.jarvislite.app.voice.TextToSpeechManager
+import com.jarvislite.app.voice.VoiceprintEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,6 +108,29 @@ data class AssistantUiState(
     val savedNotesCount: Int = 0,
     val customInstructions: List<CustomInstructionItem> = emptyList(),
     val customInstructionsEnabled: Boolean = true,
+    val voiceLockEnabled: Boolean = false,
+    val voiceLockSensitivity: VoiceLockSensitivity = VoiceLockSensitivity.BALANCED,
+    val voiceProfiles: List<VoiceProfile> = emptyList(),
+    val lastMatchedSpeakerName: String? = null,
+    val noiseCancellationLevel: NoiseCancellationLevel = NoiseCancellationLevel.STANDARD,
+    val wakeWordAutoListenOnly: Boolean = false,
+    val isEnrollingVoice: Boolean = false,
+    val enrollmentSpeakerName: String = "",
+    val enrollmentSamplesCollected: Int = 0,
+    val enrollmentStatusMessage: String = "",
+    val patternLearningEnabled: Boolean = true,
+    val turboSpeedMode: Boolean = true,
+    val learnedPatterns: List<LearnedCommandPattern> = emptyList(),
+    val appLockEnabled: Boolean = false,
+    val fingerprintUnlockEnabled: Boolean = true,
+    val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATE,
+    val allowedPasscodeUsers: List<AllowedPasscodeUser> = emptyList(),
+    val isAppLocked: Boolean = false,
+    val activeUnlockedUserName: String? = null,
+    val activeUnlockedIsOwner: Boolean = true,
+    val appLockFailedAttempts: Int = 0,
+    val appLockLockoutUntilMs: Long = 0L,
+    val biometricStatus: BiometricHardwareStatus = BiometricHardwareStatus.UNAVAILABLE,
     val storageModeLabel: String = "",
     val storageEncrypted: Boolean = true,
     val apiTestResult: ApiTestResult = ApiTestResult.Idle,
@@ -197,25 +232,54 @@ class JarvisEngine private constructor(context: Context) {
     @Volatile
     private var latestScreenSnapshot: ScreenSnapshot? = null
 
+    @Volatile
+    private var currentListenWasAutoRetry: Boolean = false
+
+    @Volatile
+    private var lastBackgroundedAtMs: Long = 0L
+
+    private val enrollmentSamples = mutableListOf<FloatArray>()
+    private var enrollmentIsOwner: Boolean = false
+
     private val _state = MutableStateFlow(
-        AssistantUiState(
-            selectedLocale = SpeechLocaleOption.fromTag(prefs.getSpeechLocale()),
-            voiceCaptureMode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode()),
-            apiKeyConfigured = prefs.getApiKey().isNotEmpty(),
-            savedApiKey = prefs.getApiKey(),
-            modelName = prefs.getModelName(),
-            confirmAllActions = prefs.isConfirmAllActionsEnabled(),
-            fastLocalMode = prefs.isFastLocalModeEnabled(),
-            handsFreeMode = prefs.isHandsFreeModeEnabled(),
-            isMuted = prefs.isMuted(),
-            starkHudTheme = prefs.isStarkHudThemeEnabled(),
-            screenCastEnabled = prefs.isScreenCastEnabled(),
-            savedNotesCount = prefs.getSavedNotes().size,
-            customInstructions = prefs.getCustomInstructions(),
-            customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
-            storageModeLabel = prefs.storageModeLabel,
-            storageEncrypted = prefs.isEncrypted
-        )
+        run {
+            val savedUsers = prefs.getAllowedPasscodeUsers()
+            val fpEnabled = prefs.isFingerprintUnlockEnabled()
+            val lockOn = prefs.isAppLockEnabled()
+            val lockedAtStart = lockOn && AppLockManager.hasAnyActiveCredentials(savedUsers, fpEnabled)
+            AssistantUiState(
+                selectedLocale = SpeechLocaleOption.fromTag(prefs.getSpeechLocale()),
+                voiceCaptureMode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode()),
+                apiKeyConfigured = prefs.getApiKey().isNotEmpty(),
+                savedApiKey = prefs.getApiKey(),
+                modelName = prefs.getModelName(),
+                confirmAllActions = prefs.isConfirmAllActionsEnabled(),
+                fastLocalMode = prefs.isFastLocalModeEnabled(),
+                handsFreeMode = prefs.isHandsFreeModeEnabled(),
+                isMuted = prefs.isMuted(),
+                starkHudTheme = prefs.isStarkHudThemeEnabled(),
+                screenCastEnabled = prefs.isScreenCastEnabled(),
+                savedNotesCount = prefs.getSavedNotes().size,
+                customInstructions = prefs.getCustomInstructions(),
+                customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
+                voiceLockEnabled = prefs.isVoiceLockEnabled(),
+                voiceLockSensitivity = VoiceLockSensitivity.fromId(prefs.getVoiceLockSensitivity()),
+                voiceProfiles = prefs.getVoiceProfiles(),
+                noiseCancellationLevel = NoiseCancellationLevel.fromId(prefs.getNoiseCancellationLevel()),
+                wakeWordAutoListenOnly = prefs.isWakeWordAutoListenOnly(),
+                patternLearningEnabled = prefs.isPatternLearningEnabled(),
+                turboSpeedMode = prefs.isTurboSpeedModeEnabled(),
+                learnedPatterns = prefs.getLearnedPatterns(),
+                appLockEnabled = lockOn,
+                fingerprintUnlockEnabled = fpEnabled,
+                appLockTimeout = AppLockTimeout.fromId(prefs.getAppLockTimeout()),
+                allowedPasscodeUsers = savedUsers,
+                isAppLocked = lockedAtStart,
+                biometricStatus = BiometricAuthHelper.checkStatus(appContext),
+                storageModeLabel = prefs.storageModeLabel,
+                storageEncrypted = prefs.isEncrypted
+            )
+        }
     )
     val state: StateFlow<AssistantUiState> = _state.asStateFlow()
 
@@ -234,7 +298,7 @@ class JarvisEngine private constructor(context: Context) {
                 pendingAutoListenUtteranceId = null
                 ttsFallbackJob?.cancel()
                 ttsFallbackJob = null
-                scheduleHandsFreeListen(550L)
+                scheduleHandsFreeListen(if (_state.value.turboSpeedMode) 320L else 550L)
             } else {
                 abandonAudioFocus()
                 releaseWakeLock()
@@ -269,16 +333,66 @@ class JarvisEngine private constructor(context: Context) {
                 )
             }
         },
-        onAudioCaptured = { wavBytes, durationMs ->
-            consecutiveEmptyAutoListenCount = 0
+        onAudioCaptured = { wavBytes, cleanPcm, durationMs ->
             abandonAudioFocus()
-            playFeedbackTone(ToneGenerator.TONE_PROP_ACK, 70, 45)
-            processCapturedAudio(wavBytes, durationMs)
+            if (_state.value.isEnrollingVoice) {
+                handleVoiceEnrollmentSample(cleanPcm)
+            } else {
+                consecutiveEmptyAutoListenCount = 0
+                val current = _state.value
+                val hasActiveVoiceProfiles = current.voiceProfiles.any { it.enabled }
+                if (current.voiceLockEnabled && hasActiveVoiceProfiles) {
+                    val match = VoiceprintEngine.verify(
+                        pcm = cleanPcm,
+                        profiles = current.voiceProfiles,
+                        sensitivity = current.voiceLockSensitivity
+                    )
+                    if (!match.matched) {
+                        val pct = (match.bestScore * 100).toInt()
+                        val thrPct = (match.threshold * 100).toInt()
+                        appendLog(LogLevel.SAFETY, "Voice Lock REJECTED ($pct% < $thrPct%): ${match.reason}")
+                        releaseWakeLock()
+                        if (!handleQuietAutoListenRetry("No voice detected", sourceLabel = "Voice Lock")) {
+                            _state.update { s ->
+                                s.copy(
+                                    isProcessing = false,
+                                    isHearingSpeech = false,
+                                    partialTranscript = "",
+                                    lastMatchedSpeakerName = null,
+                                    lastOverlayError = "Unknown voice ignored",
+                                    pipeline = s.pipeline.copy(
+                                        recognizedSpeech = "Voice Lock: Unrecognized speaker ignored",
+                                        speechStatus = PipelineStageStatus.WARNING,
+                                        executionResult = "Blocked unknown voice ($pct% < $thrPct%)",
+                                        executionStatus = PipelineStageStatus.WARNING
+                                    )
+                                )
+                            }
+                        }
+                        return@DirectAudioRecorder
+                    } else {
+                        val pct = (match.bestScore * 100).toInt()
+                        appendLog(LogLevel.SAFETY, "Voice Lock PASSED: ${match.speakerName} ($pct%)")
+                        _state.update { it.copy(lastMatchedSpeakerName = match.speakerName) }
+                    }
+                }
+                playFeedbackTone(ToneGenerator.TONE_PROP_ACK, 55, 40)
+                processCapturedAudio(wavBytes, durationMs)
+            }
         },
         onError = { errorMsg ->
             abandonAudioFocus()
             releaseWakeLock()
-            if (!handleQuietAutoListenRetry(errorMsg, sourceLabel = "Direct Audio")) {
+            if (_state.value.isEnrollingVoice) {
+                appendLog(LogLevel.ERROR, "Voice Enrollment sample failed: $errorMsg")
+                _state.update { s ->
+                    s.copy(
+                        isHearingSpeech = false,
+                        voiceRmsLevel = 0f,
+                        enrollmentStatusMessage = "Clear voice nahi aayi — phir se 'Record Sample' dabakar bolein."
+                    )
+                }
+            } else if (!handleQuietAutoListenRetry(errorMsg, sourceLabel = "Direct Audio")) {
                 appendLog(LogLevel.ERROR, "Direct Audio error: $errorMsg")
                 _state.update { s ->
                     s.copy(
@@ -296,7 +410,15 @@ class JarvisEngine private constructor(context: Context) {
             }
         },
         onMicSilencedByOs = { reason ->
-            handleOsSilencedMic(reason)
+            if (_state.value.isEnrollingVoice) {
+                abandonAudioFocus()
+                releaseWakeLock()
+                _state.update {
+                    it.copy(enrollmentStatusMessage = "Mic silent zeros returned — check mic permission or other mic apps.")
+                }
+            } else {
+                handleOsSilencedMic(reason)
+            }
         }
     )
 
@@ -334,6 +456,10 @@ class JarvisEngine private constructor(context: Context) {
         },
         onFinalResult = { transcript ->
             abandonAudioFocus()
+            if (shouldRejectForMissingWakeWord(transcript)) {
+                releaseWakeLock()
+                return@SpeechRecognizerManager
+            }
             handleTranscript(transcript, _state.value.selectedLocale.tag)
         },
         onError = { errorMsg, offerPopup ->
@@ -364,7 +490,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v8.0 (Apple-Clean J.A.R.V.I.S. HUD + Custom Instructions + 5-Color Orb) ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.0 (Voice Lock + App Lock + DSP Noise Cancel + Patterns + Turbo) ready | Model=${prefs.getModelName()} | NC=${prefs.getNoiseCancellationLevel()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         refreshSystemStatuses()
@@ -442,7 +568,8 @@ class JarvisEngine private constructor(context: Context) {
             latestScreenSnapshot = null
             return null
         }
-        val snapshot = withTimeoutOrNull(1800L) {
+        val snapTimeoutMs = if (_state.value.turboSpeedMode) 900L else 1500L
+        val snapshot = withTimeoutOrNull(snapTimeoutMs) {
             suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
                 MyControlAccessibilityService.captureLiveSnapshot(includeScreenshot) { result ->
                     if (cont.isActive) {
@@ -516,6 +643,7 @@ class JarvisEngine private constructor(context: Context) {
         val sensitive = MyControlAccessibilityService.isSensitiveAppActive.value
         val mode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode())
         val hasKey = prefs.getApiKey().isNotEmpty()
+        val bioStatus = BiometricAuthHelper.checkStatus(appContext)
 
         _state.update { s ->
             s.copy(
@@ -540,7 +668,8 @@ class JarvisEngine private constructor(context: Context) {
                 handsFreeMode = prefs.isHandsFreeModeEnabled(),
                 isMuted = prefs.isMuted(),
                 voiceCaptureMode = mode,
-                activeVoiceEngineLabel = computeEngineLabel(mode, hasKey)
+                activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
+                biometricStatus = bioStatus
             )
         }
     }
@@ -675,6 +804,7 @@ class JarvisEngine private constructor(context: Context) {
         listenStartJob?.cancel()
         listenStartJob = null
         pendingAutoListenUtteranceId = null
+        currentListenWasAutoRetry = isAutoRetry
         if (!isAutoRetry) {
             triedAndroidFallbackForCurrentTap = false
         }
@@ -683,7 +813,9 @@ class JarvisEngine private constructor(context: Context) {
 
         val mode = _state.value.voiceCaptureMode
         val hasKey = prefs.getApiKey().isNotEmpty()
-        val useDirectAudio = mode == VoiceCaptureMode.GEMINI_AUDIO ||
+        val voiceLockRequiresDirect = _state.value.voiceLockEnabled && _state.value.voiceProfiles.any { it.enabled }
+        val useDirectAudio = voiceLockRequiresDirect ||
+            mode == VoiceCaptureMode.GEMINI_AUDIO ||
             (mode == VoiceCaptureMode.AUTO && hasKey)
 
         if (useDirectAudio && !hasKey) {
@@ -728,9 +860,10 @@ class JarvisEngine private constructor(context: Context) {
         // Play start beep cleanly BEFORE opening AudioRecord so the beep never poisons noise calibration.
         // Skip beep entirely on Auto-Listen retries.
         if (!isAutoRetry && !_state.value.isMuted) {
+            val turbo = _state.value.turboSpeedMode
             listenStartJob = scope.launch {
-                playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, 55, 45)
-                delay(180L)
+                playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, if (turbo) 40 else 55, 40)
+                delay(if (turbo) 80L else 180L)
                 if (!MyControlAccessibilityService.emergencyStopped.get() && _state.value.isListening) {
                     launchActiveVoiceCapture(actuallyDirect, timeoutMs)
                 }
@@ -743,8 +876,20 @@ class JarvisEngine private constructor(context: Context) {
     private fun launchActiveVoiceCapture(useDirectAudio: Boolean, noSpeechTimeoutMs: Long) {
         if (useDirectAudio) {
             speechManager.cancel()
-            appendLog(LogLevel.SPEECH, "Started Direct AudioRecorder (MIC 16kHz WAV -> Gemini).")
-            directAudioRecorder.startRecording(noSpeechTimeoutMs = noSpeechTimeoutMs)
+            val nc = _state.value.noiseCancellationLevel
+            val silenceMs = if (_state.value.turboSpeedMode) {
+                DirectAudioRecorder.FAST_SILENCE_AUTO_STOP_MS
+            } else {
+                DirectAudioRecorder.STANDARD_SILENCE_AUTO_STOP_MS
+            }
+            appendLog(LogLevel.SPEECH, "Started Direct Audio (NC=${nc.label}, cutoff=${silenceMs}ms).")
+            directAudioRecorder.startRecording(
+                noSpeechTimeoutMs = noSpeechTimeoutMs,
+                noiseCancellationLevel = nc,
+                silenceAutoStopMs = silenceMs,
+                enrollmentMode = false,
+                allowSoftSpeechFallback = !currentListenWasAutoRetry
+            )
         } else {
             directAudioRecorder.cancel()
             appendLog(LogLevel.SPEECH, "Started Android SpeechRecognizer (${_state.value.selectedLocale.tag}).")
@@ -838,6 +983,37 @@ class JarvisEngine private constructor(context: Context) {
         )
     }
 
+    private fun activeLearnedPatternsBlock(): String {
+        return CommandPatternLearner.formatForPrompt(
+            patterns = _state.value.learnedPatterns,
+            enabled = _state.value.patternLearningEnabled
+        )
+    }
+
+    private fun applyPreferredAddress(reply: String): String {
+        val name = CustomInstructionFormatter.extractPreferredAddressName(
+            instructions = _state.value.customInstructions,
+            enabled = _state.value.customInstructionsEnabled
+        ) ?: return reply
+        return reply.replace(Regex("\\bsir\\b", RegexOption.IGNORE_CASE), name)
+    }
+
+    private fun shouldRejectForMissingWakeWord(transcript: String): Boolean {
+        val current = _state.value
+        if (!currentListenWasAutoRetry || !current.handsFreeMode || !current.wakeWordAutoListenOnly) {
+            return false
+        }
+        if (VoiceprintEngine.containsWakeWord(transcript)) {
+            return false
+        }
+        appendLog(
+            LogLevel.SPEECH,
+            "Auto-Listen ignored stray room speech (no 'Jarvis' wake word): \"${transcript.take(60)}\""
+        )
+        handleQuietAutoListenRetry("No voice detected", sourceLabel = "Wake-Word Guard")
+        return true
+    }
+
     private fun processCapturedAudio(wavBytes: ByteArray, durationMs: Long) {
         activeCommandJob?.cancel()
         val apiKey = prefs.getApiKey()
@@ -846,6 +1022,7 @@ class JarvisEngine private constructor(context: Context) {
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
         val history = _state.value.chatHistory
         val customRulesBlock = activeCustomInstructionsBlock()
+        val learnedBlock = activeLearnedPatternsBlock()
 
         if (apiKey.isEmpty()) {
             releaseWakeLock()
@@ -867,7 +1044,8 @@ class JarvisEngine private constructor(context: Context) {
         acquireShortWakeLock(25_000L)
         val kb = (wavBytes.size / 1024).coerceAtLeast(1)
         val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
-        appendLog(LogLevel.API, "POST audio/wav (${kb}KB, ${durationMs}ms) -> $model$rulesTag")
+        val patTag = if (learnedBlock.isNotBlank()) " [Patterns]" else ""
+        appendLog(LogLevel.API, "POST audio/wav (${kb}KB, ${durationMs}ms) -> $model$rulesTag$patTag")
         _state.update { s ->
             s.copy(
                 isProcessing = true,
@@ -882,7 +1060,8 @@ class JarvisEngine private constructor(context: Context) {
         }
 
         activeCommandJob = scope.launch {
-            val screenSnapshot = captureLiveScreenSnapshotIfActive(includeScreenshot = true)
+            val snapDeferred = async { captureLiveScreenSnapshotIfActive(includeScreenshot = true) }
+            val screenSnapshot = snapDeferred.await()
             when (
                 val result = geminiClient.interpretAudioCommand(
                     apiKey = apiKey,
@@ -892,7 +1071,8 @@ class JarvisEngine private constructor(context: Context) {
                     foregroundPackage = fgPkg,
                     recentHistory = history,
                     screenSnapshot = screenSnapshot,
-                    customInstructionsBlock = customRulesBlock
+                    customInstructionsBlock = customRulesBlock,
+                    learnedPatternsBlock = learnedBlock
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -961,23 +1141,67 @@ class JarvisEngine private constructor(context: Context) {
 
                     val heardText = action.transcript.ifBlank { "(Voice command)" }
 
-                    // Smart local backup if Gemini returned NONE for a clear on-device command
-                    // (skipped when Screen Cast or Custom Instructions are active so Gemini rules/replies stay intact).
+                    // Optional Auto-Listen wake-word guard rejects stray room speech.
+                    if (action.transcript.isNotBlank() && shouldRejectForMissingWakeWord(action.transcript)) {
+                        releaseWakeLock()
+                        _state.update { it.copy(isProcessing = false, partialTranscript = "") }
+                        return@launch
+                    }
+
+                    // Backup via Learned Command Pattern when Gemini returned NONE/low-confidence.
                     if (screenSnapshot == null &&
-                        customRulesBlock.isBlank() &&
-                        action.action == ActionType.NONE &&
+                        _state.value.patternLearningEnabled &&
+                        (action.action == ActionType.NONE || action.isLowConfidence) &&
+                        action.transcript.isNotBlank()
+                    ) {
+                        val patternMatch = CommandPatternLearner.findBestMatch(
+                            rawInput = action.transcript,
+                            patterns = _state.value.learnedPatterns,
+                            requireEstablished = true
+                        )
+                        if (patternMatch != null) {
+                            val patAction = CommandPatternLearner.toAssistantAction(patternMatch, action.transcript)
+                            appendLog(
+                                LogLevel.LOCAL,
+                                "Audio transcript matched learned pattern '${patternMatch.samplePhrase}' (${patternMatch.hitCount}x)."
+                            )
+                            action = patAction.copy(
+                                spokenReply = applyPreferredAddress(patAction.spokenReply),
+                                isLowConfidence = false
+                            )
+                        }
+                    }
+
+                    // Force confirmation if Gemini proposed an action with an empty transcript.
+                    if (action.action != ActionType.NONE && action.transcript.isBlank()) {
+                        action = action.copy(isLowConfidence = true)
+                    }
+
+                    // Transcript-vs-Action deterministic sanity guard:
+                    // Correct NONE or mismatched Gemini actions when the transcript is a clear local command.
+                    if (screenSnapshot == null &&
                         _state.value.fastLocalMode &&
                         action.transcript.isNotBlank()
                     ) {
                         val localMatch = LocalCommandParser.parse(action.transcript)
-                        if (localMatch != null && localMatch.action != ActionType.NONE) {
+                        val ruleBlocked = CustomInstructionFormatter.ruleMayAffectCommand(
+                            instructions = _state.value.customInstructions,
+                            enabled = _state.value.customInstructionsEnabled,
+                            command = action.transcript,
+                            localAction = localMatch
+                        )
+                        if (localMatch != null &&
+                            localMatch.action != ActionType.NONE &&
+                            !ruleBlocked &&
+                            (action.action == ActionType.NONE || action.action != localMatch.action)
+                        ) {
                             appendLog(
                                 LogLevel.LOCAL,
-                                "Audio transcript matched local command '${localMatch.rawActionName}'."
+                                "Verified/corrected audio action '${action.rawActionName}' -> '${localMatch.rawActionName}' from transcript."
                             )
                             action = localMatch.copy(
                                 transcript = action.transcript,
-                                spokenReply = action.spokenReply.ifBlank { localMatch.spokenReply },
+                                spokenReply = applyPreferredAddress(localMatch.spokenReply),
                                 isLowConfidence = action.isLowConfidence
                             )
                         }
@@ -1100,15 +1324,61 @@ class JarvisEngine private constructor(context: Context) {
 
         val apiKey = prefs.getApiKey()
         val customRulesBlock = activeCustomInstructionsBlock()
+        val learnedBlock = activeLearnedPatternsBlock()
 
-        // 1. Instant on-device fast-path (<20ms).
-        // When Custom Instructions are active with an API key, let Gemini obey them (except instant screen_cast toggle).
+        // 1a. Learned Command Pattern Fast-Path (<10ms) — still routed through SafetyPolicy.
+        if (allowLocalFastPath && _state.value.patternLearningEnabled && _state.value.fastLocalMode) {
+            val matchedPattern = CommandPatternLearner.findBestMatch(
+                rawInput = command,
+                patterns = _state.value.learnedPatterns,
+                requireEstablished = true
+            )
+            if (matchedPattern != null) {
+                val patternAction = CommandPatternLearner.toAssistantAction(matchedPattern, command).let {
+                    it.copy(spokenReply = applyPreferredAddress(it.spokenReply))
+                }
+                val ruleAffects = apiKey.isNotEmpty() && CustomInstructionFormatter.ruleMayAffectCommand(
+                    instructions = _state.value.customInstructions,
+                    enabled = _state.value.customInstructionsEnabled,
+                    command = command,
+                    localAction = patternAction
+                )
+                if (!ruleAffects) {
+                    appendLog(
+                        LogLevel.LOCAL,
+                        "Learned pattern (${matchedPattern.hitCount}x) -> ${patternAction.rawActionName} ('${patternAction.target}')"
+                    )
+                    appendLog(LogLevel.JSON, patternAction.rawJson)
+                    _state.update { s ->
+                        s.copy(
+                            isProcessing = false,
+                            pipeline = s.pipeline.copy(
+                                apiStatus = "LEARNED PATTERN (<10 ms)",
+                                apiStageStatus = PipelineStageStatus.SUCCESS,
+                                parsedJson = patternAction.rawJson,
+                                jsonStatus = PipelineStageStatus.SUCCESS
+                            )
+                        )
+                    }
+                    evaluateAndDispatch(command, patternAction, allowVisionRetry = true)
+                    return
+                }
+            }
+        }
+
+        // 1b. Instant on-device fast-path (<20ms).
+        // Pure persona/tone Custom Instructions no longer block fast-path; only action/app-override rules route to Gemini.
         if (allowLocalFastPath && _state.value.fastLocalMode) {
-            val localAction = LocalCommandParser.parse(command)
-            val allowFastPathForRules = customRulesBlock.isBlank() ||
-                apiKey.isEmpty() ||
-                localAction?.action == ActionType.SCREEN_CAST
-            if (localAction != null && allowFastPathForRules) {
+            val localAction = LocalCommandParser.parse(command)?.let {
+                it.copy(spokenReply = applyPreferredAddress(it.spokenReply))
+            }
+            val ruleAffects = apiKey.isNotEmpty() && CustomInstructionFormatter.ruleMayAffectCommand(
+                instructions = _state.value.customInstructions,
+                enabled = _state.value.customInstructionsEnabled,
+                command = command,
+                localAction = localAction
+            )
+            if (localAction != null && !ruleAffects) {
                 appendLog(LogLevel.LOCAL, "Instant local match -> ${localAction.rawActionName} ('${localAction.target}')")
                 appendLog(LogLevel.JSON, localAction.rawJson)
                 _state.update { s ->
@@ -1127,7 +1397,7 @@ class JarvisEngine private constructor(context: Context) {
             }
         }
 
-        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + Live Screen Cast Vision + Custom Rules + history)
+        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + smart Screen Cast Vision + Custom Rules + Patterns)
         val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
@@ -1135,7 +1405,9 @@ class JarvisEngine private constructor(context: Context) {
 
         if (apiKey.isEmpty()) {
             releaseWakeLock()
-            val fallback = LocalCommandParser.parse(command)
+            val fallback = LocalCommandParser.parse(command)?.let {
+                it.copy(spokenReply = applyPreferredAddress(it.spokenReply))
+            }
             if (fallback != null) {
                 appendLog(LogLevel.LOCAL, "No API key — executed via local offline parser.")
                 _state.update { s ->
@@ -1180,11 +1452,18 @@ class JarvisEngine private constructor(context: Context) {
                 )
             )
         }
+        val shouldCaptureVision = !allowLocalFastPath || CommandPatternLearner.needsScreenVision(command)
         val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
-        appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)$rulesTag")
+        val patTag = if (learnedBlock.isNotBlank()) " [Patterns]" else ""
+        val visionTag = if (_state.value.screenCastEnabled && !shouldCaptureVision) " [Vision Skipped]" else ""
+        appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)$rulesTag$patTag$visionTag")
 
         activeCommandJob = scope.launch {
-            val screenSnapshot = captureLiveScreenSnapshotIfActive(includeScreenshot = true)
+            val screenSnapshot = if (shouldCaptureVision) {
+                captureLiveScreenSnapshotIfActive(includeScreenshot = true)
+            } else {
+                null
+            }
             when (
                 val result = geminiClient.interpretCommand(
                     apiKey = apiKey,
@@ -1194,7 +1473,8 @@ class JarvisEngine private constructor(context: Context) {
                     foregroundPackage = fgPkg,
                     recentHistory = history,
                     screenSnapshot = screenSnapshot,
-                    customInstructionsBlock = customRulesBlock
+                    customInstructionsBlock = customRulesBlock,
+                    learnedPatternsBlock = learnedBlock
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -1456,12 +1736,29 @@ class JarvisEngine private constructor(context: Context) {
                     actionSummary = summary,
                     timestamp = shortTimeFormatter.format(Date())
                 )
+                val updatedPatterns = if (_state.value.patternLearningEnabled &&
+                    userCommand.isNotBlank() &&
+                    action.action != ActionType.NONE
+                ) {
+                    CommandPatternLearner.recordExecution(
+                        existing = _state.value.learnedPatterns,
+                        rawPhrase = userCommand,
+                        action = action.copy(spokenReply = spoken)
+                    ).also { saved ->
+                        if (saved != _state.value.learnedPatterns) {
+                            prefs.saveLearnedPatterns(saved)
+                        }
+                    }
+                } else {
+                    _state.value.learnedPatterns
+                }
                 _state.update { s ->
                     s.copy(
                         lastOverlayError = "",
                         latestAssistantReply = spoken,
                         latestActionSummary = outcome.message,
                         chatHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY),
+                        learnedPatterns = updatedPatterns,
                         pipeline = s.pipeline.copy(
                             executionResult = outcome.message,
                             executionStatus = PipelineStageStatus.SUCCESS
@@ -1746,6 +2043,54 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
+    /**
+     * Soft single-command cancel: stops ONLY the currently listening, processing, speaking,
+     * or pending command. Keeps Screen Cast, Auto-Listen, Floating Orb, and flashlight ON.
+     */
+    fun cancelCurrentCommand() {
+        listenStartJob?.cancel()
+        listenStartJob = null
+        activeCommandJob?.cancel()
+        activeCommandJob = null
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
+        handsFreeJob?.cancel()
+        handsFreeJob = null
+        pendingAutoListenUtteranceId = null
+
+        geminiClient.cancelAll()
+        directAudioRecorder.cancel()
+        speechManager.cancel()
+        ttsManager.stop()
+        abandonAudioFocus()
+        releaseWakeLock()
+
+        appendLog(LogLevel.INFO, "Command canceled by user (Jarvis remains Ready).")
+        _state.update { s ->
+            s.copy(
+                isListening = false,
+                isHearingSpeech = false,
+                isProcessing = false,
+                isSpeaking = false,
+                voiceRmsLevel = 0f,
+                partialTranscript = "",
+                pendingConfirmation = null,
+                lastOverlayError = "",
+                latestActionSummary = "Command canceled",
+                pipeline = s.pipeline.copy(
+                    recognizedSpeech = "Command canceled — Ready",
+                    speechStatus = PipelineStageStatus.WARNING,
+                    apiStatus = "Canceled by user",
+                    apiStageStatus = PipelineStageStatus.WARNING,
+                    executionResult = "Stopped current command only",
+                    executionStatus = PipelineStageStatus.WARNING
+                )
+            )
+        }
+    }
+
     fun triggerEmergencyKillSwitch() {
         MyControlAccessibilityService.emergencyStopped.set(true)
         handsFreeJob?.cancel()
@@ -1863,6 +2208,470 @@ class JarvisEngine private constructor(context: Context) {
         val updated = prefs.clearCustomInstructions()
         _state.update { it.copy(customInstructions = updated) }
         appendLog(LogLevel.INFO, "Cleared all custom instructions.")
+    }
+
+    // --- v9.0 Voice Lock, 3-Sample Enrollment & Noise Cancellation ---
+    fun setVoiceLockEnabled(enabled: Boolean) {
+        prefs.setVoiceLockEnabled(enabled)
+        _state.update { it.copy(voiceLockEnabled = enabled) }
+        appendLog(LogLevel.SAFETY, "Voice Lock: ${if (enabled) "ON" else "OFF"}.")
+    }
+
+    fun setVoiceLockSensitivity(sensitivity: VoiceLockSensitivity) {
+        prefs.setVoiceLockSensitivity(sensitivity.id)
+        _state.update { it.copy(voiceLockSensitivity = sensitivity) }
+        appendLog(LogLevel.SAFETY, "Voice Lock sensitivity: ${sensitivity.label} (${(sensitivity.threshold * 100).toInt()}%).")
+    }
+
+    fun setNoiseCancellationLevel(level: NoiseCancellationLevel) {
+        prefs.setNoiseCancellationLevel(level.id)
+        _state.update { it.copy(noiseCancellationLevel = level) }
+        appendLog(LogLevel.INFO, "Noise Cancellation set to ${level.label}.")
+    }
+
+    fun setWakeWordAutoListenOnly(enabled: Boolean) {
+        prefs.setWakeWordAutoListenOnly(enabled)
+        _state.update { it.copy(wakeWordAutoListenOnly = enabled) }
+        appendLog(LogLevel.INFO, "Auto-Listen Wake-Word ('Jarvis') Guard: ${if (enabled) "ON" else "OFF"}.")
+    }
+
+    fun startVoiceEnrollment(speakerName: String, isOwner: Boolean) {
+        val cleanName = speakerName.trim().take(30).ifEmpty { if (isOwner) "My Voice" else "Approved Speaker" }
+        if (!_state.value.micPermissionGranted) {
+            _state.update {
+                it.copy(enrollmentStatusMessage = "Grant Microphone permission first before enrolling voice.")
+            }
+            return
+        }
+        if (_state.value.voiceProfiles.size >= VoiceprintEngine.MAX_PROFILES) {
+            _state.update {
+                it.copy(enrollmentStatusMessage = "Maximum ${VoiceprintEngine.MAX_PROFILES} voices reached. Delete one first.")
+            }
+            return
+        }
+        enrollmentSamples.clear()
+        enrollmentIsOwner = isOwner
+        _state.update {
+            it.copy(
+                isEnrollingVoice = true,
+                enrollmentSpeakerName = cleanName,
+                enrollmentSamplesCollected = 0,
+                enrollmentStatusMessage = "Sample 1/3: Tap Record and say 'Jarvis, mera assistant start karo'"
+            )
+        }
+        appendLog(LogLevel.INFO, "Started voice enrollment for '$cleanName' (isOwner=$isOwner).")
+        recordNextEnrollmentSample()
+    }
+
+    fun recordNextEnrollmentSample() {
+        val current = _state.value
+        if (!current.isEnrollingVoice) return
+        if (!current.micPermissionGranted) {
+            _state.update { it.copy(enrollmentStatusMessage = "Microphone permission needed.") }
+            return
+        }
+        ttsManager.stop()
+        speechManager.cancel()
+        directAudioRecorder.cancel()
+        requestRecordingAudioFocus()
+        acquireShortWakeLock(15_000L)
+        val nextNum = current.enrollmentSamplesCollected + 1
+        _state.update {
+            it.copy(
+                isListening = true,
+                enrollmentStatusMessage = "Listening sample $nextNum/3... Speak clearly close to mic."
+            )
+        }
+        directAudioRecorder.startRecording(
+            noSpeechTimeoutMs = 5500L,
+            noiseCancellationLevel = current.noiseCancellationLevel,
+            silenceAutoStopMs = 720L,
+            enrollmentMode = true,
+            allowSoftSpeechFallback = false
+        )
+    }
+
+    fun cancelVoiceEnrollment() {
+        enrollmentSamples.clear()
+        directAudioRecorder.cancel()
+        abandonAudioFocus()
+        releaseWakeLock()
+        _state.update {
+            it.copy(
+                isEnrollingVoice = false,
+                isListening = false,
+                isHearingSpeech = false,
+                voiceRmsLevel = 0f,
+                enrollmentSpeakerName = "",
+                enrollmentSamplesCollected = 0,
+                enrollmentStatusMessage = ""
+            )
+        }
+    }
+
+    private fun handleVoiceEnrollmentSample(cleanPcm: ShortArray) {
+        when (val res = VoiceprintEngine.extractEmbedding(cleanPcm)) {
+            is VoiceprintEngine.VoiceprintExtractionResult.InsufficientSpeech -> {
+                releaseWakeLock()
+                _state.update {
+                    it.copy(
+                        enrollmentStatusMessage = "Sample unclear: ${res.reason} Please retry."
+                    )
+                }
+            }
+            is VoiceprintEngine.VoiceprintExtractionResult.Success -> {
+                enrollmentSamples.add(res.embedding)
+                val count = enrollmentSamples.size
+                playFeedbackTone(ToneGenerator.TONE_PROP_ACK, 55, 45)
+                if (count < 3) {
+                    releaseWakeLock()
+                    val promptHint = if (count == 1) {
+                        "Sample 2/3 ready — tap Record and say 'Torch on karo ya volume badhao'"
+                    } else {
+                        "Sample 3/3 ready — tap Record and say 'Open YouTube, Hello Jarvis'"
+                    }
+                    _state.update {
+                        it.copy(
+                            enrollmentSamplesCollected = count,
+                            enrollmentStatusMessage = promptHint
+                        )
+                    }
+                } else {
+                    val centroid = VoiceprintEngine.createCentroidEmbedding(enrollmentSamples)
+                    val qualityPct = (VoiceprintEngine.computeConsistencyScore(enrollmentSamples, centroid) * 100).toInt()
+                    val name = _state.value.enrollmentSpeakerName.ifBlank { "My Voice" }
+                    val profile = VoiceProfile(
+                        id = "vp_${System.currentTimeMillis()}",
+                        name = name,
+                        isOwner = enrollmentIsOwner,
+                        embedding = centroid.toList(),
+                        sampleCount = count,
+                        enabled = true,
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                    val updated = prefs.addVoiceProfile(profile)
+                    prefs.setVoiceLockEnabled(true)
+                    enrollmentSamples.clear()
+                    releaseWakeLock()
+                    _state.update {
+                        it.copy(
+                            voiceProfiles = updated,
+                            voiceLockEnabled = true,
+                            isEnrollingVoice = false,
+                            enrollmentSpeakerName = "",
+                            enrollmentSamplesCollected = 0,
+                            enrollmentStatusMessage = "Enrolled '$name' (quality $qualityPct%). Voice Lock is now ON!"
+                        )
+                    }
+                    appendLog(LogLevel.SAFETY, "Voice Lock profile enrolled: '$name' (quality=$qualityPct%).")
+                }
+            }
+        }
+    }
+
+    fun toggleVoiceProfile(id: String) {
+        val updated = prefs.toggleVoiceProfile(id)
+        _state.update { it.copy(voiceProfiles = updated) }
+    }
+
+    fun deleteVoiceProfile(id: String) {
+        val updated = prefs.deleteVoiceProfile(id)
+        val shouldDisableLock = updated.none { it.enabled } && _state.value.voiceLockEnabled
+        if (shouldDisableLock) {
+            prefs.setVoiceLockEnabled(false)
+        }
+        _state.update {
+            it.copy(
+                voiceProfiles = updated,
+                voiceLockEnabled = if (shouldDisableLock) false else it.voiceLockEnabled
+            )
+        }
+        appendLog(LogLevel.SAFETY, "Deleted voice profile (${updated.size} remaining).")
+    }
+
+    // --- v9.0 Command Pattern Learning & Turbo Speed ---
+    fun setPatternLearningEnabled(enabled: Boolean) {
+        prefs.setPatternLearningEnabled(enabled)
+        _state.update { it.copy(patternLearningEnabled = enabled) }
+        appendLog(LogLevel.INFO, "Command Pattern Learning: ${if (enabled) "ON" else "OFF"}.")
+    }
+
+    fun setTurboSpeedMode(enabled: Boolean) {
+        prefs.setTurboSpeedModeEnabled(enabled)
+        _state.update { it.copy(turboSpeedMode = enabled) }
+        appendLog(LogLevel.INFO, "Turbo Speed Mode: ${if (enabled) "ON" else "OFF"}.")
+    }
+
+    fun teachCustomPattern(phrase: String, action: ActionType, target: String) {
+        val cleanPhrase = phrase.trim()
+        val norm = CommandPatternLearner.normalizePhrase(cleanPhrase)
+        if (norm.length < 2 || action == ActionType.NONE) return
+        val cleanTarget = target.trim()
+        val now = System.currentTimeMillis()
+        val newItem = LearnedCommandPattern(
+            id = "pat_${now}_${norm.hashCode().toUInt()}",
+            normalizedPhrase = norm,
+            samplePhrase = cleanPhrase.take(80),
+            action = action,
+            target = cleanTarget,
+            spokenReply = "Done, sir.",
+            hitCount = CommandPatternLearner.MIN_AUTO_RECALL_HITS,
+            pinned = true,
+            lastUsedMs = now
+        )
+        val updated = (_state.value.learnedPatterns.filterNot { it.normalizedPhrase == norm } + newItem)
+            .sortedWith(
+                compareByDescending<LearnedCommandPattern> { it.pinned }
+                    .thenByDescending { it.hitCount }
+                    .thenByDescending { it.lastUsedMs }
+            )
+            .take(CommandPatternLearner.MAX_LEARNED_PATTERNS)
+        prefs.saveLearnedPatterns(updated)
+        _state.update { it.copy(learnedPatterns = updated) }
+        appendLog(LogLevel.LOCAL, "Taught pinned pattern '$cleanPhrase' -> ${action.wireName}('$cleanTarget').")
+    }
+
+    fun togglePinPattern(id: String) {
+        val updated = _state.value.learnedPatterns.map { p ->
+            if (p.id == id) p.copy(pinned = !p.pinned) else p
+        }.sortedWith(
+            compareByDescending<LearnedCommandPattern> { it.pinned }
+                .thenByDescending { it.hitCount }
+                .thenByDescending { it.lastUsedMs }
+        )
+        prefs.saveLearnedPatterns(updated)
+        _state.update { it.copy(learnedPatterns = updated) }
+    }
+
+    fun deleteLearnedPattern(id: String) {
+        val updated = _state.value.learnedPatterns.filterNot { it.id == id }
+        prefs.saveLearnedPatterns(updated)
+        _state.update { it.copy(learnedPatterns = updated) }
+    }
+
+    fun clearLearnedPatterns() {
+        prefs.saveLearnedPatterns(emptyList())
+        _state.update { it.copy(learnedPatterns = emptyList()) }
+        appendLog(LogLevel.INFO, "Cleared all learned command patterns.")
+    }
+
+    // --- v9.0 App Lock (Fingerprint + Multi-User Passcode) ---
+    fun unlockWithPasscode(pin: String): Pair<Boolean, String> {
+        val now = System.currentTimeMillis()
+        val current = _state.value
+        if (now < current.appLockLockoutUntilMs) {
+            val waitSec = ((current.appLockLockoutUntilMs - now) / 1000L).coerceAtLeast(1L)
+            return false to "Too many wrong attempts. Wait ${waitSec}s."
+        }
+        val matched = AppLockManager.matchPasscodeUser(pin, current.allowedPasscodeUsers)
+        return if (matched != null) {
+            _state.update {
+                it.copy(
+                    isAppLocked = false,
+                    activeUnlockedUserName = matched.name,
+                    activeUnlockedIsOwner = matched.isOwner,
+                    appLockFailedAttempts = 0,
+                    appLockLockoutUntilMs = 0L
+                )
+            }
+            appendLog(LogLevel.SAFETY, "App unlocked by ${matched.name} (${if (matched.isOwner) "Owner" else "Allowed User"}).")
+            true to "Unlocked"
+        } else {
+            val nextFails = current.appLockFailedAttempts + 1
+            val lockoutUntil = if (nextFails >= AppLockManager.MAX_FAILED_ATTEMPTS) {
+                now + AppLockManager.LOCKOUT_DURATION_MS
+            } else {
+                0L
+            }
+            _state.update {
+                it.copy(
+                    appLockFailedAttempts = if (lockoutUntil > 0L) 0 else nextFails,
+                    appLockLockoutUntilMs = lockoutUntil
+                )
+            }
+            if (lockoutUntil > 0L) {
+                false to "Locked for 15 seconds after ${AppLockManager.MAX_FAILED_ATTEMPTS} wrong tries."
+            } else {
+                false to "Wrong passcode (${nextFails}/${AppLockManager.MAX_FAILED_ATTEMPTS})."
+            }
+        }
+    }
+
+    fun unlockWithBiometric() {
+        _state.update {
+            it.copy(
+                isAppLocked = false,
+                activeUnlockedUserName = "Fingerprint (Verified)",
+                activeUnlockedIsOwner = true,
+                appLockFailedAttempts = 0,
+                appLockLockoutUntilMs = 0L
+            )
+        }
+        appendLog(LogLevel.SAFETY, "App unlocked via Fingerprint.")
+    }
+
+    fun verifyOwnerPasscode(pin: String): Boolean {
+        val ok = AppLockManager.verifyOwnerPasscode(pin, _state.value.allowedPasscodeUsers)
+        if (ok) {
+            val ownerName = _state.value.allowedPasscodeUsers.firstOrNull { it.isOwner }?.name ?: "Owner"
+            _state.update {
+                it.copy(
+                    activeUnlockedUserName = ownerName,
+                    activeUnlockedIsOwner = true
+                )
+            }
+        }
+        return ok
+    }
+
+    fun lockAppNow() {
+        val current = _state.value
+        if (!current.appLockEnabled) return
+        if (!AppLockManager.hasAnyActiveCredentials(current.allowedPasscodeUsers, current.fingerprintUnlockEnabled)) {
+            return
+        }
+        _state.update {
+            it.copy(
+                isAppLocked = true,
+                appLockFailedAttempts = 0
+            )
+        }
+        appendLog(LogLevel.SAFETY, "App manually locked.")
+    }
+
+    fun onAppBackgrounded() {
+        lastBackgroundedAtMs = System.currentTimeMillis()
+    }
+
+    fun onAppResumed(suppressAutoLock: Boolean) {
+        val current = _state.value
+        val bioStatus = BiometricAuthHelper.checkStatus(appContext)
+        if (bioStatus != current.biometricStatus) {
+            _state.update { it.copy(biometricStatus = bioStatus) }
+        }
+        if (suppressAutoLock || !current.appLockEnabled || lastBackgroundedAtMs == 0L) {
+            return
+        }
+        val elapsed = System.currentTimeMillis() - lastBackgroundedAtMs
+        if (elapsed >= current.appLockTimeout.delayMs &&
+            AppLockManager.hasAnyActiveCredentials(current.allowedPasscodeUsers, current.fingerprintUnlockEnabled)
+        ) {
+            _state.update { it.copy(isAppLocked = true) }
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean): Pair<Boolean, String> {
+        if (enabled) {
+            val current = _state.value
+            val fpReady = current.fingerprintUnlockEnabled && current.biometricStatus == BiometricHardwareStatus.READY
+            val hasPin = current.allowedPasscodeUsers.any { it.enabled }
+            if (!hasPin && !fpReady) {
+                return false to "Pehle Owner Passcode set karein (ya phone me Fingerprint enable karein)."
+            }
+        }
+        prefs.setAppLockEnabled(enabled)
+        _state.update {
+            it.copy(
+                appLockEnabled = enabled,
+                isAppLocked = if (!enabled) false else it.isAppLocked
+            )
+        }
+        appendLog(LogLevel.SAFETY, "App Lock: ${if (enabled) "ON" else "OFF"}.")
+        return true to if (enabled) "App Lock enabled." else "App Lock disabled."
+    }
+
+    fun setFingerprintUnlockEnabled(enabled: Boolean) {
+        prefs.setFingerprintUnlockEnabled(enabled)
+        val current = _state.value
+        val autoDisable = !enabled && current.allowedPasscodeUsers.none { it.enabled } && current.appLockEnabled
+        if (autoDisable) {
+            prefs.setAppLockEnabled(false)
+        }
+        _state.update {
+            it.copy(
+                fingerprintUnlockEnabled = enabled,
+                appLockEnabled = if (autoDisable) false else it.appLockEnabled
+            )
+        }
+        appendLog(LogLevel.SAFETY, "Fingerprint Unlock: ${if (enabled) "ON" else "OFF"}.")
+    }
+
+    fun setAppLockTimeout(timeout: AppLockTimeout) {
+        prefs.setAppLockTimeout(timeout.id)
+        _state.update { it.copy(appLockTimeout = timeout) }
+    }
+
+    fun setOwnerPasscode(pin: String, ownerName: String): Pair<Boolean, String> {
+        if (!AppLockManager.isValidPasscode(pin)) {
+            return false to "Passcode must be ${AppLockManager.MIN_PIN_LENGTH}–${AppLockManager.MAX_PIN_LENGTH} digits."
+        }
+        val cleanName = ownerName.trim().take(30).ifEmpty { "Owner" }
+        val hash = AppLockManager.hashPasscode(pin)
+        val existing = _state.value.allowedPasscodeUsers.filterNot { it.isOwner }
+        val owner = AllowedPasscodeUser(
+            id = "owner_pin",
+            name = cleanName,
+            isOwner = true,
+            passcodeHash = hash,
+            enabled = true,
+            createdAtMs = System.currentTimeMillis()
+        )
+        val updated = listOf(owner) + existing
+        prefs.saveAllowedPasscodeUsers(updated)
+        _state.update {
+            it.copy(
+                allowedPasscodeUsers = updated,
+                activeUnlockedIsOwner = true,
+                activeUnlockedUserName = cleanName
+            )
+        }
+        appendLog(LogLevel.SAFETY, "Owner passcode updated for '$cleanName'.")
+        return true to "Owner passcode saved."
+    }
+
+    fun addAllowedPasscodeUser(name: String, pin: String): Pair<Boolean, String> {
+        val cleanName = name.trim().take(30)
+        if (cleanName.isEmpty()) return false to "Enter a name for the allowed person."
+        if (!AppLockManager.isValidPasscode(pin)) {
+            return false to "Passcode must be ${AppLockManager.MIN_PIN_LENGTH}–${AppLockManager.MAX_PIN_LENGTH} digits."
+        }
+        val current = _state.value.allowedPasscodeUsers
+        if (current.size >= AppLockManager.MAX_ALLOWED_USERS) {
+            return false to "Maximum ${AppLockManager.MAX_ALLOWED_USERS} users reached."
+        }
+        if (current.any { it.enabled && AppLockManager.verifyPasscode(pin, it.passcodeHash) }) {
+            return false to "Choose a unique passcode for this person."
+        }
+        val user = AllowedPasscodeUser(
+            id = "usr_${System.currentTimeMillis()}",
+            name = cleanName,
+            isOwner = false,
+            passcodeHash = AppLockManager.hashPasscode(pin),
+            enabled = true,
+            createdAtMs = System.currentTimeMillis()
+        )
+        val updated = current + user
+        prefs.saveAllowedPasscodeUsers(updated)
+        _state.update { it.copy(allowedPasscodeUsers = updated) }
+        appendLog(LogLevel.SAFETY, "Added allowed passcode user: '$cleanName'.")
+        return true to "Added $cleanName."
+    }
+
+    fun toggleAllowedPasscodeUser(id: String) {
+        val updated = _state.value.allowedPasscodeUsers.map { u ->
+            if (u.id == id && !u.isOwner) u.copy(enabled = !u.enabled) else u
+        }
+        prefs.saveAllowedPasscodeUsers(updated)
+        _state.update { it.copy(allowedPasscodeUsers = updated) }
+    }
+
+    fun deleteAllowedPasscodeUser(id: String) {
+        val target = _state.value.allowedPasscodeUsers.firstOrNull { it.id == id } ?: return
+        if (target.isOwner) return
+        val updated = _state.value.allowedPasscodeUsers.filterNot { it.id == id }
+        prefs.saveAllowedPasscodeUsers(updated)
+        _state.update { it.copy(allowedPasscodeUsers = updated) }
+        appendLog(LogLevel.SAFETY, "Removed allowed passcode user '${target.name}'.")
     }
 
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) {

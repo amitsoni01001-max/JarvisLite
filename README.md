@@ -1,8 +1,25 @@
-# JarvisLite v8.0 — Apple-Clean J.A.R.V.I.S. HUD + Custom Rules + 5-Color Live Orb
+# JarvisLite v9.0 — Voice Lock, Fingerprint/Passcode App Lock, Noise Cancel, Patterns & Turbo Speed
 
-Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` MIC source + mean-calibrated RMS hysteresis VAD + auto-gain -> Gemini multimodal WAV audio + live Screen Cast vision) with multi-model failover across Flash-Lite/Flash models.
+Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` + hardware `NoiseSuppressor`/`AcousticEchoCanceler` + DSP high-pass/FFT spectral subtraction -> on-device Voice Lock -> Gemini multimodal WAV audio + live Screen Cast vision).
 
-## What's New in v8.0
+## What's New in v9.0
+- **Fingerprint & Multi-User Passcode App Lock**:
+  - Native Android `BiometricPrompt` fingerprint unlock (`USE_BIOMETRIC`, zero extra dependencies) + salted SHA-256 **Owner Passcode** + **Allowed People Passcodes** (add/pause/delete individual 4–8 digit passcodes for family or trusted users).
+  - Guest unlocks restrict edits to App Lock/Voice Lock until Owner verifies via Fingerprint or Owner Passcode.
+- **On-Device Voice Lock (Approved Speakers Only)**:
+  - 3-sample voice enrollment extracts a 30-dim L2-normalized **MFCC + pitch (log-F0) + spectral centroid/rolloff** voiceprint stored locally in `EncryptedSharedPreferences`.
+  - Rejects unrecognized speakers on-device **before** calling Gemini. Supports multiple approved speakers and `Relaxed` / `Balanced` / `Strict` sensitivity.
+- **Hardware + DSP Noise Cancellation & Stray-Voice Rejection**:
+  - Attaches Android `NoiseSuppressor` and `AcousticEchoCanceler`, runs a **120 Hz high-pass filter**, **512-pt FFT speech-band/ZCR VAD**, **overlap-add spectral subtraction**, and **near-field-only gain** (never amplifies distant TV/room chatter).
+  - Optional **`"Jarvis"` Wake-Word Guard** for background Hands-Free Auto-Listen.
+- **Personal Command Pattern Learning**:
+  - Automatically learns repeated Hindi/Hinglish/English phrasing habits and recalls them in **<10 ms on-device** (still routed through `SafetyPolicy`). Includes Pin/Delete/Clear + manual **"+ Teach Pattern"**.
+- **Turbo Speed Mode**:
+  - Faster 32ms VAD chunk loop, 160ms calibration, 580ms end-of-speech cutoff, smart Screen Cast vision skipping on non-screen commands, downscaled 480px/Q55 screenshots, `maxOutputTokens = 220`, OkHttp keep-alive pooling, and persona-safe `<20 ms` fast-path even when non-conflicting Custom Instructions are ON.
+- **1-Tap Single-Command Cancel (`✕ Cancel Command` / Floating `✕ STOP`)**:
+  - Stops ONLY the currently running, listening, thinking, or speaking command (leaving Screen Cast, Auto-Listen, Floating Orb & Flashlight active). Available on Home Screen, Control Center, Floating Orb chip, expanded HUD, and notification (`Cancel Cmd`).
+
+## Earlier Highlights (v8.0)
 - **Apple-Clean Home Screen + Exact Central Arc Reactor**:
   - Preserves the **exact 10-layer Gold-and-Cyan Arc Reactor** as the clean sole centerpiece with a minimal Apple Dynamic Island status pill at top and a single **`⌃ Controls`** pill at bottom.
   - Tap **`⌃ Controls`** to open the frosted-glass **Apple iOS Control Center + Google Gemini Ask Pill** sheet (`Screen Cast`, `Background Orb`, `Auto-Listen`, `Voice Sound`, `Custom Instructions`, `Permissions`, `Chat & Telemetry`, `Settings`, `Guide`, `Kill Switch`), and tap **`Minimize ⌄`** anytime.
