@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.overlay.JarvisOverlayService
 import com.jarvislite.app.ui.screens.HomeScreen
+import com.jarvislite.app.ui.screens.InstructionsScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
 import com.jarvislite.app.ui.screens.UserGuideScreen
 import com.jarvislite.app.ui.theme.JarvisLiteTheme
@@ -39,7 +40,8 @@ import com.jarvislite.app.viewmodel.AssistantViewModel
 private enum class AppRoute {
     HOME,
     SETTINGS,
-    GUIDE
+    GUIDE,
+    INSTRUCTIONS
 }
 
 class MainActivity : ComponentActivity() {
@@ -235,11 +237,27 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    AppRoute.INSTRUCTIONS -> {
+                        InstructionsScreen(
+                            uiState = uiState,
+                            onNavigateBack = { currentRoute = AppRoute.HOME },
+                            onToggleEnabled = { assistantViewModel.setCustomInstructionsEnabled(it) },
+                            onAddInstruction = { assistantViewModel.addCustomInstruction(it) },
+                            onUpdateInstruction = { id, text ->
+                                assistantViewModel.updateCustomInstruction(id, text)
+                            },
+                            onToggleInstruction = { assistantViewModel.toggleCustomInstruction(it) },
+                            onDeleteInstruction = { assistantViewModel.deleteCustomInstruction(it) },
+                            onClearAll = { assistantViewModel.clearCustomInstructions() }
+                        )
+                    }
+
                     AppRoute.SETTINGS -> {
                         SettingsScreen(
                             uiState = uiState,
                             onNavigateBack = { currentRoute = AppRoute.HOME },
                             onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                            onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
                             onSaveSettings = { key, model, confirmAll ->
                                 assistantViewModel.saveSettings(key, model, confirmAll)
                             },
@@ -266,6 +284,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                             onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                            onOpenInstructions = { currentRoute = AppRoute.INSTRUCTIONS },
                             onToggleOverlay = requestOverlayToggle,
                             onToggleScreenCast = toggleScreenCast,
                             onToggleTheme = { assistantViewModel.toggleStarkHudTheme(!uiState.starkHudTheme) },

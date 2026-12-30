@@ -1,14 +1,19 @@
-# JarvisLite v7.0 — J.A.R.V.I.S. Mark-85 Gold-Cyan Arc Reactor HUD
+# JarvisLite v8.0 — Apple-Clean J.A.R.V.I.S. HUD + Custom Rules + 5-Color Live Orb
 
 Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` MIC source + mean-calibrated RMS hysteresis VAD + auto-gain -> Gemini multimodal WAV audio + live Screen Cast vision) with multi-model failover across Flash-Lite/Flash models.
 
-## What's New in v7.0 (Full-Screen Gold-Cyan HUD & Minimized Command Deck)
-- **Full-Screen Iron Man Arc Reactor HUD**:
-  - Pure reference midnight-navy (`#020711`), electric ice-cyan (`#4CEEFF`), and brushed champagne-gold (`#F3CE7A` / `#D6A856`) HUD with live ticking clock, 10-layer notched **Giant Arc Reactor**, top Voice Link radar & mini triangular Vision Core, center `⏻` Kill Switch, bottom segmented Core Stability bar, live gold Energy Output chart, and Diagnostics radar.
-- **Minimized On-Demand Command Deck**:
-  - All controls, status badges, Screen Cast toggle, text command box, quick commands, chat history, and telemetry logs stay tucked inside a sleek slide-up **`▲ COMMAND DECK`** drawer (`CONTROLS` | `CHAT` | `TELEMETRY`).
-- **Matching Background Orb, HUD, Tap Reticle & App Icon**:
-  - Restyled `JarvisMiniOrbView` (60dp Gold-and-Cyan notched Arc Reactor floating icon), `buildHudPanel`, gold-bracketed `StarkTapReticleView`, and adaptive launcher icon (`ic_launcher_foreground.xml` / `ic_launcher_background.xml`).
+## What's New in v8.0
+- **Apple-Clean Home Screen + Exact Central Arc Reactor**:
+  - Preserves the **exact 10-layer Gold-and-Cyan Arc Reactor** as the clean sole centerpiece with a minimal Apple Dynamic Island status pill at top and a single **`⌃ Controls`** pill at bottom.
+  - Tap **`⌃ Controls`** to open the frosted-glass **Apple iOS Control Center + Google Gemini Ask Pill** sheet (`Screen Cast`, `Background Orb`, `Auto-Listen`, `Voice Sound`, `Custom Instructions`, `Permissions`, `Chat & Telemetry`, `Settings`, `Guide`, `Kill Switch`), and tap **`Minimize ⌄`** anytime.
+- **Unmistakable 5-Color Live Background Orb & HUD Status**:
+  - **Cyan / Gold**: Ready (`IDLE`)
+  - **Neon Green**: Listening / Hearing your voice (`LISTENING` / `HEARING`)
+  - **Vibrant Orange**: Thinking / Processing with Gemini (`PROCESSING`)
+  - **Electric Purple**: Speaking / Outputting reply (`SPEAKING`)
+  - **Crimson Red**: Stopped / Banking Shield / Error (`STOPPED` / `ALERT`)
+- **Gemini-Style Custom Instructions ("Saved Rules")**:
+  - Dedicated **`Custom Instructions`** screen (`Controls → Custom Instructions` or `Settings → Custom Instructions`) to add, edit, toggle, delete, and persist personal rules inside `EncryptedSharedPreferences`. Rules actively guide Gemini on every voice, text, and Screen Cast command while preserving safety guardrails.
 
 ## Live Screen Cast (Gemini Vision + Full Screen Control, 18 Actions)
 - Uses Android Accessibility `canTakeScreenshot="true"` (API 30+, downscaled JPEG) + normalized `0..1000` interactive UI element map sent multimodally to Gemini — **no disruptive MediaProjection "Start recording?" popup**.

@@ -26,6 +26,9 @@ class TextToSpeechManager(
     var isMuted: Boolean = false
 
     @Volatile
+    var onUtteranceStart: ((String) -> Unit)? = null
+
+    @Volatile
     var onUtteranceDone: ((String) -> Unit)? = null
 
     init {
@@ -33,7 +36,10 @@ class TextToSpeechManager(
             if (status == TextToSpeech.SUCCESS) {
                 isReady = true
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onStart(utteranceId: String?) {
+                        val id = utteranceId.orEmpty()
+                        mainHandler.post { onUtteranceStart?.invoke(id) }
+                    }
 
                     override fun onDone(utteranceId: String?) {
                         val id = utteranceId.orEmpty()

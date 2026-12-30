@@ -1,6 +1,7 @@
 package com.jarvislite.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,11 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -88,6 +91,7 @@ fun SettingsScreen(
     uiState: AssistantUiState,
     onNavigateBack: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenInstructions: () -> Unit,
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
     onTestConnection: (apiKey: String, modelName: String) -> Unit,
@@ -146,7 +150,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v7.0",
+                        text = "Settings · v8.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -174,7 +178,65 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Appearance, Live Screen Cast & Notes Vault Card (v6.0 Mark-85)
+            // Custom Instructions (Gemini Style) — v8.0
+            val activeRulesCount = if (uiState.customInstructionsEnabled) {
+                uiState.customInstructions.count { it.enabled }
+            } else {
+                0
+            }
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenInstructions() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = warnFg,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Custom Instructions (Gemini Style)",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = if (!uiState.customInstructionsEnabled) {
+                                "Paused globally · Tap to edit saved rules"
+                            } else if (activeRulesCount > 0) {
+                                "$activeRulesCount active rules · Guides every J.A.R.V.I.S. reply"
+                            } else {
+                                "Save personal rules (name, tone, language, preferred apps)"
+                            },
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Open Custom Instructions",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Appearance, Live Screen Cast & Notes Vault Card (v8.0)
             Surface(
                 color = colors.surface,
                 shape = RoundedCornerShape(16.dp),

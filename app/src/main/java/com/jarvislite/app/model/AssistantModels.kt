@@ -227,3 +227,11 @@ data class TapVisualEvent(
     val timestampMs: Long
 )
 
+/**
+ * Gemini-style user-defined instruction ("Saved Rule") persisted locally and injected into Gemini prompts.
+ */
+data class CustomInstructionItem(
+    val id: String,
+    val text: String,
+    val enabled: Boolean = true
+)

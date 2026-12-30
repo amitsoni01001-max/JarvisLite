@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.jarvislite.app.ai.CustomInstructionFormatter
+import com.jarvislite.app.model.CustomInstructionItem
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 import java.security.GeneralSecurityException
 
@@ -199,6 +202,95 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putBoolean(KEY_SCREEN_CAST_ENABLED, enabled).apply()
     }
 
+    fun isCustomInstructionsEnabled(): Boolean =
+        prefs.getBoolean(KEY_CUSTOM_INSTRUCTIONS_ENABLED, true)
+
+    fun setCustomInstructionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CUSTOM_INSTRUCTIONS_ENABLED, enabled).apply()
+    }
+
+    fun getCustomInstructions(): List<CustomInstructionItem> {
+        val raw = prefs.getString(KEY_CUSTOM_INSTRUCTIONS, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<CustomInstructionItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val text = CustomInstructionFormatter.sanitizeRuleText(obj.optString("text"))
+                val enabled = obj.optBoolean("enabled", true)
+                if (id.isNotEmpty() && text.isNotEmpty()) {
+                    list.add(CustomInstructionItem(id = id, text = text, enabled = enabled))
+                }
+            }
+            list.take(CustomInstructionFormatter.MAX_RULES)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomInstructions(items: List<CustomInstructionItem>) {
+        val trimmed = items
+            .mapNotNull { item ->
+                val cleanText = CustomInstructionFormatter.sanitizeRuleText(item.text)
+                if (item.id.isBlank() || cleanText.isEmpty()) null
+                else item.copy(text = cleanText)
+            }
+            .take(CustomInstructionFormatter.MAX_RULES)
+        val arr = JSONArray()
+        trimmed.forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("text", item.text)
+                    .put("enabled", item.enabled)
+            )
+        }
+        prefs.edit().putString(KEY_CUSTOM_INSTRUCTIONS, arr.toString()).apply()
+    }
+
+    fun addCustomInstruction(text: String): List<CustomInstructionItem> {
+        val clean = CustomInstructionFormatter.sanitizeRuleText(text)
+        if (clean.isEmpty()) return getCustomInstructions()
+        val current = getCustomInstructions()
+        if (current.any { it.text.equals(clean, ignoreCase = true) }) {
+            return current
+        }
+        val id = "rule_${System.currentTimeMillis()}"
+        val updated = (current + CustomInstructionItem(id = id, text = clean, enabled = true))
+            .takeLast(CustomInstructionFormatter.MAX_RULES)
+        saveCustomInstructions(updated)
+        return updated
+    }
+
+    fun updateCustomInstruction(id: String, newText: String): List<CustomInstructionItem> {
+        val clean = CustomInstructionFormatter.sanitizeRuleText(newText)
+        if (clean.isEmpty()) return getCustomInstructions()
+        val updated = getCustomInstructions().map { item ->
+            if (item.id == id) item.copy(text = clean) else item
+        }
+        saveCustomInstructions(updated)
+        return updated
+    }
+
+    fun toggleCustomInstruction(id: String): List<CustomInstructionItem> {
+        val updated = getCustomInstructions().map { item ->
+            if (item.id == id) item.copy(enabled = !item.enabled) else item
+        }
+        saveCustomInstructions(updated)
+        return updated
+    }
+
+    fun deleteCustomInstruction(id: String): List<CustomInstructionItem> {
+        val updated = getCustomInstructions().filterNot { it.id == id }
+        saveCustomInstructions(updated)
+        return updated
+    }
+
+    fun clearCustomInstructions(): List<CustomInstructionItem> {
+        prefs.edit().remove(KEY_CUSTOM_INSTRUCTIONS).apply()
+        return emptyList()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
@@ -240,5 +332,7 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_V7_HUD_THEME_MIGRATED = "v7_hud_theme_migrated"
         private const val KEY_SAVED_NOTES = "stark_saved_notes"
         private const val KEY_SCREEN_CAST_ENABLED = "screen_cast_enabled"
+        private const val KEY_CUSTOM_INSTRUCTIONS = "custom_instructions_json"
+        private const val KEY_CUSTOM_INSTRUCTIONS_ENABLED = "custom_instructions_enabled"
     }
 }

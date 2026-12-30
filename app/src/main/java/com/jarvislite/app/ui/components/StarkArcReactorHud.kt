@@ -133,6 +133,8 @@ fun StarkGiantArcReactor(
     screenCastEnabled: Boolean,
     sensitiveAppActive: Boolean,
     voiceRmsLevel: Float,
+    isSpeaking: Boolean = false,
+    isStopped: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -147,7 +149,9 @@ fun StarkGiantArcReactor(
                 durationMillis = when {
                     isHearingSpeech -> 2600
                     isListening -> 3800
-                    isProcessing -> 2900
+                    isProcessing -> 2400
+                    isSpeaking -> 3400
+                    isStopped -> 26000
                     else -> 14000
                 },
                 easing = LinearEasing
@@ -162,8 +166,10 @@ fun StarkGiantArcReactor(
         animationSpec = infiniteRepeatable(
             animation = tween(
                 durationMillis = when {
-                    isProcessing -> 4200
-                    isListening -> 6500
+                    isProcessing -> 3600
+                    isSpeaking -> 4800
+                    isListening -> 6200
+                    isStopped -> 32000
                     else -> 22000
                 },
                 easing = LinearEasing
@@ -176,36 +182,41 @@ fun StarkGiantArcReactor(
         initialValue = 0f,
         targetValue = (PI * 2.0).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(
+                durationMillis = if (isSpeaking) 900 else 1500,
+                easing = LinearEasing
+            ),
             repeatMode = RepeatMode.Restart
         ),
         label = "giant_pulse"
     )
     val idleBreath by infinite.animateFloat(
         initialValue = 0.96f,
-        targetValue = 1.04f,
+        targetValue = if (isSpeaking) 1.07f else 1.04f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = if (isSpeaking) 850 else 2200, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "giant_breath"
     )
     val rmsAnim by animateFloatAsState(
-        targetValue = if (isListening) voiceRmsLevel.coerceIn(0f, 1f) else 0f,
+        targetValue = if (isListening) voiceRmsLevel.coerceIn(0f, 1f) else if (isSpeaking) 0.42f else 0f,
         animationSpec = tween(durationMillis = 80),
         label = "giant_rms"
     )
 
     val targetCyan = when {
-        sensitiveAppActive -> StarkCrimson
+        sensitiveAppActive || isStopped -> Color(0xFFFF3B30)
         isHearingSpeech -> Color(0xFF5CFFE0)
-        isListening -> StarkEmerald
-        isProcessing -> StarkNeonCyan
+        isListening -> Color(0xFF10F088)
+        isProcessing -> Color(0xFFFF9F1C)
+        isSpeaking -> Color(0xFFC084FC)
         else -> StarkNeonCyan
     }
     val targetGold = when {
-        sensitiveAppActive -> Color(0xFFFCA5A5)
-        isProcessing -> StarkMarkGoldGlow
+        sensitiveAppActive || isStopped -> Color(0xFFFCA5A5)
+        isProcessing -> Color(0xFFFFE294)
+        isSpeaking -> Color(0xFFE9D5FF)
         else -> StarkMarkGold
     }
     val cyanAccent by animateColorAsState(targetCyan, tween(300), label = "reactor_cyan")

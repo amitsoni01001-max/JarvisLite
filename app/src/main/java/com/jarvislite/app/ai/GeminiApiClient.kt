@@ -61,7 +61,8 @@ class GeminiApiClient {
         localeTag: String,
         foregroundPackage: String?,
         recentHistory: List<ChatTurn> = emptyList(),
-        screenSnapshot: ScreenSnapshot? = null
+        screenSnapshot: ScreenSnapshot? = null,
+        customInstructionsBlock: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (userCommand.isBlank()) {
             return@withContext GeminiCallResult.Error(
@@ -86,7 +87,13 @@ class GeminiApiClient {
         val userParts = JSONArray().put(JSONObject().put("text", contextLine))
         appendScreenshotPartIfPresent(userParts, screenSnapshot)
         executeWithAutoFallback(apiKey, cleanModel, isAudio = false) { candidateModel ->
-            buildRequestPayload(candidateModel, userParts, recentHistory, requireTranscript = false)
+            buildRequestPayload(
+                cleanModel = candidateModel,
+                userParts = userParts,
+                recentHistory = recentHistory,
+                requireTranscript = false,
+                customInstructionsBlock = customInstructionsBlock
+            )
         }
     }
 
@@ -97,7 +104,8 @@ class GeminiApiClient {
         localeTag: String,
         foregroundPackage: String?,
         recentHistory: List<ChatTurn> = emptyList(),
-        screenSnapshot: ScreenSnapshot? = null
+        screenSnapshot: ScreenSnapshot? = null,
+        customInstructionsBlock: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (wavBytes.size <= 44) {
             return@withContext GeminiCallResult.Error(
@@ -121,7 +129,7 @@ class GeminiApiClient {
             }
             append("1. Transcribe the user's speech verbatim into 'transcript'.\n")
             append("2. Select the matching 'action' and English/Latin 'target'. If LIVE SCREEN CAST is attached, use it to tap/type/describe what is on screen.\n")
-            append("3. Write a very short sharp J.A.R.V.I.S-style 'spoken_reply' matching the user's language.\n")
+            append("3. Write a very short sharp J.A.R.V.I.S-style 'spoken_reply' matching the user's language (and any Custom Instructions).\n")
             append("4. Set 'confidence' to \"high\" when speech is clear, or \"low\" ONLY when the voice was muffled, noisy, cut off, or ambiguous so the app asks confirmation.\n")
             append("5. Set 'sensitive_target' to true ONLY if tapping/typing involves payment, buy/order/checkout, delete/uninstall, password/OTP, send message, or logout.\n")
             append("6. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"action\":\"none\",\"target\":\"\",\"spoken_reply\":\"\",\"confidence\":\"high\"}.")
@@ -138,7 +146,13 @@ class GeminiApiClient {
             )
         appendScreenshotPartIfPresent(userParts, screenSnapshot)
         executeWithAutoFallback(apiKey, cleanModel, isAudio = true) { candidateModel ->
-            buildRequestPayload(candidateModel, userParts, recentHistory, requireTranscript = true)
+            buildRequestPayload(
+                cleanModel = candidateModel,
+                userParts = userParts,
+                recentHistory = recentHistory,
+                requireTranscript = true,
+                customInstructionsBlock = customInstructionsBlock
+            )
         }
     }
 
@@ -329,11 +343,17 @@ class GeminiApiClient {
         cleanModel: String,
         userParts: JSONArray,
         recentHistory: List<ChatTurn>,
-        requireTranscript: Boolean
+        requireTranscript: Boolean,
+        customInstructionsBlock: String = ""
     ): JSONObject {
+        val fullSystemPrompt = if (customInstructionsBlock.isNotBlank()) {
+            "$SYSTEM_PROMPT\n\n$customInstructionsBlock"
+        } else {
+            SYSTEM_PROMPT
+        }
         val systemInstruction = JSONObject().put(
             "parts",
-            JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT))
+            JSONArray().put(JSONObject().put("text", fullSystemPrompt))
         )
 
         val contents = JSONArray()

@@ -68,6 +68,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearSavedNotes() = engine.clearSavedNotes()
 
+    fun setCustomInstructionsEnabled(enabled: Boolean) = engine.setCustomInstructionsEnabled(enabled)
+
+    fun addCustomInstruction(text: String) = engine.addCustomInstruction(text)
+
+    fun updateCustomInstruction(id: String, newText: String) = engine.updateCustomInstruction(id, newText)
+
+    fun toggleCustomInstruction(id: String) = engine.toggleCustomInstruction(id)
+
+    fun deleteCustomInstruction(id: String) = engine.deleteCustomInstruction(id)
+
+    fun clearCustomInstructions() = engine.clearCustomInstructions()
+
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) =
         engine.saveSettings(apiKey, modelName, confirmAll)
 

@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v7.0",
+                        text = "User Guide · v8.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,11 +134,11 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "0. Mark-85 Gold-Cyan HUD (v7.0)",
+                title = "0. Apple-Clean HUD, 5-Color Orb & Custom Rules (v8.0)",
                 subtitle = if (isHinglish) {
-                    "Home screen ab pure Iron Man Arc Reactor HUD hai. Center Reactor dabakar bolein. Neeche '▲ COMMAND DECK' (ya top-left 'VOICE LINK' / 'DIAGNOSTICS LOG') tap karke Controls, Chat, aur Logs kholein. Center '⏻' se Kill Switch, top-right triangle se Live Screen Cast, bottom-left Stark emblem se Floating Orb, aur top-right 'J.A.R.V.I.S.' se Settings khulega."
+                    "Home screen par sirf aapka Gold-Cyan Central Arc Reactor hai. Neeche '⌃ Controls' dabakar Apple Control Center kholein aur 'Minimize ⌄' se wapas chhupa dein.\n\nBackground Orb Colors:\n• Cyan/Gold = Ready\n• Green = Listening (aawaz sun raha hai)\n• Orange = Thinking (processing ho rahi hai)\n• Purple = Output (jawab bol raha hai)\n• Red = Stopped / Shield / Error\n\nCustom Instructions: Controls → Custom Instructions me apne rules save karein (Gemini Saved Info jaise) — Jarvis unhe har command me follow karega."
                 } else {
-                    "Home is now the pure full-screen Gold-Cyan Arc Reactor HUD. Tap the center Reactor to speak. Tap '▲ COMMAND DECK' (or 'VOICE LINK' / 'DIAGNOSTICS LOG') to open minimized Controls, Chat, and Telemetry. Center '⏻' triggers Kill Switch, top-right triangle toggles Live Screen Cast, bottom-left emblem toggles the Floating Orb, and 'J.A.R.V.I.S.' opens Settings."
+                    "Home displays only the clean Central Gold-Cyan Arc Reactor. Tap '⌃ Controls' to open the Apple-style Control Center and 'Minimize ⌄' to collapse it back.\n\nBackground Orb Colors:\n• Cyan/Gold = Ready\n• Green = Listening\n• Orange = Thinking / Processing\n• Purple = Speaking / Output\n• Red = Stopped / Shield / Error\n\nCustom Instructions: Save personal rules inside Controls → Custom Instructions (like Gemini Saved Info) and Jarvis will follow them on every command."
                 }
             ) {}
 

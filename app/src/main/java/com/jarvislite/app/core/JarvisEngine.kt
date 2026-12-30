@@ -14,6 +14,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.accessibility.ScreenActionTargetParser
+import com.jarvislite.app.ai.CustomInstructionFormatter
 import com.jarvislite.app.ai.GeminiApiClient
 import com.jarvislite.app.ai.GeminiCallResult
 import com.jarvislite.app.ai.LocalCommandParser
@@ -23,6 +24,7 @@ import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.ApiTestResult
 import com.jarvislite.app.model.AssistantAction
 import com.jarvislite.app.model.ChatTurn
+import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.model.DebugLogEntry
 import com.jarvislite.app.model.ExecutionResult
 import com.jarvislite.app.model.LogLevel
@@ -60,6 +62,7 @@ data class AssistantUiState(
     val isListening: Boolean = false,
     val isHearingSpeech: Boolean = false,
     val isProcessing: Boolean = false,
+    val isSpeaking: Boolean = false,
     val voiceRmsLevel: Float = 0f,
     val partialTranscript: String = "",
     val textInput: String = "",
@@ -91,6 +94,8 @@ data class AssistantUiState(
     val batteryPercent: Int = -1,
     val isCharging: Boolean = false,
     val savedNotesCount: Int = 0,
+    val customInstructions: List<CustomInstructionItem> = emptyList(),
+    val customInstructionsEnabled: Boolean = true,
     val storageModeLabel: String = "",
     val storageEncrypted: Boolean = true,
     val apiTestResult: ApiTestResult = ApiTestResult.Idle,
@@ -168,6 +173,7 @@ class JarvisEngine private constructor(context: Context) {
     private var activeTestJob: Job? = null
     private var handsFreeJob: Job? = null
     private var ttsFallbackJob: Job? = null
+    private var speakingIndicatorJob: Job? = null
     private var listenStartJob: Job? = null
     private var activeAudioFocusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -205,6 +211,8 @@ class JarvisEngine private constructor(context: Context) {
             starkHudTheme = prefs.isStarkHudThemeEnabled(),
             screenCastEnabled = prefs.isScreenCastEnabled(),
             savedNotesCount = prefs.getSavedNotes().size,
+            customInstructions = prefs.getCustomInstructions(),
+            customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
             storageModeLabel = prefs.storageModeLabel,
             storageEncrypted = prefs.isEncrypted
         )
@@ -215,7 +223,13 @@ class JarvisEngine private constructor(context: Context) {
         appendLog(LogLevel.TTS, statusMessage)
     }.apply {
         isMuted = prefs.isMuted()
+        onUtteranceStart = { _ ->
+            _state.update { it.copy(isSpeaking = true) }
+        }
         onUtteranceDone = { utteranceId ->
+            speakingIndicatorJob?.cancel()
+            speakingIndicatorJob = null
+            _state.update { it.copy(isSpeaking = false) }
             if (utteranceId.isNotEmpty() && utteranceId == pendingAutoListenUtteranceId) {
                 pendingAutoListenUtteranceId = null
                 ttsFallbackJob?.cancel()
@@ -350,7 +364,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v7.0 (Mark-85 Gold-Cyan HUD + Live Screen Cast) ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
+            "JarvisLite v8.0 (Apple-Clean J.A.R.V.I.S. HUD + Custom Instructions + 5-Color Orb) ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         refreshSystemStatuses()
@@ -622,8 +636,7 @@ class JarvisEngine private constructor(context: Context) {
             ttsManager.isMuted = false
             prefs.setMuted(false)
             _state.update { it.copy(isMuted = false) }
-            requestTtsAudioFocus()
-            ttsManager.speak(reply)
+            speakReply(reply, autoFollowUp = false)
         }
     }
 
@@ -657,6 +670,8 @@ class JarvisEngine private constructor(context: Context) {
         handsFreeJob = null
         ttsFallbackJob?.cancel()
         ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
         listenStartJob?.cancel()
         listenStartJob = null
         pendingAutoListenUtteranceId = null
@@ -686,6 +701,7 @@ class JarvisEngine private constructor(context: Context) {
         _state.update {
             it.copy(
                 isListening = true,
+                isSpeaking = false,
                 killSwitchBanner = null,
                 suggestSystemVoicePopup = false,
                 lastOverlayError = "",
@@ -801,15 +817,25 @@ class JarvisEngine private constructor(context: Context) {
     fun handleExternalTranscript(transcript: String, source: String) {
         val clean = transcript.trim()
         if (clean.isEmpty()) return
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
         MyControlAccessibilityService.emergencyStopped.set(false)
         _state.update {
             it.copy(
+                isSpeaking = false,
                 suggestSystemVoicePopup = false,
                 killSwitchBanner = null,
                 lastOverlayError = ""
             )
         }
         handleTranscript(clean, source)
+    }
+
+    private fun activeCustomInstructionsBlock(): String {
+        return CustomInstructionFormatter.formatForPrompt(
+            instructions = _state.value.customInstructions,
+            enabled = _state.value.customInstructionsEnabled
+        )
     }
 
     private fun processCapturedAudio(wavBytes: ByteArray, durationMs: Long) {
@@ -819,6 +845,7 @@ class JarvisEngine private constructor(context: Context) {
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
         val history = _state.value.chatHistory
+        val customRulesBlock = activeCustomInstructionsBlock()
 
         if (apiKey.isEmpty()) {
             releaseWakeLock()
@@ -839,7 +866,8 @@ class JarvisEngine private constructor(context: Context) {
 
         acquireShortWakeLock(25_000L)
         val kb = (wavBytes.size / 1024).coerceAtLeast(1)
-        appendLog(LogLevel.API, "POST audio/wav (${kb}KB, ${durationMs}ms) -> $model")
+        val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
+        appendLog(LogLevel.API, "POST audio/wav (${kb}KB, ${durationMs}ms) -> $model$rulesTag")
         _state.update { s ->
             s.copy(
                 isProcessing = true,
@@ -863,7 +891,8 @@ class JarvisEngine private constructor(context: Context) {
                     localeTag = localeTag,
                     foregroundPackage = fgPkg,
                     recentHistory = history,
-                    screenSnapshot = screenSnapshot
+                    screenSnapshot = screenSnapshot,
+                    customInstructionsBlock = customRulesBlock
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -933,8 +962,9 @@ class JarvisEngine private constructor(context: Context) {
                     val heardText = action.transcript.ifBlank { "(Voice command)" }
 
                     // Smart local backup if Gemini returned NONE for a clear on-device command
-                    // (skipped when Live Screen Cast snapshot is attached so visual Q&A replies stay intact).
+                    // (skipped when Screen Cast or Custom Instructions are active so Gemini rules/replies stay intact).
                     if (screenSnapshot == null &&
+                        customRulesBlock.isBlank() &&
                         action.action == ActionType.NONE &&
                         _state.value.fastLocalMode &&
                         action.transcript.isNotBlank()
@@ -986,6 +1016,8 @@ class JarvisEngine private constructor(context: Context) {
         handsFreeJob = null
         ttsFallbackJob?.cancel()
         ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
         listenStartJob?.cancel()
         listenStartJob = null
         pendingAutoListenUtteranceId = null
@@ -995,6 +1027,7 @@ class JarvisEngine private constructor(context: Context) {
         _state.update { state ->
             state.copy(
                 textInput = "",
+                isSpeaking = false,
                 killSwitchBanner = null,
                 suggestSystemVoicePopup = false,
                 lastOverlayError = "",
@@ -1015,6 +1048,8 @@ class JarvisEngine private constructor(context: Context) {
         handsFreeJob = null
         ttsFallbackJob?.cancel()
         ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
         listenStartJob?.cancel()
         listenStartJob = null
         pendingAutoListenUtteranceId = null
@@ -1023,6 +1058,7 @@ class JarvisEngine private constructor(context: Context) {
         appendLog(LogLevel.SPEECH, "Quick command: \"$command\"")
         _state.update { state ->
             state.copy(
+                isSpeaking = false,
                 killSwitchBanner = null,
                 suggestSystemVoicePopup = false,
                 lastOverlayError = "",
@@ -1062,10 +1098,17 @@ class JarvisEngine private constructor(context: Context) {
     private fun processUserCommand(command: String, allowLocalFastPath: Boolean = true) {
         activeCommandJob?.cancel()
 
-        // 1. Instant on-device fast-path (<20ms, works with or without API key!)
+        val apiKey = prefs.getApiKey()
+        val customRulesBlock = activeCustomInstructionsBlock()
+
+        // 1. Instant on-device fast-path (<20ms).
+        // When Custom Instructions are active with an API key, let Gemini obey them (except instant screen_cast toggle).
         if (allowLocalFastPath && _state.value.fastLocalMode) {
             val localAction = LocalCommandParser.parse(command)
-            if (localAction != null) {
+            val allowFastPathForRules = customRulesBlock.isBlank() ||
+                apiKey.isEmpty() ||
+                localAction?.action == ActionType.SCREEN_CAST
+            if (localAction != null && allowFastPathForRules) {
                 appendLog(LogLevel.LOCAL, "Instant local match -> ${localAction.rawActionName} ('${localAction.target}')")
                 appendLog(LogLevel.JSON, localAction.rawJson)
                 _state.update { s ->
@@ -1084,8 +1127,7 @@ class JarvisEngine private constructor(context: Context) {
             }
         }
 
-        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + Live Screen Cast Vision + recent chat history)
-        val apiKey = prefs.getApiKey()
+        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + Live Screen Cast Vision + Custom Rules + history)
         val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
@@ -1138,7 +1180,8 @@ class JarvisEngine private constructor(context: Context) {
                 )
             )
         }
-        appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)")
+        val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
+        appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)$rulesTag")
 
         activeCommandJob = scope.launch {
             val screenSnapshot = captureLiveScreenSnapshotIfActive(includeScreenshot = true)
@@ -1150,7 +1193,8 @@ class JarvisEngine private constructor(context: Context) {
                     localeTag = localeTag,
                     foregroundPackage = fgPkg,
                     recentHistory = history,
-                    screenSnapshot = screenSnapshot
+                    screenSnapshot = screenSnapshot,
+                    customInstructionsBlock = customRulesBlock
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -1552,7 +1596,10 @@ class JarvisEngine private constructor(context: Context) {
     private fun speakReply(text: String, autoFollowUp: Boolean) {
         ttsFallbackJob?.cancel()
         ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
         if (text.isBlank()) {
+            _state.update { it.copy(isSpeaking = false) }
             pendingAutoListenUtteranceId = null
             releaseWakeLock()
             if (autoFollowUp) {
@@ -1565,6 +1612,21 @@ class JarvisEngine private constructor(context: Context) {
             requestTtsAudioFocus()
         }
         val id = ttsManager.speak(text)
+        if (id != null) {
+            _state.update { it.copy(isSpeaking = true) }
+            val maxSpeakMs = maxOf(4500L, text.length * 95L)
+            speakingIndicatorJob = scope.launch {
+                delay(maxSpeakMs)
+                _state.update { it.copy(isSpeaking = false) }
+            }
+        } else {
+            // Brief Purple OUTPUT indicator even when muted so user always sees the reply phase.
+            _state.update { it.copy(isSpeaking = true) }
+            speakingIndicatorJob = scope.launch {
+                delay(1400L)
+                _state.update { it.copy(isSpeaking = false) }
+            }
+        }
         if (autoFollowUp) {
             if (id != null) {
                 pendingAutoListenUtteranceId = id
@@ -1573,6 +1635,7 @@ class JarvisEngine private constructor(context: Context) {
                     delay(fallbackDelayMs)
                     if (pendingAutoListenUtteranceId == id) {
                         pendingAutoListenUtteranceId = null
+                        _state.update { it.copy(isSpeaking = false) }
                         abandonAudioFocus()
                         scheduleHandsFreeListen(600L)
                     }
@@ -1689,6 +1752,8 @@ class JarvisEngine private constructor(context: Context) {
         handsFreeJob = null
         ttsFallbackJob?.cancel()
         ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
         listenStartJob?.cancel()
         listenStartJob = null
         pendingAutoListenUtteranceId = null
@@ -1720,6 +1785,7 @@ class JarvisEngine private constructor(context: Context) {
                 isListening = false,
                 isHearingSpeech = false,
                 isProcessing = false,
+                isSpeaking = false,
                 handsFreeMode = false,
                 screenCastEnabled = false,
                 screenCastVisionReady = false,
@@ -1727,7 +1793,7 @@ class JarvisEngine private constructor(context: Context) {
                 voiceRmsLevel = 0f,
                 partialTranscript = "",
                 pendingConfirmation = null,
-                killSwitchBanner = "Stopped. Tap Orb or Send to resume.",
+                killSwitchBanner = "Stopped. Tap Reactor or Orb to resume.",
                 lastOverlayError = "Stopped by Kill Switch",
                 latestActionSummary = "Stopped",
                 pipeline = state.pipeline.copy(
@@ -1762,6 +1828,41 @@ class JarvisEngine private constructor(context: Context) {
         prefs.clearNotes()
         _state.update { it.copy(savedNotesCount = 0) }
         appendLog(LogLevel.INFO, "Saved notes cleared.")
+    }
+
+    fun setCustomInstructionsEnabled(enabled: Boolean) {
+        prefs.setCustomInstructionsEnabled(enabled)
+        _state.update { it.copy(customInstructionsEnabled = enabled) }
+        appendLog(LogLevel.INFO, "Custom Instructions: ${if (enabled) "ON" else "PAUSED"}.")
+    }
+
+    fun addCustomInstruction(text: String) {
+        val updated = prefs.addCustomInstruction(text)
+        _state.update { it.copy(customInstructions = updated) }
+        appendLog(LogLevel.INFO, "Saved custom instruction (${updated.size} total).")
+    }
+
+    fun updateCustomInstruction(id: String, newText: String) {
+        val updated = prefs.updateCustomInstruction(id, newText)
+        _state.update { it.copy(customInstructions = updated) }
+        appendLog(LogLevel.INFO, "Updated custom instruction.")
+    }
+
+    fun toggleCustomInstruction(id: String) {
+        val updated = prefs.toggleCustomInstruction(id)
+        _state.update { it.copy(customInstructions = updated) }
+    }
+
+    fun deleteCustomInstruction(id: String) {
+        val updated = prefs.deleteCustomInstruction(id)
+        _state.update { it.copy(customInstructions = updated) }
+        appendLog(LogLevel.INFO, "Deleted custom instruction (${updated.size} left).")
+    }
+
+    fun clearCustomInstructions() {
+        val updated = prefs.clearCustomInstructions()
+        _state.update { it.copy(customInstructions = updated) }
+        appendLog(LogLevel.INFO, "Cleared all custom instructions.")
     }
 
     fun saveSettings(apiKey: String, modelName: String, confirmAll: Boolean) {

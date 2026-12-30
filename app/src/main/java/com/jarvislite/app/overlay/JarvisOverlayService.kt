@@ -822,6 +822,22 @@ class JarvisOverlayService : Service() {
             ).apply { topMargin = dp(5) }
         )
 
+        // Compact live orb color legend
+        val legendTv = TextView(this).apply {
+            text = "🟢 Listen  🟠 Think  🟣 Output  🔴 Stop"
+            gravity = Gravity.CENTER
+            textSize = 9.0f
+            setTextColor(Color.parseColor("#94C7DC"))
+            setPadding(0, dp(7), 0, dp(1))
+        }
+        card.addView(
+            legendTv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
         // Hide Orb link
         val hideBtn = TextView(this).apply {
             text = "Hide Floating Orb"
@@ -986,6 +1002,8 @@ class JarvisOverlayService : Service() {
             state.isListening && state.isHearingSpeech -> OrbMode.HEARING
             state.isListening -> OrbMode.LISTENING
             state.isProcessing -> OrbMode.PROCESSING
+            state.isSpeaking -> OrbMode.SPEAKING
+            state.killSwitchBanner != null -> OrbMode.STOPPED
             state.lastOverlayError.isNotBlank() && !engine.isUiVisible() -> OrbMode.ALERT
             else -> OrbMode.IDLE
         }
@@ -996,33 +1014,78 @@ class JarvisOverlayService : Service() {
             screenCast = state.screenCastEnabled
         )
 
-        hudToggleChip?.text = when {
-            hudExpanded -> "▲"
-            state.screenCastEnabled -> "CAST"
-            else -> "HUD"
+        val chipLabel: String
+        val chipBgHex: String
+        val chipBorderHex: String
+        val chipTextHex: String
+        when {
+            hudExpanded -> {
+                chipLabel = "▲"
+                chipBgHex = "#EC020814"
+                chipBorderHex = "#4CEEFF"
+                chipTextHex = "#4CEEFF"
+            }
+            state.sensitiveAppActive -> {
+                chipLabel = "SHIELD"
+                chipBgHex = "#EE3B0B10"
+                chipBorderHex = "#FF3B30"
+                chipTextHex = "#FCA5A5"
+            }
+            mode == OrbMode.ALERT -> {
+                chipLabel = "ERROR"
+                chipBgHex = "#EE3B0B10"
+                chipBorderHex = "#FF3B30"
+                chipTextHex = "#FCA5A5"
+            }
+            mode == OrbMode.STOPPED -> {
+                chipLabel = "STOPPED"
+                chipBgHex = "#EE3B0B10"
+                chipBorderHex = "#FF3B30"
+                chipTextHex = "#FCA5A5"
+            }
+            mode == OrbMode.HEARING -> {
+                chipLabel = "HEARING"
+                chipBgHex = "#EE042E1D"
+                chipBorderHex = "#10F088"
+                chipTextHex = "#5CFFE0"
+            }
+            mode == OrbMode.LISTENING -> {
+                chipLabel = "LISTEN"
+                chipBgHex = "#EE042E1D"
+                chipBorderHex = "#10F088"
+                chipTextHex = "#10F088"
+            }
+            mode == OrbMode.PROCESSING -> {
+                chipLabel = "THINK"
+                chipBgHex = "#EE331E03"
+                chipBorderHex = "#FF9F1C"
+                chipTextHex = "#FFB703"
+            }
+            mode == OrbMode.SPEAKING -> {
+                chipLabel = "OUTPUT"
+                chipBgHex = "#EE240A3D"
+                chipBorderHex = "#C084FC"
+                chipTextHex = "#E9D5FF"
+            }
+            state.screenCastEnabled -> {
+                chipLabel = "CAST"
+                chipBgHex = "#EE041828"
+                chipBorderHex = "#4CEEFF"
+                chipTextHex = "#F3CE7A"
+            }
+            else -> {
+                chipLabel = "READY"
+                chipBgHex = "#EC020814"
+                chipBorderHex = "#F3CE7A"
+                chipTextHex = "#4CEEFF"
+            }
         }
-        hudToggleChip?.setTextColor(
-            Color.parseColor(
-                when {
-                    state.sensitiveAppActive && state.screenCastEnabled -> "#EF4444"
-                    state.screenCastEnabled && !hudExpanded -> "#F3CE7A"
-                    else -> "#4CEEFF"
-                }
-            )
-        )
+        hudToggleChip?.text = chipLabel
+        hudToggleChip?.setTextColor(Color.parseColor(chipTextHex))
         hudToggleChip?.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (state.screenCastEnabled && !hudExpanded) "#EE041828" else "#EC020814"))
+            setColor(Color.parseColor(chipBgHex))
             cornerRadius = dp(10).toFloat()
-            setStroke(
-                dp(1),
-                Color.parseColor(
-                    when {
-                        state.sensitiveAppActive && state.screenCastEnabled -> "#EF4444"
-                        state.screenCastEnabled && !hudExpanded -> "#4CEEFF"
-                        else -> "#F3CE7A"
-                    }
-                )
-            )
+            setStroke(dp(1), Color.parseColor(chipBorderHex))
         }
 
         // Auto-dim inside JarvisLite's own UI so the orb never visually fights the Home screen.
@@ -1050,16 +1113,20 @@ class JarvisOverlayService : Service() {
             val badgeLabel = when {
                 state.sensitiveAppActive -> "SHIELD"
                 state.isListening && state.isHearingSpeech -> "HEARING"
-                state.isListening -> "LISTENING"
-                state.isProcessing -> "THINKING"
+                state.isListening -> "LISTEN"
+                state.isProcessing -> "THINK"
+                state.isSpeaking -> "OUTPUT"
+                state.killSwitchBanner != null -> "STOPPED"
                 state.screenCastEnabled -> "CAST LIVE"
                 micFgsActive -> "BG MIC OK"
                 else -> "READY"
             }
             val badgeColor = when {
-                state.sensitiveAppActive -> "#FCA5A5"
-                state.isListening -> "#2BF0B8"
-                state.isProcessing -> "#F3CE7A"
+                state.sensitiveAppActive || state.killSwitchBanner != null -> "#FCA5A5"
+                state.isListening && state.isHearingSpeech -> "#5CFFE0"
+                state.isListening -> "#10F088"
+                state.isProcessing -> "#FF9F1C"
+                state.isSpeaking -> "#C084FC"
                 else -> "#4CEEFF"
             }
             hudBadge?.text = badgeLabel
@@ -1072,7 +1139,9 @@ class JarvisOverlayService : Service() {
                 state.isListening ->
                     state.partialTranscript.ifBlank { "Listening... Speak now" }
                 state.isProcessing ->
-                    state.partialTranscript.ifBlank { "Sending to Gemini..." }
+                    state.partialTranscript.ifBlank { "Thinking with Gemini..." }
+                state.killSwitchBanner != null ->
+                    state.killSwitchBanner
                 state.lastOverlayError.isNotBlank() ->
                     "Error: ${state.lastOverlayError}"
                 state.latestUserText.isNotBlank() || state.latestAssistantReply.isNotBlank() -> {
@@ -1087,7 +1156,7 @@ class JarvisOverlayService : Service() {
             btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
             btnSpeak?.background = makeRoundedBg(
                 if (state.isListening) "#064E3B" else "#04334C",
-                if (state.isListening) "#2BF0B8" else "#4CEEFF",
+                if (state.isListening) "#10F088" else "#4CEEFF",
                 10
             )
             btnCast?.text = if (state.screenCastEnabled) "Cast ON" else "Cast"
@@ -1099,7 +1168,7 @@ class JarvisOverlayService : Service() {
             btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
             btnAuto?.background = makeRoundedBg(
                 if (state.handsFreeMode) "#063D34" else "#061526",
-                if (state.handsFreeMode) "#2BF0B8" else "#155C7A",
+                if (state.handsFreeMode) "#10F088" else "#155C7A",
                 10
             )
             return
@@ -1111,47 +1180,85 @@ class JarvisOverlayService : Service() {
             statusPill?.visibility = View.GONE
             return
         }
-        val isActive = state.isListening || state.isProcessing
+        val isActive = state.isListening || state.isProcessing || state.isSpeaking
         val isError: Boolean
+        val borderHex: String
+        val bgHex: String
         val pillText = when {
             state.isListening && state.isHearingSpeech -> {
                 isError = false
+                borderHex = "#5CFFE0"
+                bgHex = "#EE042E1D"
                 if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Hearing your voice..."
             }
             state.isListening -> {
                 isError = false
+                borderHex = "#10F088"
+                bgHex = "#EE042E1D"
                 if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Listening... Speak now"
             }
             state.isProcessing -> {
                 isError = false
+                borderHex = "#FF9F1C"
+                bgHex = "#EE331E03"
                 if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Thinking with Gemini..."
+            }
+            state.isSpeaking -> {
+                isError = false
+                borderHex = "#C084FC"
+                bgHex = "#EE240A3D"
+                state.latestAssistantReply.ifBlank { "Speaking reply..." }
+            }
+            state.killSwitchBanner != null -> {
+                isError = true
+                borderHex = "#FF3B30"
+                bgHex = "#F03B0B10"
+                state.killSwitchBanner
             }
             state.lastOverlayError.isNotBlank() && !engine.isUiVisible() -> {
                 isError = true
+                borderHex = "#FF3B30"
+                bgHex = "#F07F1D1D"
                 state.lastOverlayError
             }
             state.latestAssistantReply.isNotBlank() && !engine.isUiVisible() -> {
                 isError = false
+                borderHex = "#4CEEFF"
+                bgHex = "#EE020814"
                 state.latestAssistantReply
             }
             else -> {
                 isError = false
+                borderHex = "#4CEEFF"
+                bgHex = "#EE020814"
                 ""
             }
         }
         if (pillText.isNotEmpty() && (pillText != lastShownText || isActive)) {
             lastShownText = pillText
-            showTemporaryStatus(pillText, isError = isError, autoHide = !isActive)
+            showTemporaryStatus(
+                text = pillText,
+                isError = isError,
+                autoHide = !isActive,
+                borderHex = borderHex,
+                bgHex = bgHex
+            )
         }
     }
 
-    private fun showTemporaryStatus(text: String, isError: Boolean, autoHide: Boolean) {
+    private fun showTemporaryStatus(
+        text: String,
+        isError: Boolean,
+        autoHide: Boolean,
+        borderHex: String = if (isError) "#FF3B30" else "#4CEEFF",
+        bgHex: String = if (isError) "#F07F1D1D" else "#EE020814"
+    ) {
         val pill = statusPill ?: return
         pill.text = text
         pill.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (isError) "#F07F1D1D" else "#EE020814"))
+            setColor(Color.parseColor(bgHex))
             cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), Color.parseColor(if (isError) "#FCA5A5" else "#4CEEFF"))
+            setStroke(dp(1), Color.parseColor(borderHex))
         }
         pill.visibility = View.VISIBLE
         mainHandler.removeCallbacks(hideStatusRunnable)
@@ -1173,11 +1280,13 @@ class JarvisOverlayService : Service() {
         LISTENING,
         HEARING,
         PROCESSING,
+        SPEAKING,
+        STOPPED,
         ALERT
     }
 
     /**
-     * Custom hardware-friendly Gold-and-Cyan notched Arc Reactor mini orb matching the v7.0 HUD.
+     * Custom hardware-friendly Gold-and-Cyan Arc Reactor mini orb with unmistakable 5-color live phase cues.
      * Pre-allocates all Paint/Path/RectF/Shader objects outside onDraw() for smooth 60fps rendering.
      */
     private class JarvisMiniOrbView(context: Context) : View(context) {
@@ -1208,6 +1317,11 @@ class JarvisOverlayService : Service() {
             strokeWidth = 1.55f * density
             color = Color.parseColor("#F3CE7A")
         }
+        private val stateRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f * density
+            color = Color.parseColor("#4CEEFF")
+        }
         private val castRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.7f * density
@@ -1217,15 +1331,11 @@ class JarvisOverlayService : Service() {
             style = Paint.Style.STROKE
             strokeWidth = 1.3f * density
             pathEffect = DashPathEffect(floatArrayOf(5f * density, 4f * density), 0f)
-            color = Color.argb(200, 43, 240, 184)
+            color = Color.argb(200, 16, 240, 136)
         }
         private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f * density
-        }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.BUTT
+            strokeWidth = 1.8f * density
         }
         private val filamentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -1263,8 +1373,8 @@ class JarvisOverlayService : Service() {
             style = Paint.Style.FILL
         }
 
-        private val outerArcRect = RectF()
         private val coilRect = RectF()
+        private val stopRect = RectF()
         private val bezelPath = Path()
         private val notchAngles = doubleArrayOf(0.0, 45.0, 135.0, 180.0, 225.0, 315.0)
 
@@ -1303,22 +1413,34 @@ class JarvisOverlayService : Service() {
                     bezelGoldColor = Color.parseColor("#F3CE7A")
                 }
                 OrbMode.LISTENING -> {
-                    accentColor = Color.parseColor("#2BF0B8")
+                    accentColor = Color.parseColor("#10F088")
                     midColor = Color.parseColor("#059669")
                     deepColor = Color.parseColor("#064E3B")
-                    bezelGoldColor = Color.parseColor("#F3CE7A")
+                    bezelGoldColor = Color.parseColor("#10F088")
                 }
                 OrbMode.HEARING -> {
                     accentColor = Color.parseColor("#5CFFE0")
-                    midColor = Color.parseColor("#10B981")
+                    midColor = Color.parseColor("#10F088")
                     deepColor = Color.parseColor("#047857")
-                    bezelGoldColor = Color.parseColor("#FFE6A8")
+                    bezelGoldColor = Color.parseColor("#5CFFE0")
                 }
                 OrbMode.PROCESSING -> {
-                    accentColor = Color.parseColor("#FFE6A8")
-                    midColor = Color.parseColor("#D6A856")
-                    deepColor = Color.parseColor("#6B4E1B")
-                    bezelGoldColor = Color.parseColor("#FFE6A8")
+                    accentColor = Color.parseColor("#FF9F1C")
+                    midColor = Color.parseColor("#FF6B00")
+                    deepColor = Color.parseColor("#7C2D12")
+                    bezelGoldColor = Color.parseColor("#FFB703")
+                }
+                OrbMode.SPEAKING -> {
+                    accentColor = Color.parseColor("#C084FC")
+                    midColor = Color.parseColor("#9333EA")
+                    deepColor = Color.parseColor("#3B0764")
+                    bezelGoldColor = Color.parseColor("#E9D5FF")
+                }
+                OrbMode.STOPPED -> {
+                    accentColor = Color.parseColor("#FF3B30")
+                    midColor = Color.parseColor("#DC2626")
+                    deepColor = Color.parseColor("#7F1D1D")
+                    bezelGoldColor = Color.parseColor("#FF3B30")
                 }
                 OrbMode.ALERT -> {
                     accentColor = Color.parseColor("#FCA5A5")
@@ -1328,15 +1450,19 @@ class JarvisOverlayService : Service() {
                 }
             }
             bezelPaint.color = bezelGoldColor
+            bezelGlowPaint.color = Color.argb(95, Color.red(bezelGoldColor), Color.green(bezelGoldColor), Color.blue(bezelGoldColor))
             goldTickPaint.color = bezelGoldColor
+            stateRingPaint.color = accentColor
         }
 
         private fun adjustAnimatorSpeed(mode: OrbMode) {
             val targetDuration = when (mode) {
-                OrbMode.HEARING -> 1600L
-                OrbMode.LISTENING -> 2600L
-                OrbMode.PROCESSING -> 1900L
-                OrbMode.ALERT -> 2400L
+                OrbMode.HEARING -> 1500L
+                OrbMode.PROCESSING -> 1600L
+                OrbMode.SPEAKING -> 2200L
+                OrbMode.LISTENING -> 2400L
+                OrbMode.ALERT -> 2200L
+                OrbMode.STOPPED -> 4200L
                 OrbMode.IDLE -> 7600L
             }
             val anim = animator ?: return
@@ -1394,7 +1520,6 @@ class JarvisOverlayService : Service() {
             val coreR = minDim * 0.24f
             val haloR = minDim * 0.495f
 
-            // Pre-build notched 6-lug champagne-gold armor bezel path outside onDraw()
             val baseR = minDim * 0.405f
             val notchOut = minDim * 0.036f
             val notchHalfDeg = 9.0
@@ -1424,10 +1549,10 @@ class JarvisOverlayService : Service() {
                 cx,
                 cy,
                 intArrayOf(
-                    Color.argb(65, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                    Color.argb(85, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
                     accentColor,
                     midColor,
-                    Color.argb(65, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                    Color.argb(85, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
                 ),
                 floatArrayOf(0f, 0.35f, 0.72f, 1f)
             )
@@ -1435,7 +1560,7 @@ class JarvisOverlayService : Service() {
                 cx,
                 cy,
                 coreR * 1.45f,
-                intArrayOf(Color.WHITE, Color.parseColor("#B8FAFF"), accentColor, midColor, deepColor),
+                intArrayOf(Color.WHITE, Color.parseColor("#E6FAFF"), accentColor, midColor, deepColor),
                 floatArrayOf(0f, 0.25f, 0.52f, 0.78f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -1444,11 +1569,11 @@ class JarvisOverlayService : Service() {
                 cy,
                 haloR,
                 intArrayOf(
-                    Color.argb(130, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
-                    Color.argb(38, Color.red(midColor), Color.green(midColor), Color.blue(midColor)),
+                    Color.argb(155, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                    Color.argb(52, Color.red(midColor), Color.green(midColor), Color.blue(midColor)),
                     Color.TRANSPARENT
                 ),
-                floatArrayOf(0f, 0.68f, 1f),
+                floatArrayOf(0f, 0.70f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
@@ -1478,12 +1603,14 @@ class JarvisOverlayService : Service() {
             // Deep midnight navy glass backdrop disc so mini reactor pops on light & dark apps
             canvas.drawCircle(cx, cy, minDim * 0.44f, backdropPaint)
 
-            // Cast LIVE outer ring
-            if (isScreenCast && orbMode != OrbMode.ALERT) {
+            // Unmistakable bold outer ring for every active phase (or subtle cast ring when idle)
+            if (orbMode != OrbMode.IDLE) {
+                canvas.drawCircle(cx, cy, minDim * 0.468f, stateRingPaint)
+            } else if (isScreenCast) {
                 canvas.drawCircle(cx, cy, minDim * 0.468f, castRingPaint)
             }
 
-            // Auto-Listen dashed emerald ring
+            // Auto-Listen dashed emerald ring when idle
             if (orbMode == OrbMode.IDLE && isAutoListen) {
                 canvas.save()
                 canvas.rotate(-spinDeg * 0.45f, cx, cy)
@@ -1491,11 +1618,12 @@ class JarvisOverlayService : Service() {
                 canvas.restore()
             }
 
-            // Expanding ripple when listening / hearing
-            if (orbMode == OrbMode.LISTENING || orbMode == OrbMode.HEARING) {
+            // Expanding wave ripple for Listening, Hearing, and Speaking (Output)
+            if (orbMode == OrbMode.LISTENING || orbMode == OrbMode.HEARING || orbMode == OrbMode.SPEAKING) {
                 val pulse = ((spinDeg % 180f) / 180f)
-                val rippleR = coreR + (minDim * 0.45f - coreR) * pulse + smoothedRms * 2.8f * density
-                val alpha = ((1f - pulse) * (130f + smoothedRms * 90f)).toInt().coerceIn(0, 220)
+                val boost = if (orbMode == OrbMode.SPEAKING) 1.6f else smoothedRms * 2.8f
+                val rippleR = coreR + (minDim * 0.46f - coreR) * pulse + boost * density
+                val alpha = ((1f - pulse) * (150f + smoothedRms * 70f)).toInt().coerceIn(0, 230)
                 ripplePaint.color = Color.argb(
                     alpha,
                     Color.red(accentColor),
@@ -1505,11 +1633,11 @@ class JarvisOverlayService : Service() {
                 canvas.drawCircle(cx, cy, rippleR, ripplePaint)
             }
 
-            // Prebuilt champagne-gold notched armor bezel
+            // Prebuilt champagne-gold (or live-phase-tinted) notched armor bezel
             canvas.drawPath(bezelPath, bezelGlowPaint)
             canvas.drawPath(bezelPath, bezelPaint)
 
-            // Rotating 6-segment ice-cyan energy ring + bright white-cyan inner filament
+            // Rotating 6-segment energy ring + bright inner filament
             coilRect.set(cx - coilR, cy - coilR, cx + coilR, cy + coilR)
             coilPaint.shader = sweepShader
             canvas.save()
@@ -1522,7 +1650,7 @@ class JarvisOverlayService : Service() {
             canvas.restore()
             coilPaint.shader = null
 
-            // Counter-rotating 8-spoke brushed-gold filigree ticks
+            // Counter-rotating 8-spoke filigree ticks
             for (i in 0 until 8) {
                 val ang = Math.toRadians((i * 45.0) - (spinDeg * 0.35))
                 val sx = cx + (cos(ang) * spokeIn).toFloat()
@@ -1532,13 +1660,12 @@ class JarvisOverlayService : Service() {
                 canvas.drawLine(sx, sy, ex, ey, goldTickPaint)
             }
 
-            // Luminous white-cyan plasma core + containment ring
-            outerArcRect.set(cx - coreR, cy - coreR, cx + coreR, cy + coreR)
+            // Luminous plasma core + containment ring
             corePaint.shader = coreShader
             canvas.drawCircle(cx, cy, coreR, corePaint)
             canvas.drawCircle(cx, cy, coreR * 0.96f, innerContainPaint)
 
-            // Clean state indicator (IDLE stays pure glowing reactor core!)
+            // Clear state glyph inside core
             when (orbMode) {
                 OrbMode.IDLE -> {
                     canvas.drawCircle(cx, cy, coreR * 0.42f, innerContainPaint)
@@ -1561,6 +1688,22 @@ class JarvisOverlayService : Service() {
                         val by = cy - (wave - 0.5f) * 3.2f * density
                         canvas.drawCircle(bx, by, (1.4f + wave * 0.7f) * density, glyphFillPaint)
                     }
+                }
+
+                OrbMode.SPEAKING -> {
+                    val barSpacing = 4.0f * density
+                    for (idx in -1..1) {
+                        val bx = cx + idx * barSpacing
+                        val wave = (sin(radPhase * 2.6 + idx * 1.45) * 0.5 + 0.5).toFloat()
+                        val halfH = (2.0f + wave * 4.4f) * density
+                        canvas.drawLine(bx, cy - halfH, bx, cy + halfH, glyphPaint)
+                    }
+                }
+
+                OrbMode.STOPPED -> {
+                    val half = 3.8f * density
+                    stopRect.set(cx - half, cy - half, cx + half, cy + half)
+                    canvas.drawRoundRect(stopRect, 1.4f * density, 1.4f * density, glyphFillPaint)
                 }
 
                 OrbMode.ALERT -> {
