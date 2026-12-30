@@ -1240,7 +1240,7 @@ class JarvisOverlayService : Service() {
             else -> phasePair.accentArgb.toInt()
         }
 
-        val renderKey = "${plan.id}|${plan.status}|${plan.completedCount}|${plan.totalCount}|${plan.activeStep?.stepNumber}|${plan.activeStep?.status}|$taskCardExpanded|${state.showCancelCommandButton}"
+        val renderKey = "${plan.id}|${plan.status}|${plan.completedCount}|${plan.totalCount}|${plan.activeStep?.index}|${plan.activeStep?.status}|$taskCardExpanded|${state.showCancelCommandButton}"
         if (renderKey != lastTaskCardKey) {
             lastTaskCardKey = renderKey
             card.background = GradientDrawable().apply {
@@ -1302,7 +1302,7 @@ class JarvisOverlayService : Service() {
                         else -> Color.parseColor("#94A3B8")
                     }
                     val tv = TextView(this).apply {
-                        text = "$symbol  ${step.stepNumber}. ${step.title}"
+                        text = "$symbol  ${step.index}. ${step.title}"
                         textSize = 10f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END

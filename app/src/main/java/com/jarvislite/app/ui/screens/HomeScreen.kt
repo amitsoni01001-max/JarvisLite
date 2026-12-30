@@ -1847,8 +1847,10 @@ private fun QuickTaskLaunchDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GeminiSparkleGlyph(
-                        color = accentColor,
-                        secondaryColor = StarkMarkGold,
+                        isAnimating = false,
+                        status = TaskRunStatus.PLANNING,
+                        phaseColor = phaseColor,
+                        accentColor = accentColor,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -1881,7 +1883,7 @@ private fun QuickTaskLaunchDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = phaseColor,
-                        unfocusedBorderColor = StarkBorderCyan.copy(alpha = 0.5f),
+                        unfocusedBorderColor = StarkNeonCyan.copy(alpha = 0.5f),
                         focusedTextColor = StarkTextPrimary,
                         unfocusedTextColor = StarkTextPrimary,
                         cursorColor = phaseColor,
@@ -1906,7 +1908,7 @@ private fun QuickTaskLaunchDialog(
                         Surface(
                             color = Color(0xFF0B1C30),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(0.8.dp, StarkBorderCyan.copy(alpha = 0.45f)),
+                            border = BorderStroke(0.8.dp, StarkNeonCyan.copy(alpha = 0.45f)),
                             modifier = Modifier.clickable { draft = preset }
                         ) {
                             Text(
