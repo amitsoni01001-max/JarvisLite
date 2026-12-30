@@ -37,6 +37,10 @@ import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.model.DebugLogEntry
 import com.jarvislite.app.model.ExecutionResult
+import com.jarvislite.app.model.JarvisColorPreset
+import com.jarvislite.app.model.JarvisCoreColorConfig
+import com.jarvislite.app.model.JarvisProcessingStage
+import com.jarvislite.app.model.JarvisVisualPhase
 import com.jarvislite.app.model.LearnedCommandPattern
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.model.NoiseCancellationLevel
@@ -84,6 +88,7 @@ data class AssistantUiState(
     val isListening: Boolean = false,
     val isHearingSpeech: Boolean = false,
     val isProcessing: Boolean = false,
+    val processingStage: JarvisProcessingStage = JarvisProcessingStage.NONE,
     val isSpeaking: Boolean = false,
     val voiceRmsLevel: Float = 0f,
     val partialTranscript: String = "",
@@ -124,6 +129,7 @@ data class AssistantUiState(
     val customInstructionsEnabled: Boolean = true,
     val operatingManualEnabled: Boolean = true,
     val operatingManualCustomText: String = "",
+    val coreColorConfig: JarvisCoreColorConfig = JarvisCoreColorConfig(),
     val voiceLockEnabled: Boolean = false,
     val voiceLockSensitivity: VoiceLockSensitivity = VoiceLockSensitivity.BALANCED,
     val voiceProfiles: List<VoiceProfile> = emptyList(),
@@ -321,6 +327,7 @@ class JarvisEngine private constructor(context: Context) {
                 customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
                 operatingManualEnabled = prefs.isOperatingManualEnabled(),
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
+                coreColorConfig = prefs.getCoreColorConfig(),
                 voiceLockEnabled = prefs.isVoiceLockEnabled(),
                 voiceLockSensitivity = VoiceLockSensitivity.fromId(prefs.getVoiceLockSensitivity()),
                 voiceProfiles = prefs.getVoiceProfiles(),
@@ -441,6 +448,7 @@ class JarvisEngine private constructor(context: Context) {
                             _state.update { s ->
                                 s.copy(
                                     isProcessing = false,
+                                    processingStage = JarvisProcessingStage.NONE,
                                     isHearingSpeech = false,
                                     partialTranscript = "",
                                     lastMatchedSpeakerName = null,
@@ -584,7 +592,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.3 (12-Step Queue + Operating Manual + Payment-Site Shield + Stronger Hey Jarvis + Natural Voice) ready | Model=${prefs.getModelName()} | Manual=${if (prefs.isOperatingManualEnabled()) "ON" else "OFF"} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.4 (3D Holographic Neural Core + 8 Phase Colors + Core Color Studio + Operating Manual) ready | Model=${prefs.getModelName()} | Core=${prefs.getCoreColorConfig().preset.displayName} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         observeScreenRecordState()
@@ -902,14 +910,30 @@ class JarvisEngine private constructor(context: Context) {
             latestScreenSnapshot = null
             return null
         }
+        val priorStage = _state.value.processingStage
+        val markScanning = _state.value.isProcessing || priorStage != JarvisProcessingStage.NONE
+        if (markScanning) {
+            _state.update { it.copy(processingStage = JarvisProcessingStage.SCREEN_SCANNING) }
+        }
         val snapTimeoutMs = if (_state.value.turboSpeedMode) 900L else 1500L
-        val snapshot = withTimeoutOrNull(snapTimeoutMs) {
-            suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
-                MyControlAccessibilityService.captureLiveSnapshot(includeScreenshot) { result ->
-                    if (cont.isActive) {
-                        cont.resume(result)
+        val snapshot = try {
+            withTimeoutOrNull(snapTimeoutMs) {
+                suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
+                    MyControlAccessibilityService.captureLiveSnapshot(includeScreenshot) { result ->
+                        if (cont.isActive) {
+                            cont.resume(result)
+                        }
                     }
                 }
+            }
+        } finally {
+            if (markScanning && _state.value.isProcessing) {
+                val restored = if (priorStage == JarvisProcessingStage.NONE) {
+                    JarvisProcessingStage.AI_THINKING
+                } else {
+                    priorStage
+                }
+                _state.update { it.copy(processingStage = restored) }
             }
         }
         latestScreenSnapshot = snapshot
@@ -1042,6 +1066,7 @@ class JarvisEngine private constructor(context: Context) {
                 customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
                 operatingManualEnabled = prefs.isOperatingManualEnabled(),
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
+                coreColorConfig = prefs.getCoreColorConfig(),
                 isMuted = prefs.isMuted(),
                 voiceCaptureMode = mode,
                 activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
@@ -1501,6 +1526,7 @@ class JarvisEngine private constructor(context: Context) {
             _state.update {
                 it.copy(
                     isProcessing = false,
+                    processingStage = JarvisProcessingStage.NONE,
                     lastOverlayError = msg,
                     pipeline = it.pipeline.copy(
                         apiStatus = msg,
@@ -1520,6 +1546,7 @@ class JarvisEngine private constructor(context: Context) {
         _state.update { s ->
             s.copy(
                 isProcessing = true,
+                processingStage = JarvisProcessingStage.AUDIO_DECODING,
                 partialTranscript = "Sending audio to Gemini...",
                 pipeline = s.pipeline.copy(
                     recognizedSpeech = "Captured ${durationMs / 1000.0}s audio (${kb}KB)",
@@ -1533,6 +1560,9 @@ class JarvisEngine private constructor(context: Context) {
         activeCommandJob = scope.launch {
             val snapDeferred = async { captureLiveScreenSnapshotIfActive(includeScreenshot = true) }
             val screenSnapshot = snapDeferred.await()
+            _state.update { s ->
+                if (s.isProcessing) s.copy(processingStage = JarvisProcessingStage.AUDIO_DECODING) else s
+            }
             when (
                 val result = geminiClient.interpretAudioCommand(
                     apiKey = apiKey,
@@ -1560,6 +1590,7 @@ class JarvisEngine private constructor(context: Context) {
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
                             lastOverlayError = result.errorMessage,
                             latestAssistantReply = if (result.httpCode == 503 || result.httpCode == 429) "Server busy. Retry." else "API error.",
                             latestReplyId = nextReplyId(),
@@ -1596,7 +1627,7 @@ class JarvisEngine private constructor(context: Context) {
                     ) {
                         releaseWakeLock()
                         appendLog(LogLevel.SPEECH, "Audio had only background noise / no clear speech.")
-                        _state.update { s -> s.copy(isProcessing = false, partialTranscript = "") }
+                        _state.update { s -> s.copy(isProcessing = false, processingStage = JarvisProcessingStage.NONE, partialTranscript = "") }
                         if (!handleQuietAutoListenRetry("No voice detected", sourceLabel = "Gemini Audio")) {
                             _state.update { s ->
                                 s.copy(
@@ -1623,7 +1654,7 @@ class JarvisEngine private constructor(context: Context) {
                     // Optional Auto-Listen wake-word guard rejects stray room speech.
                     if (rawTranscript.isNotBlank() && shouldRejectForMissingWakeWord(rawTranscript)) {
                         releaseWakeLock()
-                        _state.update { it.copy(isProcessing = false, partialTranscript = "") }
+                        _state.update { it.copy(isProcessing = false, processingStage = JarvisProcessingStage.NONE, partialTranscript = "") }
                         return@launch
                     }
 
@@ -1727,6 +1758,7 @@ class JarvisEngine private constructor(context: Context) {
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
                             lastOverlayError = "",
                             latestUserText = heardText,
                             pipeline = s.pipeline.copy(
@@ -1867,6 +1899,7 @@ class JarvisEngine private constructor(context: Context) {
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
                             pipeline = s.pipeline.copy(
                                 apiStatus = "MULTI-STEP PLAN (${multiAction.steps.size} steps)",
                                 apiStageStatus = PipelineStageStatus.SUCCESS,
@@ -1907,6 +1940,7 @@ class JarvisEngine private constructor(context: Context) {
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
                             pipeline = s.pipeline.copy(
                                 apiStatus = "LEARNED PATTERN (<10 ms)",
                                 apiStageStatus = PipelineStageStatus.SUCCESS,
@@ -1938,6 +1972,7 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { s ->
                     s.copy(
                         isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
                         pipeline = s.pipeline.copy(
                             apiStatus = "LOCAL FAST-PATH (<20 ms)",
                             apiStageStatus = PipelineStageStatus.SUCCESS,
@@ -1967,6 +2002,7 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { s ->
                     s.copy(
                         isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
                         pipeline = s.pipeline.copy(
                             apiStatus = "Offline local parser (no API key)",
                             apiStageStatus = PipelineStageStatus.WARNING,
@@ -1984,6 +2020,7 @@ class JarvisEngine private constructor(context: Context) {
             _state.update { s ->
                 s.copy(
                     isProcessing = false,
+                    processingStage = JarvisProcessingStage.NONE,
                     lastOverlayError = msg,
                     latestAssistantReply = msg,
                     latestReplyId = nextReplyId(),
@@ -2001,6 +2038,7 @@ class JarvisEngine private constructor(context: Context) {
         _state.update { s ->
             s.copy(
                 isProcessing = true,
+                processingStage = JarvisProcessingStage.AI_THINKING,
                 pipeline = s.pipeline.copy(
                     apiStatus = "Calling $model...",
                     apiStageStatus = PipelineStageStatus.RUNNING
@@ -2046,6 +2084,7 @@ class JarvisEngine private constructor(context: Context) {
                         _state.update { s ->
                             s.copy(
                                 isProcessing = false,
+                                processingStage = JarvisProcessingStage.NONE,
                                 pipeline = s.pipeline.copy(
                                     apiStatus = "API error -> local fallback used",
                                     apiStageStatus = PipelineStageStatus.WARNING,
@@ -2069,6 +2108,7 @@ class JarvisEngine private constructor(context: Context) {
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
                             lastOverlayError = result.errorMessage,
                             latestAssistantReply = shortErr,
                             latestReplyId = nextReplyId(),
@@ -2096,6 +2136,7 @@ class JarvisEngine private constructor(context: Context) {
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
                             lastOverlayError = "",
                             pipeline = s.pipeline.copy(
                                 apiStatus = "HTTP ${result.httpCode} OK ($activeModelLabel, ${result.latencyMs} ms)",
@@ -2166,7 +2207,8 @@ class JarvisEngine private constructor(context: Context) {
             it.copy(
                 activeStepIndex = 0,
                 totalStepsCount = 0,
-                activeStepSummary = ""
+                activeStepSummary = "",
+                processingStage = if (it.processingStage == JarvisProcessingStage.EXECUTING_ACTION) JarvisProcessingStage.NONE else it.processingStage
             )
         }
     }
@@ -2234,7 +2276,8 @@ class JarvisEngine private constructor(context: Context) {
             it.copy(
                 activeStepIndex = stepNum,
                 totalStepsCount = totalStepsInCurrentPlan,
-                activeStepSummary = stepLabel
+                activeStepSummary = stepLabel,
+                processingStage = JarvisProcessingStage.EXECUTING_ACTION
             )
         }
         val stepAction = AssistantAction(
@@ -2331,6 +2374,7 @@ class JarvisEngine private constructor(context: Context) {
                 releaseWakeLock()
                 return@launch
             }
+            _state.update { it.copy(processingStage = JarvisProcessingStage.EXECUTING_ACTION) }
             var outcome = if (step.action == ActionType.TAKE_SCREENSHOT) {
                 withTimeoutOrNull(4500L) {
                     suspendCancellableCoroutine<ExecutionResult> { cont ->
@@ -2462,6 +2506,7 @@ class JarvisEngine private constructor(context: Context) {
                 val cue = if (isHindiUi) "सुरक्षा के लिए यह काम ब्लॉक किया गया।" else "Blocked for safety."
                 _state.update {
                     it.copy(
+                        processingStage = JarvisProcessingStage.NONE,
                         lastOverlayError = decision.reason,
                         latestAssistantReply = cue,
                         latestReplyId = nextReplyId(),
@@ -2482,6 +2527,7 @@ class JarvisEngine private constructor(context: Context) {
                 appendLog(LogLevel.SAFETY, "Awaiting user confirmation: ${decision.reason}")
                 _state.update {
                     it.copy(
+                        processingStage = JarvisProcessingStage.NONE,
                         pendingConfirmation = PendingConfirmation(
                             action = action,
                             reason = decision.reason,
@@ -2582,6 +2628,7 @@ class JarvisEngine private constructor(context: Context) {
         }
         _state.update {
             it.copy(
+                processingStage = JarvisProcessingStage.NONE,
                 pendingConfirmation = null,
                 latestActionSummary = "Canceled",
                 pipeline = it.pipeline.copy(
@@ -2618,6 +2665,7 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
+        _state.update { it.copy(processingStage = JarvisProcessingStage.EXECUTING_ACTION) }
         if (action.action == ActionType.TAKE_SCREENSHOT) {
             scope.launch {
                 val outcome = withTimeoutOrNull(4500L) {
@@ -2695,6 +2743,7 @@ class JarvisEngine private constructor(context: Context) {
                 }
                 _state.update { s ->
                     s.copy(
+                        processingStage = JarvisProcessingStage.NONE,
                         lastOverlayError = "",
                         latestAssistantReply = naturalSpoken,
                         latestReplyId = nextReplyId(),
@@ -2719,6 +2768,7 @@ class JarvisEngine private constructor(context: Context) {
                 val cue = if (localeTag.startsWith("hi", ignoreCase = true)) "सुरक्षा के लिए ब्लॉक किया गया।" else "Blocked for safety."
                 _state.update {
                     it.copy(
+                        processingStage = JarvisProcessingStage.NONE,
                         lastOverlayError = outcome.reason,
                         latestAssistantReply = cue,
                         latestReplyId = nextReplyId(),
@@ -2753,6 +2803,7 @@ class JarvisEngine private constructor(context: Context) {
                     .ifBlank { if (localeTag.startsWith("hi", ignoreCase = true)) "यह काम नहीं हो पाया।" else "Action failed." }
                 _state.update {
                     it.copy(
+                        processingStage = JarvisProcessingStage.NONE,
                         lastOverlayError = outcome.message,
                         latestAssistantReply = shortErr,
                         latestReplyId = nextReplyId(),
@@ -3056,6 +3107,7 @@ class JarvisEngine private constructor(context: Context) {
                 isHearingSpeech = false,
                 isAutoListenQuietCycle = false,
                 isProcessing = false,
+                processingStage = JarvisProcessingStage.NONE,
                 isSpeaking = false,
                 voiceRmsLevel = 0f,
                 partialTranscript = "",
@@ -3127,6 +3179,7 @@ class JarvisEngine private constructor(context: Context) {
                 isHearingSpeech = false,
                 isAutoListenQuietCycle = false,
                 isProcessing = false,
+                processingStage = JarvisProcessingStage.NONE,
                 isSpeaking = false,
                 handsFreeMode = false,
                 wakeWordAlwaysOn = false,
@@ -3224,6 +3277,35 @@ class JarvisEngine private constructor(context: Context) {
         prefs.setOperatingManualCustomText(clean)
         _state.update { it.copy(operatingManualCustomText = clean) }
         appendLog(LogLevel.INFO, "Saved Operating Manual custom notes (${clean.length} chars).")
+    }
+
+    // --- v9.4 3D Holographic Core Design & Phase Colors ---
+    fun setColorPreset(preset: JarvisColorPreset) {
+        val updated = _state.value.coreColorConfig.withPreset(preset)
+        prefs.setCoreColorConfig(updated)
+        _state.update { it.copy(coreColorConfig = updated) }
+        appendLog(LogLevel.INFO, "Core color preset: ${preset.displayName}.")
+    }
+
+    fun setPhaseCoreColor(phase: JarvisVisualPhase, argb: Long) {
+        val updated = _state.value.coreColorConfig.withPhaseCoreColor(phase, argb)
+        prefs.setCoreColorConfig(updated)
+        _state.update { it.copy(coreColorConfig = updated) }
+        appendLog(LogLevel.INFO, "Custom core color set for ${phase.labelEn}.")
+    }
+
+    fun setPhaseOrbitColor(phase: JarvisVisualPhase, argb: Long) {
+        val updated = _state.value.coreColorConfig.withPhaseOrbitColor(phase, argb)
+        prefs.setCoreColorConfig(updated)
+        _state.update { it.copy(coreColorConfig = updated) }
+        appendLog(LogLevel.INFO, "Custom orbit color set for ${phase.labelEn}.")
+    }
+
+    fun resetCoreColors() {
+        val defaults = JarvisCoreColorConfig()
+        prefs.setCoreColorConfig(defaults)
+        _state.update { it.copy(coreColorConfig = defaults) }
+        appendLog(LogLevel.INFO, "Core colors reset to Classic Hologram (Gold + Coral).")
     }
 
     // --- v9.0 Voice Lock, 3-Sample Enrollment & Noise Cancellation ---

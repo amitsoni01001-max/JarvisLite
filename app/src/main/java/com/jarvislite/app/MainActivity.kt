@@ -36,6 +36,7 @@ import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.overlay.JarvisOverlayService
 import com.jarvislite.app.security.BiometricAuthHelper
 import com.jarvislite.app.ui.screens.AppLockScreen
+import com.jarvislite.app.ui.screens.CoreColorStudioScreen
 import com.jarvislite.app.ui.screens.HomeScreen
 import com.jarvislite.app.ui.screens.InstructionsScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
@@ -49,7 +50,8 @@ private enum class AppRoute {
     SETTINGS,
     GUIDE,
     INSTRUCTIONS,
-    VOICE_SECURITY
+    VOICE_SECURITY,
+    COLOR_STUDIO
 }
 
 class MainActivity : ComponentActivity() {
@@ -63,7 +65,7 @@ class MainActivity : ComponentActivity() {
 
             SideEffect {
                 val barColor = if (uiState.starkHudTheme) {
-                    android.graphics.Color.parseColor("#020711")
+                    android.graphics.Color.parseColor("#000000")
                 } else {
                     android.graphics.Color.parseColor("#F8FAFC")
                 }
@@ -370,6 +372,21 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppRoute.COLOR_STUDIO -> {
+                            CoreColorStudioScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onSelectPreset = { assistantViewModel.setColorPreset(it) },
+                                onSelectCoreColor = { phase, argb ->
+                                    assistantViewModel.setPhaseCoreColor(phase, argb)
+                                },
+                                onSelectOrbitColor = { phase, argb ->
+                                    assistantViewModel.setPhaseOrbitColor(phase, argb)
+                                },
+                                onResetDefaults = { assistantViewModel.resetCoreColors() }
+                            )
+                        }
+
                         AppRoute.SETTINGS -> {
                             SettingsScreen(
                                 uiState = uiState,
@@ -384,6 +401,7 @@ class MainActivity : ComponentActivity() {
                                     currentRoute = AppRoute.INSTRUCTIONS
                                 },
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
+                                onOpenColorStudio = { currentRoute = AppRoute.COLOR_STUDIO },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onSaveSettings = { key, model, confirmAll ->
                                     assistantViewModel.saveSettings(key, model, confirmAll)
@@ -429,6 +447,7 @@ class MainActivity : ComponentActivity() {
                                     currentRoute = AppRoute.INSTRUCTIONS
                                 },
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
+                                onOpenColorStudio = { currentRoute = AppRoute.COLOR_STUDIO },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onLockNow = { assistantViewModel.lockAppNow() },
                                 onToggleOverlay = requestOverlayToggle,

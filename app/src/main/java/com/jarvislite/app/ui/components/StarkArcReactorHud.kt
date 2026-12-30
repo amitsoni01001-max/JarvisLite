@@ -46,8 +46,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -55,6 +57,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvislite.app.model.JarvisCoreColorConfig
+import com.jarvislite.app.model.JarvisVisualPhase
 import com.jarvislite.app.ui.theme.StarkArcBlue
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkBorderCyan
@@ -70,6 +74,7 @@ import com.jarvislite.app.ui.theme.StarkNeonCyan
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Translucent dark-navy HUD panel with glowing cyan hairline border and corner L-brackets.
@@ -122,7 +127,9 @@ fun HudCornerBracketBox(
 }
 
 /**
- * Full-fidelity 10-layer Gold & Ice-Cyan Mark-85 Arc Reactor inspired by the reference HUD.
+ * 3D Holographic Jarvis Neural Sphere & Dual-Track Tilted Atomic Orbital Rings (v9.4).
+ * Faithfully matches the attached golden-amber neural web sphere + coral-red orbital rings in READY
+ * and shifts smoothly across 8 unmistakable phase colors (all customizable in Core Color Studio).
  */
 @Composable
 fun StarkGiantArcReactor(
@@ -135,94 +142,125 @@ fun StarkGiantArcReactor(
     voiceRmsLevel: Float,
     isSpeaking: Boolean = false,
     isStopped: Boolean = false,
+    visualPhase: JarvisVisualPhase? = null,
+    colorConfig: JarvisCoreColorConfig = JarvisCoreColorConfig(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
-    val infinite = rememberInfiniteTransition(label = "stark_giant_reactor")
+    val resolvedPhase = visualPhase ?: JarvisVisualPhase.resolve(
+        sensitiveAppActive = sensitiveAppActive,
+        isStopped = isStopped,
+        isListening = isListening,
+        isHearingSpeech = isHearingSpeech,
+        isProcessing = isProcessing,
+        isSpeaking = isSpeaking
+    )
+    val targetPair = colorConfig.colorsFor(resolvedPhase)
+    val coreColor by animateColorAsState(
+        targetValue = Color(targetPair.coreArgb),
+        animationSpec = tween(durationMillis = 380),
+        label = "neural_core_color"
+    )
+    val orbitColor by animateColorAsState(
+        targetValue = Color(targetPair.orbitArgb),
+        animationSpec = tween(durationMillis = 380),
+        label = "neural_orbit_color"
+    )
+    val coreHighlight = remember(coreColor) { lerp(coreColor, Color.White, 0.62f) }
+    val coreDeep = remember(coreColor) { lerp(coreColor, Color(0xFF0A0400), 0.72f) }
+    val orbitHighlight = remember(orbitColor) { lerp(orbitColor, Color.White, 0.58f) }
 
-    val spinAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when {
-                    isHearingSpeech -> 2600
-                    isListening -> 3800
-                    isProcessing -> 2400
-                    isSpeaking -> 3400
-                    isStopped -> 26000
-                    else -> 14000
-                },
-                easing = LinearEasing
-            ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "giant_spin"
-    )
-    val counterAngle by infinite.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when {
-                    isProcessing -> 3600
-                    isSpeaking -> 4800
-                    isListening -> 6200
-                    isStopped -> 32000
-                    else -> 22000
-                },
-                easing = LinearEasing
-            ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "giant_counter"
-    )
-    val pulsePhase by infinite.animateFloat(
+    val spinDurationMs = when (resolvedPhase) {
+        JarvisVisualPhase.READY -> 18_000
+        JarvisVisualPhase.LISTENING -> 7_000
+        JarvisVisualPhase.VOICE_UPLOAD -> 5_200
+        JarvisVisualPhase.AI_THINKING -> 4_400
+        JarvisVisualPhase.SCREEN_VISION -> 4_800
+        JarvisVisualPhase.EXECUTING -> 3_200
+        JarvisVisualPhase.SPEAKING -> 7_500
+        JarvisVisualPhase.SHIELD_ALERT -> 20_000
+    }
+    val orbitDurationMs = when (resolvedPhase) {
+        JarvisVisualPhase.READY -> 12_000
+        JarvisVisualPhase.LISTENING -> 5_500
+        JarvisVisualPhase.VOICE_UPLOAD -> 4_000
+        JarvisVisualPhase.AI_THINKING -> 3_400
+        JarvisVisualPhase.SCREEN_VISION -> 3_200
+        JarvisVisualPhase.EXECUTING -> 2_300
+        JarvisVisualPhase.SPEAKING -> 5_000
+        JarvisVisualPhase.SHIELD_ALERT -> 14_000
+    }
+
+    val infinite = rememberInfiniteTransition(label = "jarvis_neural_core_3d")
+    val rotYRad by infinite.animateFloat(
         initialValue = 0f,
         targetValue = (PI * 2.0).toFloat(),
         animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = spinDurationMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "neural_rot_y"
+    )
+    val orbitPhaseRad by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = orbitDurationMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "neural_orbit_phase"
+    )
+    val synapseWave by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isSpeaking) 900 else 1500,
+                durationMillis = if (resolvedPhase == JarvisVisualPhase.AI_THINKING || resolvedPhase == JarvisVisualPhase.EXECUTING) 1250 else 2200,
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
         ),
-        label = "giant_pulse"
+        label = "neural_synapse_wave"
     )
-    val idleBreath by infinite.animateFloat(
-        initialValue = 0.96f,
-        targetValue = if (isSpeaking) 1.07f else 1.04f,
+    val coreBreath by infinite.animateFloat(
+        initialValue = 0.94f,
+        targetValue = when (resolvedPhase) {
+            JarvisVisualPhase.SPEAKING -> 1.12f
+            JarvisVisualPhase.LISTENING -> 1.09f
+            JarvisVisualPhase.AI_THINKING, JarvisVisualPhase.EXECUTING -> 1.10f
+            else -> 1.05f
+        },
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isSpeaking) 850 else 2200, easing = LinearEasing),
+            animation = tween(
+                durationMillis = if (resolvedPhase == JarvisVisualPhase.SPEAKING || resolvedPhase == JarvisVisualPhase.EXECUTING) 750 else 1700,
+                easing = LinearEasing
+            ),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "giant_breath"
+        label = "neural_core_breath"
     )
     val rmsAnim by animateFloatAsState(
-        targetValue = if (isListening) voiceRmsLevel.coerceIn(0f, 1f) else if (isSpeaking) 0.42f else 0f,
-        animationSpec = tween(durationMillis = 80),
-        label = "giant_rms"
+        targetValue = when {
+            resolvedPhase == JarvisVisualPhase.LISTENING -> voiceRmsLevel.coerceIn(0f, 1f)
+            resolvedPhase == JarvisVisualPhase.SPEAKING -> 0.45f
+            resolvedPhase == JarvisVisualPhase.AI_THINKING -> 0.25f
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = 85),
+        label = "neural_rms"
     )
 
-    val targetCyan = when {
-        sensitiveAppActive || isStopped -> Color(0xFFFF3B30)
-        isHearingSpeech -> Color(0xFF5CFFE0)
-        isListening -> Color(0xFF10F088)
-        isProcessing -> Color(0xFFFF9F1C)
-        isSpeaking -> Color(0xFFC084FC)
-        else -> StarkNeonCyan
+    val mesh = remember { NeuralSphereGeometry.build() }
+    val projBuffers = remember(mesh) { NeuralProjectionBuffers(mesh.outerNodes.size, mesh.innerNodes.size) }
+    val reusablePath = remember { Path() }
+    val orbitSpecs = remember {
+        listOf(
+            AtomicOrbitSpec(tiltDeg = -34f, majorOuter = 0.486f, majorInner = 0.432f, squash = 0.37f, speedMul = 1.0f, phaseOffset = 0.2f),
+            AtomicOrbitSpec(tiltDeg = 28f, majorOuter = 0.478f, majorInner = 0.422f, squash = 0.38f, speedMul = -0.85f, phaseOffset = 2.1f),
+            AtomicOrbitSpec(tiltDeg = 78f, majorOuter = 0.464f, majorInner = 0.412f, squash = 0.36f, speedMul = 0.70f, phaseOffset = 4.2f)
+        )
     }
-    val targetGold = when {
-        sensitiveAppActive || isStopped -> Color(0xFFFCA5A5)
-        isProcessing -> Color(0xFFFFE294)
-        isSpeaking -> Color(0xFFE9D5FF)
-        else -> StarkMarkGold
-    }
-    val cyanAccent by animateColorAsState(targetCyan, tween(300), label = "reactor_cyan")
-    val goldAccent by animateColorAsState(targetGold, tween(300), label = "reactor_gold")
-    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f) }
-    val bezelAngles = remember { listOf(0.0, 45.0, 135.0, 180.0, 225.0, 315.0) }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -241,349 +279,611 @@ fun StarkGiantArcReactor(
             val cy = size.height * 0.5f
             val center = Offset(cx, cy)
             val minDim = size.minDimension
-            val rBezel = minDim * 0.452f
-            val rOuterCyan = minDim * 0.398f
-            val rFiligreeOuter = minDim * 0.376f
-            val rFiligreeInner = minDim * 0.244f
-            val rMidOuter = minDim * 0.322f
-            val rMidDash = minDim * 0.292f
-            val rMidInner = minDim * 0.258f
-            val rEqBase = minDim * 0.214f
-            val rLatticeInner = minDim * 0.145f
-            val rInnerRing = minDim * 0.118f
-            val rCore = minDim * 0.098f * idleBreath * (1f + rmsAnim * 0.14f)
+            val sphereR = minDim * 0.305f
+            val innerR = sphereR * 0.375f
+            val rotXRad = 0.28f + sin(rotYRad * 0.5f) * 0.14f
 
-            // 1. Deep ambient radial plasma bloom
+            val cosY = cos(rotYRad)
+            val sinY = sin(rotYRad)
+            val cosX = cos(rotXRad)
+            val sinX = sin(rotXRad)
+
+            // Project outer Fibonacci sphere vertices
+            for (i in mesh.outerNodes.indices) {
+                val p = mesh.outerNodes[i]
+                val x1 = p.x * cosY + p.z * sinY
+                val z1 = -p.x * sinY + p.z * cosY
+                val y2 = p.y * cosX - z1 * sinX
+                val z2 = p.y * sinX + z1 * cosX
+                projBuffers.ox[i] = cx + x1 * sphereR
+                projBuffers.oy[i] = cy + y2 * sphereR
+                projBuffers.oz[i] = z2
+            }
+
+            // Project inner concentric shell vertices (counter-rotating slightly)
+            val innerCosY = cos(-rotYRad * 1.25f)
+            val innerSinY = sin(-rotYRad * 1.25f)
+            for (i in mesh.innerNodes.indices) {
+                val p = mesh.innerNodes[i]
+                val x1 = p.x * innerCosY + p.z * innerSinY
+                val z1 = -p.x * innerSinY + p.z * innerCosY
+                val y2 = p.y * cosX - z1 * sinX
+                val z2 = p.y * sinX + z1 * cosX
+                projBuffers.ix[i] = cx + x1 * innerR
+                projBuffers.iy[i] = cy + y2 * innerR
+                projBuffers.iz[i] = z2
+            }
+
+            // 1. Deep radial cosmic ambient glow
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        cyanAccent.copy(alpha = if (isListening) 0.42f else if (screenCastEnabled) 0.34f else 0.28f),
-                        StarkArcBlue.copy(alpha = 0.15f),
-                        StarkGoldDeep.copy(alpha = 0.06f),
+                        coreColor.copy(alpha = if (resolvedPhase == JarvisVisualPhase.READY) 0.28f else 0.36f),
+                        orbitColor.copy(alpha = 0.12f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = minDim * 0.52f
+                    radius = minDim * 0.50f
                 ),
-                radius = minDim * 0.52f,
+                radius = minDim * 0.50f,
                 center = center
             )
 
-            // 2. Outer technical hairlines, cardinal crosshairs & 72 compass ticks
-            val hairCol = cyanAccent.copy(alpha = 0.28f)
-            drawLine(hairCol, Offset(cx - minDim * 0.50f, cy), Offset(cx - rBezel - 4.dp.toPx(), cy), 1.dp.toPx())
-            drawLine(hairCol, Offset(cx + rBezel + 4.dp.toPx(), cy), Offset(cx + minDim * 0.50f, cy), 1.dp.toPx())
-            drawLine(hairCol, Offset(cx, cy - minDim * 0.50f), Offset(cx, cy - rBezel - 4.dp.toPx()), 1.dp.toPx())
-            drawLine(hairCol, Offset(cx, cy + rBezel + 4.dp.toPx()), Offset(cx, cy + minDim * 0.50f), 1.dp.toPx())
-
-            val tickR = minDim * 0.486f
-            for (i in 0 until 72) {
-                val rad = Math.toRadians((i * 5).toDouble())
-                val isMajor = i % 9 == 0
-                val isGold = i % 18 == 0
-                val len = if (isMajor) 5.5.dp.toPx() else 2.4.dp.toPx()
-                val inner = tickR - len * 0.5f
-                val outer = tickR + len * 0.5f
-                drawLine(
-                    color = if (isGold) goldAccent.copy(alpha = 0.72f) else cyanAccent.copy(alpha = if (isMajor) 0.55f else 0.24f),
-                    start = Offset(cx + (cos(rad) * inner).toFloat(), cy + (sin(rad) * inner).toFloat()),
-                    end = Offset(cx + (cos(rad) * outer).toFloat(), cy + (sin(rad) * outer).toFloat()),
-                    strokeWidth = if (isMajor) 1.3.dp.toPx() else 0.8.dp.toPx(),
-                    cap = StrokeCap.Round
+            // 2. Back halves of the 3 dual-track tilted atomic orbital rings + back photon beads
+            for (spec in orbitSpecs) {
+                drawAtomicOrbitHalf(
+                    cx = cx,
+                    cy = cy,
+                    minDim = minDim,
+                    spec = spec,
+                    isFrontHalf = false,
+                    orbitPhaseRad = orbitPhaseRad,
+                    orbitColor = orbitColor,
+                    orbitHighlight = orbitHighlight,
+                    path = reusablePath
                 )
             }
 
-            // 3. Signature scalloped champagne-gold notched armor bezel (6 lugs)
-            val bezelPath = buildNotchedBezelPath(
-                cx = cx,
-                cy = cy,
-                baseR = rBezel,
-                notchAnglesDeg = bezelAngles,
-                notchHalfDeg = 7.5,
-                notchOut = minDim * 0.028f
-            )
-            // Warm gold armor outer bloom
-            drawPath(
-                path = bezelPath,
-                color = StarkGoldMid.copy(alpha = 0.30f),
-                style = Stroke(width = 5.5.dp.toPx(), join = StrokeJoin.Round)
-            )
-            // Crisp champagne-gold main bevel
-            drawPath(
-                path = bezelPath,
-                color = goldAccent.copy(alpha = 0.94f),
-                style = Stroke(width = 2.0.dp.toPx(), join = StrokeJoin.Round)
-            )
-            // Parallel inner cyan bezel hairline
-            val innerBezelPath = buildNotchedBezelPath(
-                cx = cx,
-                cy = cy,
-                baseR = rBezel - 4.dp.toPx(),
-                notchAnglesDeg = bezelAngles,
-                notchHalfDeg = 6.0,
-                notchOut = minDim * 0.021f
-            )
-            drawPath(
-                path = innerBezelPath,
-                color = cyanAccent.copy(alpha = 0.52f),
-                style = Stroke(width = 0.9.dp.toPx(), join = StrokeJoin.Round)
-            )
-
-            // 4. Outer thick glowing ice-cyan segmented energy ring (8 rotating curved blocks)
-            val outerCyanTL = Offset(cx - rOuterCyan, cy - rOuterCyan)
-            val outerCyanSz = Size(rOuterCyan * 2f, rOuterCyan * 2f)
-            rotate(degrees = spinAngle, pivot = center) {
-                for (i in 0 until 8) {
-                    val startDeg = i * 45f + 4.5f
-                    // Soft cyan halo
-                    drawArc(
-                        color = cyanAccent.copy(alpha = if (isListening || screenCastEnabled) 0.40f else 0.28f),
-                        startAngle = startDeg,
-                        sweepAngle = 36f,
-                        useCenter = false,
-                        topLeft = outerCyanTL,
-                        size = outerCyanSz,
-                        style = Stroke(width = 10.5.dp.toPx(), cap = StrokeCap.Butt)
-                    )
-                    // Main electric cyan segment
-                    drawArc(
-                        color = cyanAccent.copy(alpha = 0.92f),
-                        startAngle = startDeg + 1f,
-                        sweepAngle = 34f,
-                        useCenter = false,
-                        topLeft = outerCyanTL,
-                        size = outerCyanSz,
-                        style = Stroke(width = 4.8.dp.toPx(), cap = StrokeCap.Butt)
-                    )
-                    // White-cyan bright filament core
-                    drawArc(
-                        color = StarkCoreWhite.copy(alpha = 0.85f),
-                        startAngle = startDeg + 2.5f,
-                        sweepAngle = 31f,
-                        useCenter = false,
-                        topLeft = outerCyanTL,
-                        size = outerCyanSz,
-                        style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Butt)
-                    )
-                }
-            }
-
-            // 5. 8 Sculpted radial gold-and-cyan mechanical filigree coil assemblies
-            rotate(degrees = counterAngle * 0.45f, pivot = center) {
-                for (i in 0 until 8) {
-                    val angleDeg = i * 45f
-                    rotate(degrees = angleDeg, pivot = center) {
-                        val wOut = minDim * 0.044f
-                        val wIn = minDim * 0.026f
-                        val yOut = cy - rFiligreeOuter
-                        val yIn = cy - rFiligreeInner
-
-                        // Dark metallic housing
-                        val housing = Path().apply {
-                            moveTo(cx - wOut, yOut)
-                            lineTo(cx + wOut, yOut)
-                            lineTo(cx + wIn, yIn)
-                            lineTo(cx - wIn, yIn)
-                            close()
-                        }
-                        drawPath(housing, color = Color(0xCC06172A))
-                        drawPath(
-                            housing,
-                            color = goldAccent.copy(alpha = 0.80f),
-                            style = Stroke(width = 1.15.dp.toPx(), join = StrokeJoin.Round)
-                        )
-
-                        // Internal twin parallel gold/cyan ribs
-                        val ribSpan = 0.56f
-                        drawLine(
-                            color = goldAccent.copy(alpha = 0.55f),
-                            start = Offset(cx - wOut * ribSpan, yOut + 3.dp.toPx()),
-                            end = Offset(cx - wIn * ribSpan, yIn - 3.dp.toPx()),
-                            strokeWidth = 0.9.dp.toPx()
-                        )
-                        drawLine(
-                            color = goldAccent.copy(alpha = 0.55f),
-                            start = Offset(cx + wOut * ribSpan, yOut + 3.dp.toPx()),
-                            end = Offset(cx + wIn * ribSpan, yIn - 3.dp.toPx()),
-                            strokeWidth = 0.9.dp.toPx()
-                        )
-                        // Center cyan energy conduit & glowing node
-                        drawLine(
-                            color = cyanAccent.copy(alpha = 0.85f),
-                            start = Offset(cx, yOut + 2.dp.toPx()),
-                            end = Offset(cx, yIn - 2.dp.toPx()),
-                            strokeWidth = 1.2.dp.toPx()
-                        )
-                        drawCircle(
-                            color = StarkCoreWhite.copy(alpha = 0.90f),
-                            radius = 1.8.dp.toPx(),
-                            center = Offset(cx, (yOut + yIn) * 0.5f)
-                        )
-                    }
-                }
-            }
-
-            // 6. Mid precision containment rings (dashed gold + twin cyan + 36 micro ticks)
+            // 3. Translucent volumetric glowing outer sphere body + luminous rim + subtle meridian arcs
             drawCircle(
-                color = cyanAccent.copy(alpha = 0.65f),
-                radius = rMidOuter,
-                center = center,
-                style = Stroke(width = 1.2.dp.toPx())
-            )
-            rotate(degrees = counterAngle, pivot = center) {
-                drawCircle(
-                    color = goldAccent.copy(alpha = 0.72f),
-                    radius = rMidDash,
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        coreColor.copy(alpha = 0.26f),
+                        coreDeep.copy(alpha = 0.42f),
+                        coreColor.copy(alpha = 0.24f),
+                        coreHighlight.copy(alpha = 0.34f),
+                        Color.Transparent
+                    ),
                     center = center,
-                    style = Stroke(width = 1.3.dp.toPx(), pathEffect = dashEffect)
+                    radius = sphereR * 1.04f
+                ),
+                radius = sphereR * 1.04f,
+                center = center
+            )
+            // Outer atmospheric rim bloom
+            drawCircle(
+                color = coreColor.copy(alpha = 0.40f),
+                radius = sphereR,
+                center = center,
+                style = Stroke(width = 4.2.dp.toPx())
+            )
+            drawCircle(
+                color = coreHighlight.copy(alpha = 0.72f),
+                radius = sphereR,
+                center = center,
+                style = Stroke(width = 1.25.dp.toPx())
+            )
+            // Subtle sweeping latitude/longitude plasma arcs
+            drawSphereEnergyArcs(
+                cx = cx,
+                cy = cy,
+                sphereR = sphereR,
+                rotYRad = rotYRad,
+                coreColor = coreColor,
+                coreHighlight = coreHighlight,
+                path = reusablePath
+            )
+
+            // 4. Back-hemisphere 3D neural web (curved quadratic Bézier fibers) + dim back nodes + stardust
+            for (edge in mesh.outerEdges) {
+                val za = projBuffers.oz[edge.a]
+                val zb = projBuffers.oz[edge.b]
+                val avgZ = (za + zb) * 0.5f
+                if (avgZ >= 0f) continue
+                drawCurvedNeuralFiber(
+                    cx = cx,
+                    cy = cy,
+                    x1 = projBuffers.ox[edge.a],
+                    y1 = projBuffers.oy[edge.a],
+                    x2 = projBuffers.ox[edge.b],
+                    y2 = projBuffers.oy[edge.b],
+                    color = coreColor.copy(alpha = (0.14f + (avgZ + 1f) * 0.14f).coerceIn(0.08f, 0.28f)),
+                    strokeWidth = 0.85.dp.toPx(),
+                    bowFactor = 0.10f,
+                    path = reusablePath
                 )
             }
-            drawCircle(
-                color = cyanAccent.copy(alpha = 0.82f),
-                radius = rMidInner,
-                center = center,
-                style = Stroke(width = 2.0.dp.toPx())
-            )
-            drawCircle(
-                color = StarkCoreWhite.copy(alpha = 0.55f),
-                radius = rMidInner - 2.2.dp.toPx(),
-                center = center,
-                style = Stroke(width = 0.8.dp.toPx())
-            )
-
-            rotate(degrees = spinAngle * 0.3f, pivot = center) {
-                for (t in 0 until 36) {
-                    val rad = Math.toRadians((t * 10).toDouble())
-                    val r0 = rMidInner - 4.5.dp.toPx()
-                    val r1 = rMidInner - if (t % 3 == 0) 9.dp.toPx() else 6.5.dp.toPx()
-                    drawLine(
-                        color = if (t % 3 == 0) goldAccent.copy(alpha = 0.65f) else cyanAccent.copy(alpha = 0.42f),
-                        start = Offset(cx + (cos(rad) * r0).toFloat(), cy + (sin(rad) * r0).toFloat()),
-                        end = Offset(cx + (cos(rad) * r1).toFloat(), cy + (sin(rad) * r1).toFloat()),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                }
+            for (i in mesh.outerNodes.indices) {
+                val z = projBuffers.oz[i]
+                if (z >= 0f) continue
+                val depthFactor = ((z + 1f) * 0.5f).coerceIn(0f, 1f)
+                val pt = Offset(projBuffers.ox[i], projBuffers.oy[i])
+                drawCircle(
+                    color = coreColor.copy(alpha = 0.16f + depthFactor * 0.20f),
+                    radius = (2.2f + depthFactor * 2.0f).dp.toPx(),
+                    center = pt
+                )
+                drawCircle(
+                    color = coreHighlight.copy(alpha = 0.30f + depthFactor * 0.25f),
+                    radius = (0.8f + depthFactor * 0.7f).dp.toPx(),
+                    center = pt
+                )
+            }
+            for (dust in mesh.stardust) {
+                val x1 = dust.x * cosY + dust.z * sinY
+                val z1 = -dust.x * sinY + dust.z * cosY
+                val y2 = dust.y * cosX - z1 * sinX
+                val z2 = dust.y * sinX + z1 * cosX
+                if (z2 >= 0f) continue
+                val twinkle = 0.45f + 0.55f * sin(synapseWave * PI.toFloat() * 2f + dust.phase)
+                drawCircle(
+                    color = coreHighlight.copy(alpha = 0.18f * twinkle),
+                    radius = dust.sizeDp.dp.toPx(),
+                    center = Offset(cx + x1 * sphereR, cy + y2 * sphereR)
+                )
             }
 
-            // 7. 48-bar voice-RMS reactive plasma ring
-            val bars = 48
-            for (b in 0 until bars) {
-                val rad = Math.toRadians((b * (360f / bars)).toDouble())
-                val wave = (sin(pulsePhase + b * 0.65f) * 0.5f + 0.5f)
-                val barLen = when {
-                    isHearingSpeech -> (3.5f + rmsAnim * 16f + wave * 5.0f).dp.toPx()
-                    isListening -> (3.0f + rmsAnim * 11f + wave * 3.5f).dp.toPx()
-                    isProcessing -> (2.8f + wave * 4.5f).dp.toPx()
-                    else -> (1.8f + wave * 2.2f).dp.toPx()
-                }
-                val isGoldTip = b % 6 == 0
+            // 5. Inner concentric luminous shell + inner web filaments
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        coreHighlight.copy(alpha = 0.35f),
+                        coreColor.copy(alpha = 0.18f),
+                        coreDeep.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = innerR * 1.15f
+                ),
+                radius = innerR * 1.15f,
+                center = center
+            )
+            drawCircle(
+                color = coreHighlight.copy(alpha = 0.62f),
+                radius = innerR,
+                center = center,
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+            for (edge in mesh.innerEdges) {
                 drawLine(
-                    color = when {
-                        isListening -> cyanAccent.copy(alpha = 0.95f)
-                        isGoldTip -> goldAccent.copy(alpha = 0.72f)
-                        else -> cyanAccent.copy(alpha = 0.55f)
-                    },
-                    start = Offset(cx + (cos(rad) * rEqBase).toFloat(), cy + (sin(rad) * rEqBase).toFloat()),
-                    end = Offset(cx + (cos(rad) * (rEqBase + barLen)).toFloat(), cy + (sin(rad) * (rEqBase + barLen)).toFloat()),
-                    strokeWidth = 1.4.dp.toPx(),
+                    color = coreHighlight.copy(alpha = 0.42f),
+                    start = Offset(projBuffers.ix[edge.a], projBuffers.iy[edge.a]),
+                    end = Offset(projBuffers.ix[edge.b], projBuffers.iy[edge.b]),
+                    strokeWidth = 0.8.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
 
-            // 8. Inner 8-spoke energy lattice (fine cyan & gold converging filigree)
-            rotate(degrees = -spinAngle * 0.5f, pivot = center) {
-                for (k in 0 until 8) {
-                    val rad = Math.toRadians((k * 45).toDouble())
-                    val cosR = cos(rad).toFloat()
-                    val sinR = sin(rad).toFloat()
-                    drawLine(
-                        color = if (k % 2 == 0) goldAccent.copy(alpha = 0.58f) else cyanAccent.copy(alpha = 0.65f),
-                        start = Offset(cx + cosR * rLatticeInner, cy + sinR * rLatticeInner),
-                        end = Offset(cx + cosR * rEqBase, cy + sinR * rEqBase),
-                        strokeWidth = 1.2.dp.toPx()
-                    )
-                    // Delicate side strut
-                    val rad2 = Math.toRadians((k * 45 + 22.5))
-                    drawLine(
-                        color = cyanAccent.copy(alpha = 0.30f),
-                        start = Offset(cx + cos(rad2).toFloat() * (rLatticeInner + 2.dp.toPx()), cy + sin(rad2).toFloat() * (rLatticeInner + 2.dp.toPx())),
-                        end = Offset(cx + cosR * rEqBase, cy + sinR * rEqBase),
-                        strokeWidth = 0.75.dp.toPx()
+            // 6. Blinding white-hot singularity core + phase-specific kinetic cues
+            val coreR = sphereR * 0.22f * coreBreath * (1f + rmsAnim * 0.22f)
+            if (resolvedPhase == JarvisVisualPhase.LISTENING || resolvedPhase == JarvisVisualPhase.SPEAKING) {
+                for (rIdx in 0..1) {
+                    val p = ((synapseWave + rIdx * 0.5f) % 1f)
+                    val ripR = innerR * 0.7f + p * (sphereR * 0.92f + rmsAnim * sphereR * 0.28f)
+                    drawCircle(
+                        color = coreHighlight.copy(alpha = (1f - p) * (0.48f + rmsAnim * 0.28f)),
+                        radius = ripR,
+                        center = center,
+                        style = Stroke(width = 1.8.dp.toPx())
                     )
                 }
             }
-
-            // 9. Concentric inner plasma containment rings
-            drawCircle(
-                color = cyanAccent.copy(alpha = 0.85f),
-                radius = rLatticeInner,
-                center = center,
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-            drawCircle(
-                color = Color(0xFFB8FAFF).copy(alpha = 0.88f),
-                radius = rInnerRing,
-                center = center,
-                style = Stroke(width = 1.4.dp.toPx())
-            )
-
-            // Subtle gold arc flashes when Screen Cast Vision is LIVE
-            if (screenCastEnabled && !sensitiveAppActive) {
-                val visionR = minDim * 0.474f
-                val visionTL = Offset(cx - visionR, cy - visionR)
-                val visionSz = Size(visionR * 2f, visionR * 2f)
-                rotate(degrees = spinAngle * 1.4f, pivot = center) {
-                    drawArc(
-                        color = cyanAccent.copy(alpha = 0.85f),
-                        startAngle = 0f,
-                        sweepAngle = 60f,
-                        useCenter = false,
-                        topLeft = visionTL,
-                        size = visionSz,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        color = goldAccent.copy(alpha = 0.75f),
-                        startAngle = 180f,
-                        sweepAngle = 60f,
-                        useCenter = false,
-                        topLeft = visionTL,
-                        size = visionSz,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
+            if (resolvedPhase == JarvisVisualPhase.SCREEN_VISION) {
+                val scanY = cy - sphereR * 0.86f + (sin(synapseWave * PI.toFloat() * 2f) * 0.5f + 0.5f) * (sphereR * 1.72f)
+                val dyNorm = ((scanY - cy) / sphereR).coerceIn(-0.98f, 0.98f)
+                val halfSpan = sphereR * sqrt((1f - dyNorm * dyNorm).coerceAtLeast(0f))
+                drawLine(
+                    color = coreHighlight.copy(alpha = 0.30f),
+                    start = Offset(cx - halfSpan, scanY),
+                    end = Offset(cx + halfSpan, scanY),
+                    strokeWidth = 7.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.90f),
+                    start = Offset(cx - halfSpan, scanY),
+                    end = Offset(cx + halfSpan, scanY),
+                    strokeWidth = 1.7.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
             }
-
-            // 10. Blinding pure white-cyan plasma core
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         Color.White,
-                        Color(0xFFD8FDFF),
-                        cyanAccent.copy(alpha = 0.92f),
-                        Color(0xFF0088CC).copy(alpha = 0.55f),
+                        coreHighlight.copy(alpha = 0.96f),
+                        coreColor.copy(alpha = 0.88f),
+                        coreColor.copy(alpha = 0.28f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = rCore * 1.85f
+                    radius = coreR * 2.4f
                 ),
-                radius = rCore * 1.85f,
+                radius = coreR * 2.4f,
                 center = center
             )
             drawCircle(
                 color = Color.White,
-                radius = rCore * 0.58f,
+                radius = coreR * 0.62f,
                 center = center
             )
+
+            // 7. Front-hemisphere 3D neural web + starburst synapse nodes + front stardust
+            val isSynapseActive = resolvedPhase == JarvisVisualPhase.AI_THINKING ||
+                resolvedPhase == JarvisVisualPhase.VOICE_UPLOAD ||
+                resolvedPhase == JarvisVisualPhase.EXECUTING
+            for ((edgeIdx, edge) in mesh.outerEdges.withIndex()) {
+                val za = projBuffers.oz[edge.a]
+                val zb = projBuffers.oz[edge.b]
+                val avgZ = (za + zb) * 0.5f
+                if (avgZ < 0f) continue
+                val waveHit = if (isSynapseActive) {
+                    val dist = kotlin.math.abs(((edgeIdx.toFloat() / mesh.outerEdges.size) - synapseWave + 1.5f) % 1f - 0.5f)
+                    (1f - (dist / 0.14f)).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val baseAlpha = (0.34f + avgZ * 0.48f).coerceIn(0.28f, 0.88f)
+                // Soft outer filament bloom
+                drawCurvedNeuralFiber(
+                    cx = cx,
+                    cy = cy,
+                    x1 = projBuffers.ox[edge.a],
+                    y1 = projBuffers.oy[edge.a],
+                    x2 = projBuffers.ox[edge.b],
+                    y2 = projBuffers.oy[edge.b],
+                    color = coreColor.copy(alpha = baseAlpha * 0.42f + waveHit * 0.35f),
+                    strokeWidth = (2.8f + waveHit * 2.0f).dp.toPx(),
+                    bowFactor = 0.11f,
+                    path = reusablePath
+                )
+                // Crisp bright neural fiber
+                drawCurvedNeuralFiber(
+                    cx = cx,
+                    cy = cy,
+                    x1 = projBuffers.ox[edge.a],
+                    y1 = projBuffers.oy[edge.a],
+                    x2 = projBuffers.ox[edge.b],
+                    y2 = projBuffers.oy[edge.b],
+                    color = if (waveHit > 0.25f) Color.White.copy(alpha = 0.6f + waveHit * 0.38f) else coreHighlight.copy(alpha = baseAlpha),
+                    strokeWidth = (1.05f + waveHit * 0.65f).dp.toPx(),
+                    bowFactor = 0.11f,
+                    path = reusablePath
+                )
+            }
+            for (i in mesh.outerNodes.indices) {
+                val z = projBuffers.oz[i]
+                if (z < 0f) continue
+                val pt = Offset(projBuffers.ox[i], projBuffers.oy[i])
+                val nodeGlowR = (4.8f + z * 6.5f).dp.toPx()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.92f),
+                            coreHighlight.copy(alpha = 0.72f),
+                            coreColor.copy(alpha = 0.30f),
+                            Color.Transparent
+                        ),
+                        center = pt,
+                        radius = nodeGlowR
+                    ),
+                    radius = nodeGlowR,
+                    center = pt
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = (1.25f + z * 1.1f).dp.toPx(),
+                    center = pt
+                )
+                // Delicate 4-point starburst sparkle on brightest front synapse nodes
+                if (z > 0.56f) {
+                    val spark = (3.4f + z * 3.8f).dp.toPx()
+                    val sparkColor = Color.White.copy(alpha = (z - 0.40f).coerceIn(0.2f, 0.78f))
+                    drawLine(sparkColor, Offset(pt.x - spark, pt.y), Offset(pt.x + spark, pt.y), 0.75.dp.toPx(), StrokeCap.Round)
+                    drawLine(sparkColor, Offset(pt.x, pt.y - spark), Offset(pt.x, pt.y + spark), 0.75.dp.toPx(), StrokeCap.Round)
+                }
+            }
+            for (dust in mesh.stardust) {
+                val x1 = dust.x * cosY + dust.z * sinY
+                val z1 = -dust.x * sinY + dust.z * cosY
+                val y2 = dust.y * cosX - z1 * sinX
+                val z2 = dust.y * sinX + z1 * cosX
+                if (z2 < 0f) continue
+                val twinkle = 0.45f + 0.55f * sin(synapseWave * PI.toFloat() * 2f + dust.phase)
+                drawCircle(
+                    color = Color.White.copy(alpha = (0.30f + z2 * 0.45f) * twinkle),
+                    radius = (dust.sizeDp * (0.9f + z2 * 0.45f)).dp.toPx(),
+                    center = Offset(cx + x1 * sphereR, cy + y2 * sphereR)
+                )
+            }
+
+            // 8. Front halves of the 3 dual-track atomic orbital rings crossing IN FRONT of the sphere
+            for (spec in orbitSpecs) {
+                drawAtomicOrbitHalf(
+                    cx = cx,
+                    cy = cy,
+                    minDim = minDim,
+                    spec = spec,
+                    isFrontHalf = true,
+                    orbitPhaseRad = orbitPhaseRad,
+                    orbitColor = orbitColor,
+                    orbitHighlight = orbitHighlight,
+                    path = reusablePath
+                )
+            }
+
+            // Extra subtle orbiting accent halo when Screen Cast Vision is LIVE
+            if (screenCastEnabled && resolvedPhase != JarvisVisualPhase.SHIELD_ALERT) {
+                drawCircle(
+                    color = orbitHighlight.copy(alpha = 0.25f),
+                    radius = minDim * 0.492f,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
         }
 
-        // Only show a minimal icon when microphone permission is missing; keep core pure plasma otherwise!
+        // Only show a minimal icon when microphone permission is missing; keep core pure plasma otherwise.
         if (!micGranted) {
             Icon(
                 imageVector = Icons.Rounded.MicOff,
                 contentDescription = "Grant microphone permission",
-                tint = StarkBgDeep.copy(alpha = 0.82f),
+                tint = Color(0xFF0A0500).copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+private data class Vec3(val x: Float, val y: Float, val z: Float)
+private data class MeshEdge(val a: Int, val b: Int)
+private data class StardustSpec(val x: Float, val y: Float, val z: Float, val sizeDp: Float, val phase: Float)
+private data class AtomicOrbitSpec(
+    val tiltDeg: Float,
+    val majorOuter: Float,
+    val majorInner: Float,
+    val squash: Float,
+    val speedMul: Float,
+    val phaseOffset: Float
+)
+
+private class NeuralSphereGeometry(
+    val outerNodes: List<Vec3>,
+    val outerEdges: List<MeshEdge>,
+    val innerNodes: List<Vec3>,
+    val innerEdges: List<MeshEdge>,
+    val stardust: List<StardustSpec>
+) {
+    companion object {
+        fun build(): NeuralSphereGeometry {
+            val outer = buildFibonacciSphere(30)
+            val outerEdges = connectNear(outer, maxChord = 0.78f)
+            val inner = buildFibonacciSphere(14)
+            val innerEdges = connectNear(inner, maxChord = 0.96f)
+            val dust = mutableListOf<StardustSpec>()
+            val goldenAngle = 2.39996323f
+            for (i in 0 until 72) {
+                val t = (i + 0.5f) / 72f
+                val y = 1f - 2f * t
+                val r = sqrt((1f - y * y).coerceAtLeast(0f))
+                val theta = i * goldenAngle * 1.7f
+                val radiusScale = 0.30f + ((i * 37) % 68) / 100f
+                dust.add(
+                    StardustSpec(
+                        x = cos(theta) * r * radiusScale,
+                        y = y * radiusScale,
+                        z = sin(theta) * r * radiusScale,
+                        sizeDp = 0.7f + ((i * 19) % 10) * 0.08f,
+                        phase = (i * 0.63f) % (PI.toFloat() * 2f)
+                    )
+                )
+            }
+            return NeuralSphereGeometry(outer, outerEdges, inner, innerEdges, dust)
+        }
+
+        private fun buildFibonacciSphere(count: Int): List<Vec3> {
+            val list = ArrayList<Vec3>(count)
+            val goldenAngle = PI * (3.0 - sqrt(5.0))
+            for (i in 0 until count) {
+                val y = 1.0 - (i.toDouble() / (count - 1).coerceAtLeast(1)) * 2.0
+                val radius = sqrt((1.0 - y * y).coerceAtLeast(0.0))
+                val theta = goldenAngle * i
+                list.add(Vec3((cos(theta) * radius).toFloat(), y.toFloat(), (sin(theta) * radius).toFloat()))
+            }
+            return list
+        }
+
+        private fun connectNear(nodes: List<Vec3>, maxChord: Float): List<MeshEdge> {
+            val edges = mutableListOf<MeshEdge>()
+            val maxSq = maxChord * maxChord
+            for (i in nodes.indices) {
+                for (j in i + 1 until nodes.size) {
+                    val dx = nodes[i].x - nodes[j].x
+                    val dy = nodes[i].y - nodes[j].y
+                    val dz = nodes[i].z - nodes[j].z
+                    if (dx * dx + dy * dy + dz * dz <= maxSq) {
+                        edges.add(MeshEdge(i, j))
+                    }
+                }
+            }
+            return edges
+        }
+    }
+}
+
+private class NeuralProjectionBuffers(outerCount: Int, innerCount: Int) {
+    val ox = FloatArray(outerCount)
+    val oy = FloatArray(outerCount)
+    val oz = FloatArray(outerCount)
+    val ix = FloatArray(innerCount)
+    val iy = FloatArray(innerCount)
+    val iz = FloatArray(innerCount)
+}
+
+private fun DrawScope.drawCurvedNeuralFiber(
+    cx: Float,
+    cy: Float,
+    x1: Float,
+    y1: Float,
+    x2: Float,
+    y2: Float,
+    color: Color,
+    strokeWidth: Float,
+    bowFactor: Float,
+    path: Path
+) {
+    val mx = (x1 + x2) * 0.5f
+    val my = (y1 + y2) * 0.5f
+    val ctrlX = mx + (mx - cx) * bowFactor
+    val ctrlY = my + (my - cy) * bowFactor
+    path.reset()
+    path.moveTo(x1, y1)
+    path.quadraticBezierTo(ctrlX, ctrlY, x2, y2)
+    drawPath(
+        path = path,
+        color = color,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+    )
+}
+
+private fun DrawScope.drawSphereEnergyArcs(
+    cx: Float,
+    cy: Float,
+    sphereR: Float,
+    rotYRad: Float,
+    coreColor: Color,
+    coreHighlight: Color,
+    path: Path
+) {
+    val tilts = floatArrayOf(-26f, 22f, 68f)
+    for (idx in tilts.indices) {
+        val tiltRad = Math.toRadians(tilts[idx].toDouble()).toFloat()
+        val ct = cos(tiltRad)
+        val st = sin(tiltRad)
+        val a = sphereR * 0.96f
+        val b = sphereR * (0.34f + idx * 0.08f)
+        val start = rotYRad + idx * 1.1f
+        path.reset()
+        val steps = 28
+        for (s in 0..steps) {
+            val t = start + (s.toFloat() / steps) * (PI.toFloat() * 1.35f)
+            val lx = cos(t) * a
+            val ly = sin(t) * b
+            val px = cx + lx * ct - ly * st
+            val py = cy + lx * st + ly * ct
+            if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        drawPath(
+            path = path,
+            color = coreColor.copy(alpha = 0.24f),
+            style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round)
+        )
+        drawPath(
+            path = path,
+            color = coreHighlight.copy(alpha = 0.22f),
+            style = Stroke(width = 0.65.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+private fun DrawScope.drawAtomicOrbitHalf(
+    cx: Float,
+    cy: Float,
+    minDim: Float,
+    spec: AtomicOrbitSpec,
+    isFrontHalf: Boolean,
+    orbitPhaseRad: Float,
+    orbitColor: Color,
+    orbitHighlight: Color,
+    path: Path
+) {
+    val tiltRad = Math.toRadians(spec.tiltDeg.toDouble()).toFloat()
+    val ct = cos(tiltRad)
+    val st = sin(tiltRad)
+    val startT = if (isFrontHalf) 0f else PI.toFloat()
+    val endT = if (isFrontHalf) PI.toFloat() else (PI.toFloat() * 2f)
+    val steps = 40
+
+    // Outer primary track + inner concentric twin track matching the reference image
+    val tracks = floatArrayOf(spec.majorOuter, spec.majorInner)
+    for ((trackIdx, majorFrac) in tracks.withIndex()) {
+        val a = minDim * majorFrac
+        val b = a * spec.squash
+        path.reset()
+        for (s in 0..steps) {
+            val t = startT + (s.toFloat() / steps) * (endT - startT)
+            val lx = cos(t) * a
+            val ly = sin(t) * b
+            val px = cx + lx * ct - ly * st
+            val py = cy + lx * st + ly * ct
+            if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        val depthAlpha = if (isFrontHalf) 1f else 0.42f
+        val isOuterTrack = trackIdx == 0
+        // Soft orbital bloom
+        drawPath(
+            path = path,
+            color = orbitColor.copy(alpha = (if (isOuterTrack) 0.34f else 0.20f) * depthAlpha),
+            style = Stroke(width = (if (isOuterTrack) 5.2f else 3.0f).dp.toPx(), cap = StrokeCap.Round)
+        )
+        // Vivid main orbital ring
+        drawPath(
+            path = path,
+            color = orbitColor.copy(alpha = (if (isOuterTrack) 0.92f else 0.62f) * depthAlpha),
+            style = Stroke(width = (if (isOuterTrack) 1.75f else 0.95f).dp.toPx(), cap = StrokeCap.Round)
+        )
+        // Razor-thin luminous highlight filament on front half
+        if (isFrontHalf && isOuterTrack) {
+            drawPath(
+                path = path,
+                color = orbitHighlight.copy(alpha = 0.72f),
+                style = Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // Orbiting bright photon star beads
+        val beadCount = if (isOuterTrack) 3 else 2
+        for (bi in 0 until beadCount) {
+            val rawAngle = orbitPhaseRad * spec.speedMul + spec.phaseOffset + bi * (PI.toFloat() * 2f / beadCount)
+            var t = rawAngle % (PI.toFloat() * 2f)
+            if (t < 0f) t += PI.toFloat() * 2f
+            val beadFront = t < PI.toFloat()
+            if (beadFront != isFrontHalf) continue
+
+            val lx = cos(t) * a
+            val ly = sin(t) * b
+            val bx = cx + lx * ct - ly * st
+            val by = cy + lx * st + ly * ct
+            val bCenter = Offset(bx, by)
+            val glowR = (if (isFrontHalf) (if (isOuterTrack) 8.5f else 5.5f) else 4.2f).dp.toPx()
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isFrontHalf) 0.98f else 0.55f),
+                        orbitHighlight.copy(alpha = if (isFrontHalf) 0.72f else 0.35f),
+                        orbitColor.copy(alpha = if (isFrontHalf) 0.28f else 0.14f),
+                        Color.Transparent
+                    ),
+                    center = bCenter,
+                    radius = glowR
+                ),
+                radius = glowR,
+                center = bCenter
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = if (isFrontHalf) 0.98f else 0.60f),
+                radius = (if (isOuterTrack) 1.85f else 1.25f).dp.toPx(),
+                center = bCenter
             )
         }
     }

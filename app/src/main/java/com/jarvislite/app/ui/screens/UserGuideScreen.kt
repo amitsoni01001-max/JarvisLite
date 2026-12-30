@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.3",
+                        text = "User Guide · v9.4",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,7 +134,16 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "New in v9.3: 12-Step Commands, Operating Manual, Money-Site Shield & Natural Voice",
+                title = "New in v9.4: 3D Neural Core, 8 Processing Colors & Color Studio",
+                subtitle = if (isHinglish) {
+                    "• Naya Central Design & Background Mini Orb: 3D Golden-Amber neural sphere + 3 dual-track tilted Coral-Red atomic orbital rings (starburst nodes, inner glowing shell, aur photon beads ke saath).\n• 8 Alag Processing Colors (Dekhte hi pata chale kya chal raha hai): Ready (Gold+Coral), Listening (Emerald+Aqua), Voice AI (Cyan+Cobalt), AI Thinking (Royal Violet+Magenta), Screen Scan (Plasma Teal+Gold), Executing/Multi-Step (Orange+Amber), Speaking (Sky Blue+Ice), Shield/Stopped (Crimson+Rose).\n• Core Design & Color Studio: Controls → 'Core Design & Phase Colors' (ya Settings) se 5 ready presets choose karein ya har stage ka Core & Orbit color alag se customize aur preview karein!"
+                } else {
+                    "• New 3D Holographic Neural Core & Matching Mini Orb: Golden-amber Fibonacci neural sphere with glowing curved fibers, starburst synapse nodes, inner core shell, and 3 tilted dual-track coral-red atomic orbital rings with orbiting photon beads.\n• 8 Distinct Processing Phase Colors: Ready (Gold+Coral), Listening (Emerald+Aqua), Voice AI (Cyan+Cobalt), AI Thinking (Royal Violet+Magenta), Screen Scan (Plasma Teal+Gold), Executing (Orange+Amber), Speaking (Sky Blue+Ice), Shield/Stopped (Crimson+Rose).\n• Core Design & Color Studio: Open Controls → 'Core Design & Phase Colors' (or Settings) to pick from 5 1-tap theme presets or customize Core and Orbit colors independently for each stage with live preview."
+                }
+            ) {}
+
+            GuideCard(
+                title = "Earlier in v9.3: 12-Step Commands, Operating Manual, Money-Site Shield & Natural Voice",
                 subtitle = if (isHinglish) {
                     "• 3 se 12 Steps tak Multi-Step Commands: Ek hi saans me 3, 4, ya 12 kaam tak bolein ('pehle torch on karo, phir volume 50% karo, phir YouTube kholo, phir Search me Arijit likho aur search karo' ya 'YouTube kholne se pehle torch on karo aur volume 50% karo'). Audio recording ab 35s tak sunegi aur app khulne ke baad failed UI tap ko 1 baar retry bhi karegi.\n• Jarvis Operating Manual (ON/OFF Switch): Controls → 'Operating Manual' (ya Settings) se ON/OFF karein. ON hone par non-money apps aur sites par full control milega.\n• Money/Payment Website Shield: Banking/UPI apps ke saath-saath Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, NetBanking, UPI PIN aur Card/CVV checkout pages hamesha hard-blocked rahenge.\n• Stronger 'Hey Jarvis' Activation: Offline ASR fail hone par turant cloud recognizer par switch, 14s watchdog, faster 250ms restart, aur 'Hai Jarvis' / 'हाय जार्विस' / 'Jervis' jaise variants ka support.\n• Saved Rules Ab Strictly Follow Honge: Aapke saved instructions system prompt ke TOP par jate hain aur har command ke saath yaad dilaye jate hain — Gemini ka custom reply overwrite nahi hoga.\n• Natural, Simple Bolne Wali Bhasha: Best hi-IN/en-IN voice selection aur aasan, seedhi everyday Hindi / English!"
                 } else {
