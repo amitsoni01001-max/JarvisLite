@@ -83,7 +83,14 @@ object CustomInstructionFormatter {
             .filter { it.isNotEmpty() }
         if (activeRules.isEmpty()) return false
         if (localAction == null) return true
-        if (localAction.action == ActionType.SCREEN_CAST) return false
+        if (localAction.action in setOf(
+                ActionType.SCREEN_CAST,
+                ActionType.TAKE_SCREENSHOT,
+                ActionType.SCREEN_RECORD
+            )
+        ) {
+            return false
+        }
 
         val commandWords = command.lowercase()
             .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\s]"), " ")

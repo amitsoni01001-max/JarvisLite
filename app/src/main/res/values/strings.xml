@@ -6,4 +6,6 @@
     <string name="overlay_notification_channel">JarvisLite Floating Assistant</string>
     <string name="overlay_notification_title">JarvisLite Orb Active</string>
     <string name="overlay_notification_body">Tap the floating Jarvis orb to speak a command over any app.</string>
+    <string name="screen_record_notification_channel">JarvisLite Screen Recorder</string>
+    <string name="screen_record_notification_title">JarvisLite Recording Screen</string>
 </resources>

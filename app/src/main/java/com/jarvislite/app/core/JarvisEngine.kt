@@ -2,6 +2,7 @@ package com.jarvislite.app.core
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -19,6 +20,9 @@ import com.jarvislite.app.ai.CustomInstructionFormatter
 import com.jarvislite.app.ai.GeminiApiClient
 import com.jarvislite.app.ai.GeminiCallResult
 import com.jarvislite.app.ai.LocalCommandParser
+import com.jarvislite.app.capture.ScreenRecordConsentActivity
+import com.jarvislite.app.capture.ScreenRecordEvent
+import com.jarvislite.app.capture.ScreenRecordService
 import com.jarvislite.app.data.SecurePrefsManager
 import com.jarvislite.app.executor.ActionExecutor
 import com.jarvislite.app.model.ActionType
@@ -92,6 +96,8 @@ data class AssistantUiState(
     val accessibilityServiceConnected: Boolean = false,
     val screenCastEnabled: Boolean = false,
     val screenCastVisionReady: Boolean = false,
+    val isScreenRecording: Boolean = false,
+    val screenRecordingDurationSec: Int = 0,
     val lastScreenElementCount: Int = 0,
     val foregroundPackage: String? = null,
     val sensitiveAppActive: Boolean = false,
@@ -195,6 +201,12 @@ class JarvisEngine private constructor(context: Context) {
                     "Enable JarvisLite Accessibility Service first to start Live Screen Cast."
                 )
             }
+        },
+        onTakeScreenshot = {
+            ExecutionResult.Error("Use async voice screenshot dispatch via JarvisEngine.")
+        },
+        onScreenRecord = { rawTarget ->
+            handleScreenRecordCommand(rawTarget)
         }
     )
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -237,6 +249,12 @@ class JarvisEngine private constructor(context: Context) {
 
     @Volatile
     private var lastBackgroundedAtMs: Long = 0L
+
+    @Volatile
+    private var suppressNextAutoLockOnce: Boolean = false
+
+    @Volatile
+    private var lastHandledRecordEventTs: Long = 0L
 
     private val enrollmentSamples = mutableListOf<FloatArray>()
     private var enrollmentIsOwner: Boolean = false
@@ -490,9 +508,10 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.0 (Voice Lock + App Lock + DSP Noise Cancel + Patterns + Turbo) ready | Model=${prefs.getModelName()} | NC=${prefs.getNoiseCancellationLevel()} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.1 (Voice Screenshot & Screen Recording + Voice Lock + App Lock + DSP Noise Cancel) ready | Model=${prefs.getModelName()} | NC=${prefs.getNoiseCancellationLevel()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
+        observeScreenRecordState()
         refreshSystemStatuses()
     }
 
@@ -521,6 +540,214 @@ class JarvisEngine private constructor(context: Context) {
                     )
                 }
             }
+        }
+    }
+
+    private fun observeScreenRecordState() {
+        scope.launch {
+            ScreenRecordService.isRecording.collect { recording ->
+                _state.update { it.copy(isScreenRecording = recording) }
+            }
+        }
+        scope.launch {
+            ScreenRecordService.recordingDurationSec.collect { sec ->
+                _state.update { it.copy(screenRecordingDurationSec = sec) }
+            }
+        }
+        scope.launch {
+            ScreenRecordService.lastEvent.collect { event ->
+                if (event == null || event.timestampMs <= lastHandledRecordEventTs) return@collect
+                lastHandledRecordEventTs = event.timestampMs
+                when (event) {
+                    is ScreenRecordEvent.Started -> {
+                        appendLog(LogLevel.EXEC, "Screen recording started (video-only HD MP4).")
+                        _state.update { s ->
+                            s.copy(
+                                lastOverlayError = "",
+                                latestActionSummary = "Recording screen...",
+                                pipeline = s.pipeline.copy(
+                                    executionResult = "Screen recording LIVE (say 'stop recording' to save)",
+                                    executionStatus = PipelineStageStatus.SUCCESS
+                                )
+                            )
+                        }
+                        speakReply("Screen recording shuru ho gayi, sir.", autoFollowUp = false)
+                    }
+                    is ScreenRecordEvent.Saved -> {
+                        val msg = "Screen recording saved to ${event.fileName} (${event.durationSec}s)"
+                        appendLog(LogLevel.EXEC, msg)
+                        _state.update { s ->
+                            s.copy(
+                                lastOverlayError = "",
+                                latestAssistantReply = "Recording Gallery me save ho gayi, sir.",
+                                latestActionSummary = msg,
+                                pipeline = s.pipeline.copy(
+                                    executionResult = msg,
+                                    executionStatus = PipelineStageStatus.SUCCESS
+                                )
+                            )
+                        }
+                        speakReply("Screen recording save ho gayi Gallery me, sir.", autoFollowUp = false)
+                    }
+                    is ScreenRecordEvent.StoppedForSafety -> {
+                        val savedNote = if (event.savedFileName != null) " (saved clip before switch)" else ""
+                        val msg = "Safety auto-stop: ${event.appLabel} opened during screen recording$savedNote."
+                        appendLog(LogLevel.SAFETY, msg)
+                        _state.update { s ->
+                            s.copy(
+                                lastOverlayError = msg,
+                                latestAssistantReply = msg,
+                                latestActionSummary = "Safety Stop",
+                                pipeline = s.pipeline.copy(
+                                    executionResult = msg,
+                                    executionStatus = PipelineStageStatus.WARNING
+                                )
+                            )
+                        }
+                        speakReply("Banking app khulne par screen recording safety ke liye band kar di, sir.", autoFollowUp = false)
+                    }
+                    is ScreenRecordEvent.Error -> {
+                        appendLog(LogLevel.ERROR, "Screen recording error: ${event.message}")
+                        _state.update { s ->
+                            s.copy(
+                                lastOverlayError = event.message,
+                                latestAssistantReply = event.message,
+                                latestActionSummary = "Record Error",
+                                pipeline = s.pipeline.copy(
+                                    executionResult = event.message,
+                                    executionStatus = PipelineStageStatus.ERROR
+                                )
+                            )
+                        }
+                        speakReply("Screen recording start nahi ho payi, sir.", autoFollowUp = false)
+                    }
+                }
+            }
+        }
+    }
+
+    fun markSuppressNextAutoLock() {
+        suppressNextAutoLockOnce = true
+    }
+
+    fun triggerVoiceScreenshot() {
+        runQuickCommand("screenshot lo")
+    }
+
+    fun toggleScreenRecording() {
+        val cmd = if (_state.value.isScreenRecording) {
+            "screen recording band karo"
+        } else {
+            "screen recording start karo"
+        }
+        runQuickCommand(cmd)
+    }
+
+    fun onScreenRecordConsentDenied() {
+        val msg = "Screen recording permission canceled by user."
+        appendLog(LogLevel.INFO, msg)
+        _state.update { s ->
+            s.copy(
+                latestActionSummary = "Canceled",
+                pipeline = s.pipeline.copy(
+                    executionResult = msg,
+                    executionStatus = PipelineStageStatus.WARNING
+                )
+            )
+        }
+        speakReply("Screen recording cancel kar di gayi, sir.", autoFollowUp = false)
+    }
+
+    fun onScreenRecordSafetyBlocked() {
+        val msg = "Blocked: Banking/UPI app is active. Screen recording disabled for safety."
+        appendLog(LogLevel.SAFETY, msg)
+        _state.update { s ->
+            s.copy(
+                lastOverlayError = msg,
+                latestAssistantReply = msg,
+                latestActionSummary = "Blocked",
+                pipeline = s.pipeline.copy(
+                    executionResult = msg,
+                    executionStatus = PipelineStageStatus.ERROR
+                )
+            )
+        }
+        speakReply("Banking app par screen recording safety ke liye blocked hai.", autoFollowUp = false)
+    }
+
+    fun onScreenRecordStartError(message: String) {
+        appendLog(LogLevel.ERROR, "Screen recording start error: $message")
+        _state.update { s ->
+            s.copy(
+                lastOverlayError = message,
+                latestAssistantReply = message,
+                latestActionSummary = "Error",
+                pipeline = s.pipeline.copy(
+                    executionResult = message,
+                    executionStatus = PipelineStageStatus.ERROR
+                )
+            )
+        }
+        speakReply("Screen recording start nahi ho payi, sir.", autoFollowUp = false)
+    }
+
+    private fun handleScreenRecordCommand(rawTarget: String): ExecutionResult {
+        val target = rawTarget.trim().lowercase()
+        val isRec = ScreenRecordService.isRecording.value
+        val desiredStart = when (target) {
+            "stop", "off", "end" -> false
+            "toggle" -> !isRec
+            else -> true
+        }
+
+        if (!desiredStart) {
+            return if (!isRec) {
+                ExecutionResult.Success(
+                    message = "No active screen recording running.",
+                    spokenOverride = "Abhi koi screen recording nahi chal rahi hai, sir."
+                )
+            } else {
+                ScreenRecordService.requestStop(appContext)
+                ExecutionResult.Success(
+                    message = "Stopping and saving screen recording...",
+                    spokenOverride = "Screen recording band karke Gallery me save kar raha hoon, sir."
+                )
+            }
+        }
+
+        if (isRec) {
+            return ExecutionResult.Success(
+                message = "Screen recording is already running.",
+                spokenOverride = "Screen recording pehle se chal rahi hai, sir."
+            )
+        }
+
+        val fgPkg = MyControlAccessibilityService.foregroundPackage.value
+        if (SensitiveAppBlocklist.isBlockedPackage(fgPkg)) {
+            val label = SensitiveAppBlocklist.describeBlockedPackage(fgPkg)
+            return ExecutionResult.Blocked(
+                "Blocked for your safety: $label is on the Sensitive App Blocklist. Screen recording is disabled."
+            )
+        }
+
+        return try {
+            markSuppressNextAutoLock()
+            val consentIntent = Intent(appContext, ScreenRecordConsentActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+            }
+            appContext.startActivity(consentIntent)
+            ExecutionResult.Success(
+                message = "Requesting Android screen recording permission...",
+                spokenOverride = "Screen recording ke liye Start Now tap karein, sir."
+            )
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening permission dialog: allow 'Display pop-up windows while running in the background' in App Info."
+            )
+        } catch (e: Exception) {
+            ExecutionResult.Error(
+                "Failed to request screen recording: ${e.message ?: e.javaClass.simpleName}"
+            )
         }
     }
 
@@ -1724,7 +1951,32 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
+        if (action.action == ActionType.TAKE_SCREENSHOT) {
+            scope.launch {
+                val outcome = withTimeoutOrNull(4500L) {
+                    suspendCancellableCoroutine<ExecutionResult> { cont ->
+                        MyControlAccessibilityService.captureVoiceScreenshot { res ->
+                            if (cont.isActive) cont.resume(res)
+                        }
+                    }
+                } ?: ExecutionResult.Error(
+                    "Screenshot timed out. Ensure JarvisLite Accessibility Service is active."
+                )
+                handleExecutionOutcome(userCommand, action, outcome, allowVisionRetry = false)
+            }
+            return
+        }
+
         val outcome = actionExecutor.execute(action)
+        handleExecutionOutcome(userCommand, action, outcome, allowVisionRetry = allowVisionRetry)
+    }
+
+    private fun handleExecutionOutcome(
+        userCommand: String,
+        action: AssistantAction,
+        outcome: ExecutionResult,
+        allowVisionRetry: Boolean = false
+    ) {
         when (outcome) {
             is ExecutionResult.Success -> {
                 val spoken = outcome.spokenOverride?.takeIf { it.isNotBlank() } ?: action.spokenReply
@@ -1765,7 +2017,9 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply(spoken, autoFollowUp = shouldAutoContinue(action.action))
+                val isStopRec = action.action == ActionType.SCREEN_RECORD &&
+                    action.target.trim().equals("stop", ignoreCase = true)
+                speakReply(spoken, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
             }
 
             is ExecutionResult.Blocked -> {
@@ -1817,9 +2071,12 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
-    private fun shouldAutoContinue(actionType: ActionType): Boolean {
+    private fun shouldAutoContinue(actionType: ActionType, isStopScreenRecord: Boolean = false): Boolean {
         val current = _state.value
         if (!current.handsFreeMode) return false
+        if (actionType == ActionType.SCREEN_RECORD) {
+            return isStopScreenRecord
+        }
         return current.isOverlayRunning || actionType in setOf(
             ActionType.NONE,
             ActionType.TOGGLE_FLASHLIGHT,
@@ -1827,6 +2084,7 @@ class JarvisEngine private constructor(context: Context) {
             ActionType.MEDIA_CONTROL,
             ActionType.QUICK_NOTE,
             ActionType.DEVICE_STATUS,
+            ActionType.TAKE_SCREENSHOT,
             ActionType.SCREEN_ACTION
         )
     }
@@ -2117,9 +2375,14 @@ class JarvisEngine private constructor(context: Context) {
         abandonAudioFocus()
         releaseWakeLock()
         val torchOff = actionExecutor.turnFlashlightOffIfActive()
+        val recStopped = ScreenRecordService.isRecording.value
+        if (recStopped) {
+            ScreenRecordService.requestStop(appContext)
+        }
 
         val summary = buildString {
             append("EMERGENCY STOP triggered: canceled voice, Screen Cast, Auto-Listen, AI requests, TTS, pending actions")
+            if (recStopped) append(", stopped screen recording")
             if (torchOff) append(", and turned flashlight OFF")
             append(".")
         }
@@ -2549,7 +2812,9 @@ class JarvisEngine private constructor(context: Context) {
         if (bioStatus != current.biometricStatus) {
             _state.update { it.copy(biometricStatus = bioStatus) }
         }
-        if (suppressAutoLock || !current.appLockEnabled || lastBackgroundedAtMs == 0L) {
+        val shouldSuppress = suppressAutoLock || suppressNextAutoLockOnce
+        suppressNextAutoLockOnce = false
+        if (shouldSuppress || !current.appLockEnabled || lastBackgroundedAtMs == 0L) {
             return
         }
         val elapsed = System.currentTimeMillis() - lastBackgroundedAtMs

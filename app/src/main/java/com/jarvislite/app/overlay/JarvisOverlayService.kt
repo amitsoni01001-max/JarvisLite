@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import com.jarvislite.app.MainActivity
 import com.jarvislite.app.R
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
+import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.core.JarvisEngine
 import com.jarvislite.app.model.LogLevel
@@ -82,6 +83,7 @@ class JarvisOverlayService : Service() {
     private var orbView: JarvisMiniOrbView? = null
     private var hudToggleChip: TextView? = null
     private var cancelCmdChip: TextView? = null
+    private var stopRecChip: TextView? = null
     private var statusPill: TextView? = null
     private var hudPanel: LinearLayout? = null
     private var hudBadge: TextView? = null
@@ -90,6 +92,8 @@ class JarvisOverlayService : Service() {
     private var btnCast: TextView? = null
     private var btnAuto: TextView? = null
     private var btnCancelCmdHud: TextView? = null
+    private var btnShotHud: TextView? = null
+    private var btnRecHud: TextView? = null
     private var btnHeaderMute: TextView? = null
     private var confirmCard: LinearLayout? = null
     private var confirmTitle: TextView? = null
@@ -271,6 +275,7 @@ class JarvisOverlayService : Service() {
 
         val statusText = when {
             state.sensitiveAppActive -> "Paused for banking/UPI safety shield"
+            state.isScreenRecording -> "● REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)} · Say 'stop recording' anytime"
             state.isListening && state.isHearingSpeech -> "Hearing your voice..."
             state.isListening -> if (state.screenCastEnabled) "Vision listening... Speak now" else "Listening... Speak now"
             state.isProcessing -> if (state.screenCastEnabled) "Analyzing screen + command..." else "Thinking with Gemini..."
@@ -299,7 +304,7 @@ class JarvisOverlayService : Service() {
 
     private fun updateNotificationIfNeeded(state: AssistantUiState) {
         val hasPending = state.pendingConfirmation != null
-        val signature = "${state.sensitiveAppActive}|${state.isListening}|${state.isHearingSpeech}|${state.isProcessing}|${state.isSpeaking}|$hasPending|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
+        val signature = "${state.sensitiveAppActive}|${state.isScreenRecording}|${state.screenRecordingDurationSec}|${state.isListening}|${state.isHearingSpeech}|${state.isProcessing}|${state.isSpeaking}|$hasPending|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
         if (signature == lastNotificationSignature) return
         lastNotificationSignature = signature
         runCatching {
@@ -469,6 +474,27 @@ class JarvisOverlayService : Service() {
                 showTemporaryStatus("Command stopped — Ready", isError = false, autoHide = true)
             }
         }
+        val recStopChip = TextView(this).apply {
+            text = "■ REC 00:00"
+            gravity = Gravity.CENTER
+            textSize = 9.0f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFE4E6"))
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EE4A0A12"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#FF3B30"))
+            }
+            elevation = dp(5).toFloat()
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.toggleScreenRecording()
+            }
+        }
+        stopRecChip = recStopChip
         orbHolder.addView(orb, LinearLayout.LayoutParams(orbSize, orbSize))
         orbHolder.addView(
             hudChip,
@@ -479,6 +505,13 @@ class JarvisOverlayService : Service() {
         )
         orbHolder.addView(
             stopCmdChip,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(3) }
+        )
+        orbHolder.addView(
+            recStopChip,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -888,6 +921,33 @@ class JarvisOverlayService : Service() {
             ).apply { topMargin = dp(5) }
         )
 
+        // Capture Row: Screenshot (auto-collapses HUD first) | Screen Rec / Stop REC
+        val captureRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val shotBtn = makeHudButton("Screenshot", "#061E33", "#4CEEFF") {
+            if (hudExpanded) toggleHudExpanded()
+            mainHandler.removeCallbacks(hideStatusRunnable)
+            statusPill?.visibility = View.GONE
+            mainHandler.postDelayed({
+                engine.triggerVoiceScreenshot()
+            }, 260L)
+        }
+        val recBtn = makeHudButton("Screen Rec", "#1D0E26", "#C084FC") {
+            val starting = !engine.state.value.isScreenRecording
+            if (starting && hudExpanded) toggleHudExpanded()
+            engine.toggleScreenRecording()
+        }
+        captureRow.addView(shotBtn, weightParams(endMargin = 4))
+        captureRow.addView(recBtn, weightParams(endMargin = 0))
+        card.addView(
+            captureRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        )
+
         // Compact live orb color legend
         val legendTv = TextView(this).apply {
             text = "🟢 Listen  🟠 Think  🟣 Output  🔴 Stop"
@@ -930,6 +990,8 @@ class JarvisOverlayService : Service() {
         btnCast = castBtn
         btnAuto = autoBtn
         btnCancelCmdHud = cancelCmdBtn
+        btnShotHud = shotBtn
+        btnRecHud = recBtn
         btnHeaderMute = muteIconTv
         return card
     }
@@ -1134,6 +1196,13 @@ class JarvisOverlayService : Service() {
                 chipBorderHex = "#C084FC"
                 chipTextHex = "#E9D5FF"
             }
+            state.isScreenRecording && !hudExpanded -> {
+                val recTime = ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)
+                chipLabel = "REC $recTime"
+                chipBgHex = "#EE4A0A12"
+                chipBorderHex = "#FF3B30"
+                chipTextHex = "#FFE4E6"
+            }
             state.screenCastEnabled -> {
                 chipLabel = "CAST"
                 chipBgHex = "#EE041828"
@@ -1158,6 +1227,12 @@ class JarvisOverlayService : Service() {
         val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null
         cancelCmdChip?.visibility = if (commandBusy) View.VISIBLE else View.GONE
         btnCancelCmdHud?.visibility = if (commandBusy) View.VISIBLE else View.GONE
+        if (state.isScreenRecording) {
+            stopRecChip?.text = "■ REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
+            stopRecChip?.visibility = View.VISIBLE
+        } else {
+            stopRecChip?.visibility = View.GONE
+        }
 
         // Auto-dim inside JarvisLite's own UI so the orb never visually fights the Home screen.
         orbColumn?.alpha = if (engine.isUiVisible() && !hudExpanded) 0.45f else 1.0f
@@ -1183,6 +1258,7 @@ class JarvisOverlayService : Service() {
         if (hudExpanded) {
             val badgeLabel = when {
                 state.sensitiveAppActive -> "SHIELD"
+                state.isScreenRecording -> "● REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
                 state.isListening && state.isHearingSpeech -> "HEARING"
                 state.isListening -> "LISTEN"
                 state.isProcessing -> "THINK"
@@ -1193,7 +1269,7 @@ class JarvisOverlayService : Service() {
                 else -> "READY"
             }
             val badgeColor = when {
-                state.sensitiveAppActive || state.killSwitchBanner != null -> "#FCA5A5"
+                state.sensitiveAppActive || state.killSwitchBanner != null || state.isScreenRecording -> "#FCA5A5"
                 state.isListening && state.isHearingSpeech -> "#5CFFE0"
                 state.isListening -> "#10F088"
                 state.isProcessing -> "#FF9F1C"
@@ -1240,6 +1316,16 @@ class JarvisOverlayService : Service() {
             btnAuto?.background = makeRoundedBg(
                 if (state.handsFreeMode) "#063D34" else "#061526",
                 if (state.handsFreeMode) "#10F088" else "#155C7A",
+                10
+            )
+            btnRecHud?.text = if (state.isScreenRecording) {
+                "■ Stop REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
+            } else {
+                "Screen Rec"
+            }
+            btnRecHud?.background = makeRoundedBg(
+                if (state.isScreenRecording) "#4A0A12" else "#1D0E26",
+                if (state.isScreenRecording) "#FF3B30" else "#C084FC",
                 10
             )
             return

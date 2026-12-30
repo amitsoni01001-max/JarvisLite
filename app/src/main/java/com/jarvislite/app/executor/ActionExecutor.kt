@@ -40,6 +40,12 @@ class ActionExecutor(
     private val onClearNotes: () -> Unit = {},
     private val onToggleScreenCast: (String) -> ExecutionResult = {
         ExecutionResult.Error("Screen Cast controller unavailable.")
+    },
+    private val onTakeScreenshot: () -> ExecutionResult = {
+        ExecutionResult.Error("Screenshot controller unavailable.")
+    },
+    private val onScreenRecord: (String) -> ExecutionResult = {
+        ExecutionResult.Error("Screen recorder unavailable.")
     }
 ) {
 
@@ -88,6 +94,8 @@ class ActionExecutor(
             ActionType.OPEN_SETTINGS -> openSettings(action.target)
             ActionType.DEVICE_STATUS -> deviceStatus(action.target)
             ActionType.SCREEN_CAST -> onToggleScreenCast(action.target)
+            ActionType.TAKE_SCREENSHOT -> onTakeScreenshot()
+            ActionType.SCREEN_RECORD -> onScreenRecord(action.target)
             ActionType.SCREEN_ACTION -> MyControlAccessibilityService.performScreenAction(action.target)
             ActionType.NONE -> ExecutionResult.Success("Conversational reply only (no device action).")
         }

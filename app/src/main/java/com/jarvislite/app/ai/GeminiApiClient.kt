@@ -415,6 +415,8 @@ class GeminiApiClient {
             .put("open_settings")
             .put("device_status")
             .put("screen_cast")
+            .put("take_screenshot")
+            .put("screen_record")
             .put("screen_action")
             .put("none")
 
@@ -530,7 +532,7 @@ Confidence rule:
 - Set "confidence": "high" whenever the command is clear and unambiguous.
 - Set "confidence": "low" ONLY when the audio is muffled, noisy, cut off, or the intended action/target is uncertain.
 
-Supported actions (18 total) and exact target formats:
+Supported actions (20 total) and exact target formats:
 1. open_app -> English app name (e.g., "YouTube", "WhatsApp", "Camera", "Spotify")
 2. open_camera -> "photo", "selfie", or "video"
 3. play_youtube -> song/video search query (ONLY when user names a song/video to search; if user says "play first video" with Screen Cast active, use screen_action tap_id/tap_xy!)
@@ -547,8 +549,10 @@ Supported actions (18 total) and exact target formats:
 14. open_settings -> "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
 15. device_status -> "battery", "time", "date", or "system"
 16. screen_cast -> "on", "off", or "toggle"
-17. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
-18. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
+17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps)
+18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps)
+19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
+20. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
 
 Persona & Safety rules:
 - NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). Decline politely with action "none".

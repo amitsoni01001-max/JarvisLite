@@ -51,14 +51,19 @@ object SafetyPolicy {
         screenCastEnabled: Boolean = false,
         targetElementLabel: String? = null
     ): SafetyDecision {
-        // 1. Hard block: never inspect, screenshot, tap, or gesture inside sensitive financial apps.
-        if (action.action == ActionType.SCREEN_ACTION &&
+        // 1. Hard block: never inspect, screenshot, record, tap, or gesture inside sensitive financial apps.
+        val isStopScreenRecord = action.action == ActionType.SCREEN_RECORD &&
+            action.target.trim().equals("stop", ignoreCase = true)
+        val isCaptureOrControlAction = action.action == ActionType.SCREEN_ACTION ||
+            action.action == ActionType.TAKE_SCREENSHOT ||
+            (action.action == ActionType.SCREEN_RECORD && !isStopScreenRecord)
+        if (isCaptureOrControlAction &&
             SensitiveAppBlocklist.isBlockedPackage(foregroundPackage)
         ) {
             val label = SensitiveAppBlocklist.describeBlockedPackage(foregroundPackage)
             return SafetyDecision.HardBlock(
                 "Blocked for your safety: $label is on the Sensitive App Blocklist. " +
-                    "All screen reading, screenshots, and tap actions are disabled."
+                    "All screen reading, screenshots, screen recording, and tap actions are disabled."
             )
         }
 

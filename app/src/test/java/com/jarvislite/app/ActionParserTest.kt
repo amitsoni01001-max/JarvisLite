@@ -193,4 +193,21 @@ class ActionParserTest {
         ).getOrThrow()
         assertTrue(!normal.isSensitiveScreenTarget)
     }
+
+    @Test
+    fun parsesV91ScreenshotAndScreenRecordActions() {
+        assertEquals(ActionType.TAKE_SCREENSHOT, ActionType.fromWireName("take_screenshot"))
+        assertEquals(ActionType.SCREEN_RECORD, ActionType.fromWireName("screen_record"))
+
+        val shot = ActionParser.parseActionJson(
+            """{"action":"take_screenshot","target":"","spoken_reply":"Screenshot le raha hoon, sir."}"""
+        ).getOrThrow()
+        assertEquals(ActionType.TAKE_SCREENSHOT, shot.action)
+
+        val rec = ActionParser.parseActionJson(
+            """{"action":"screen_record","target":"start","spoken_reply":"Screen recording shuru kar raha hoon, sir."}"""
+        ).getOrThrow()
+        assertEquals(ActionType.SCREEN_RECORD, rec.action)
+        assertEquals("start", rec.target)
+    }
 }

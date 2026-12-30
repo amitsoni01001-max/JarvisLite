@@ -301,7 +301,7 @@ fun VoiceSecurityScreen(
                             color = StarkMarkGold
                         )
                         Text(
-                            text = "v9.0 · App Lock · Voice Lock · Noise Cancel · Patterns",
+                            text = "v9.1 · App Lock · Voice Lock · Noise Cancel · Patterns",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.5.sp,
                             color = StarkTextSecondary
@@ -980,7 +980,9 @@ private fun PatternsAndSpeedTabContent(
                 ActionType.ADJUST_VOLUME to "Volume",
                 ActionType.PLAY_YOUTUBE to "YouTube",
                 ActionType.SET_TIMER to "Timer",
-                ActionType.OPEN_SETTINGS to "Settings"
+                ActionType.OPEN_SETTINGS to "Settings",
+                ActionType.TAKE_SCREENSHOT to "Screenshot",
+                ActionType.SCREEN_RECORD to "Screen Rec"
             ).forEach { (act, lbl) ->
                 FilterChip(
                     selected = teachActionDraft == act,

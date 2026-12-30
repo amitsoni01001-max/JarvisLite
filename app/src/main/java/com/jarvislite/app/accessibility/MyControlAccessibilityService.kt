@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.jarvislite.app.capture.ScreenshotSaver
 import com.jarvislite.app.model.ExecutionResult
 import com.jarvislite.app.model.ScreenElementInfo
 import com.jarvislite.app.model.ScreenSnapshot
@@ -231,6 +232,149 @@ class MyControlAccessibilityService : AccessibilityService() {
             )
         } catch (_: Exception) {
             finishOnce(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
+        }
+    }
+
+    fun takeAndSaveScreenshot(onResult: (ExecutionResult) -> Unit) {
+        if (emergencyStopped.get()) {
+            onResult(ExecutionResult.Blocked("Emergency Stop / Kill Switch is active. Screenshot aborted."))
+            return
+        }
+        val trackedPkg = _foregroundPackage.value
+        if (SensitiveAppBlocklist.isBlockedPackage(trackedPkg)) {
+            val label = SensitiveAppBlocklist.describeBlockedPackage(trackedPkg)
+            onResult(ExecutionResult.Blocked("Blocked: $label is protected by the Sensitive App Blocklist."))
+            return
+        }
+
+        val peekRoot = getTargetAppRootNode()
+        if (peekRoot != null) {
+            try {
+                val rootPkg = peekRoot.packageName?.toString()
+                if (!rootPkg.isNullOrBlank() && rootPkg != packageName) {
+                    _foregroundPackage.value = rootPkg
+                    val blocked = SensitiveAppBlocklist.isBlockedPackage(rootPkg)
+                    _isSensitiveAppActive.value = blocked
+                    if (blocked) {
+                        val label = SensitiveAppBlocklist.describeBlockedPackage(rootPkg)
+                        lastCapturedElements = emptyList()
+                        onResult(ExecutionResult.Blocked("Blocked: $label is protected by the Sensitive App Blocklist."))
+                        return
+                    }
+                }
+            } finally {
+                recycleSafely(peekRoot)
+            }
+        }
+
+        val delivered = AtomicBoolean(false)
+        fun finishOnce(result: ExecutionResult) {
+            if (delivered.compareAndSet(false, true)) {
+                mainHandler.post { onResult(result) }
+            }
+        }
+
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                try {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        screenshotExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                var hwBitmap: Bitmap? = null
+                                var softBitmap: Bitmap? = null
+                                val hwBuffer = screenshot.hardwareBuffer
+                                val outcome: ExecutionResult = try {
+                                    hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                                    softBitmap = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                                    val bmp = softBitmap
+                                    if (bmp == null) {
+                                        ExecutionResult.Error("Could not decode screenshot bitmap.")
+                                    } else {
+                                        ScreenshotSaver.saveBitmapToGallery(applicationContext, bmp).fold(
+                                            onSuccess = { savedPath ->
+                                                ExecutionResult.Success(
+                                                    message = "Screenshot saved to $savedPath",
+                                                    spokenOverride = "Screenshot save ho gaya Gallery me, sir."
+                                                )
+                                            },
+                                            onFailure = { err ->
+                                                ExecutionResult.Error(
+                                                    "Failed to save screenshot: ${err.message ?: err.javaClass.simpleName}"
+                                                )
+                                            }
+                                        )
+                                    }
+                                } catch (e: Throwable) {
+                                    ExecutionResult.Error("Screenshot error: ${e.message ?: e.javaClass.simpleName}")
+                                } finally {
+                                    runCatching { hwBuffer.close() }
+                                    runCatching { softBitmap?.recycle() }
+                                    runCatching { hwBitmap?.recycle() }
+                                }
+                                finishOnce(outcome)
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                if (errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
+                                    finishOnce(
+                                        ExecutionResult.Blocked("Protected screen (FLAG_SECURE) cannot be captured.")
+                                    )
+                                } else {
+                                    mainHandler.post {
+                                        val ok = performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                                        finishOnce(
+                                            if (ok) {
+                                                ExecutionResult.Success(
+                                                    message = "System screenshot captured!",
+                                                    spokenOverride = "Screenshot le liya, sir."
+                                                )
+                                            } else {
+                                                ExecutionResult.Error(
+                                                    "Screenshot failed (code=$errorCode). Wait 1 second and try again."
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                } catch (e: Exception) {
+                    val ok = performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                    finishOnce(
+                        if (ok) {
+                            ExecutionResult.Success(
+                                message = "System screenshot captured!",
+                                spokenOverride = "Screenshot le liya, sir."
+                            )
+                        } else {
+                            ExecutionResult.Error("Screenshot failed: ${e.message ?: e.javaClass.simpleName}")
+                        }
+                    )
+                }
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                finishOnce(
+                    if (ok) {
+                        ExecutionResult.Success(
+                            message = "System screenshot captured!",
+                            spokenOverride = "Screenshot le liya, sir."
+                        )
+                    } else {
+                        ExecutionResult.Error("Android declined system screenshot.")
+                    }
+                )
+            }
+            else -> {
+                finishOnce(
+                    ExecutionResult.Error(
+                        "Voice screenshot requires Android 9+ with JarvisLite Accessibility Service enabled."
+                    )
+                )
+            }
         }
     }
 
@@ -785,6 +929,19 @@ class MyControlAccessibilityService : AccessibilityService() {
                     "Accessibility Service is not active. Enable 'JarvisLite Screen Control' in Android Settings."
                 )
             return service.executeScreenAction(target)
+        }
+
+        fun captureVoiceScreenshot(onResult: (ExecutionResult) -> Unit) {
+            val service = instance
+            if (service == null) {
+                onResult(
+                    ExecutionResult.Error(
+                        "Enable 'JarvisLite Screen Control' in Accessibility Settings first to take voice screenshots."
+                    )
+                )
+                return
+            }
+            service.takeAndSaveScreenshot(onResult)
         }
     }
 }

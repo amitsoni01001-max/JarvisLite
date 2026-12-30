@@ -26,7 +26,9 @@ object CommandPatternLearner {
         "kam" to "zyada",
         "mute" to "unmute",
         "back" to "home",
-        "left" to "right"
+        "left" to "right",
+        "start" to "stop",
+        "shuru" to "band"
     )
 
     private val FILLER_TOKENS = setOf(
@@ -53,7 +55,9 @@ object CommandPatternLearner {
         ActionType.MAKE_CALL,
         ActionType.SEND_WHATSAPP,
         ActionType.NAVIGATE_MAPS,
-        ActionType.SCREEN_CAST
+        ActionType.SCREEN_CAST,
+        ActionType.TAKE_SCREENSHOT,
+        ActionType.SCREEN_RECORD
     )
 
     private val VISION_KEYWORDS = listOf(
@@ -102,7 +106,8 @@ object CommandPatternLearner {
         val allowsBlankTarget = action.action in setOf(
             ActionType.OPEN_CAMERA,
             ActionType.DEVICE_STATUS,
-            ActionType.SCREEN_CAST
+            ActionType.SCREEN_CAST,
+            ActionType.TAKE_SCREENSHOT
         )
         if (!allowsBlankTarget && action.target.isBlank()) {
             return false
@@ -297,14 +302,17 @@ object CommandPatternLearner {
     fun needsScreenVision(command: String): Boolean {
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return false
+        val local = LocalCommandParser.parse(trimmed)
+        if (local != null && local.action in NON_SCREEN_ACTIONS) {
+            return false
+        }
         val lower = TimerParser.normalizeDevanagariText(trimmed).lowercase()
 
         if (VISION_KEYWORDS.any { lower.contains(it) }) {
             return true
         }
 
-        val local = LocalCommandParser.parse(trimmed) ?: return true
-        return local.action !in NON_SCREEN_ACTIONS
+        return local == null || local.action !in NON_SCREEN_ACTIONS
     }
 
     private fun levenshteinDistance(a: String, b: String): Int {

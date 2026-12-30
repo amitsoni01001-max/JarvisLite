@@ -175,4 +175,23 @@ class SafetyGuardrailsTest {
             ) is SafetyDecision.RequireConfirmation
         )
     }
+
+    @Test
+    fun hardBlocksScreenshotAndScreenRecordStartOnPaymentAppsButAllowsStop() {
+        val shot = AssistantAction(ActionType.TAKE_SCREENSHOT, "take_screenshot", "", "Taking screenshot.", "{}")
+        val recStart = AssistantAction(ActionType.SCREEN_RECORD, "screen_record", "start", "Starting recording.", "{}")
+        val recStop = AssistantAction(ActionType.SCREEN_RECORD, "screen_record", "stop", "Stopping recording.", "{}")
+
+        assertTrue(SafetyPolicy.evaluate(shot, "com.phonepe.app", false) is SafetyDecision.HardBlock)
+        assertTrue(SafetyPolicy.evaluate(shot, "com.google.android.apps.nbu.paisa.user", false) is SafetyDecision.HardBlock)
+        assertTrue(SafetyPolicy.evaluate(recStart, "com.sbi.lotusintouch", false) is SafetyDecision.HardBlock)
+        assertTrue(SafetyPolicy.evaluate(recStart, "com.phonepe.app", false) is SafetyDecision.HardBlock)
+
+        // Safe apps allow screenshot and recording start.
+        assertTrue(SafetyPolicy.evaluate(shot, "com.google.android.youtube", false) is SafetyDecision.Allow)
+        assertTrue(SafetyPolicy.evaluate(recStart, "com.google.android.youtube", false) is SafetyDecision.Allow)
+
+        // Stopping an active recording MUST always be allowed, even on a banking app.
+        assertTrue(SafetyPolicy.evaluate(recStop, "com.phonepe.app", false) is SafetyDecision.Allow)
+    }
 }

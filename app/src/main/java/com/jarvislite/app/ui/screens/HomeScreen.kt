@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilledIconButton
@@ -94,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.model.SpeechLocaleOption
@@ -134,6 +136,8 @@ fun HomeScreen(
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
     onToggleScreenCast: () -> Unit,
+    onTakeScreenshot: () -> Unit,
+    onToggleScreenRecord: () -> Unit,
     onToggleTheme: () -> Unit,
     onMicBadgeClick: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -259,6 +263,21 @@ fun HomeScreen(
                         color = StarkTextPrimary,
                         maxLines = 1
                     )
+                    if (uiState.isScreenRecording) {
+                        Surface(
+                            color = PhaseRed.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(0.8.dp, PhaseRed.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = "● REC ${ScreenCaptureUtils.formatDuration(uiState.screenRecordingDurationSec)}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFE4E6),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (activeRulesCount > 0) {
                         Surface(
                             color = StarkMarkGold.copy(alpha = 0.16f),
@@ -365,6 +384,41 @@ fun HomeScreen(
                             )
                             Text(
                                 text = "Cancel Command",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFFFE4E6)
+                            )
+                        }
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiState.isScreenRecording,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
+                        color = Color(0xEE4A0A12),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, PhaseRed),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .clickable { onToggleScreenRecord() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StopCircle,
+                                contentDescription = "Stop Recording",
+                                tint = Color(0xFFFFE4E6),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "■ Stop Recording (${ScreenCaptureUtils.formatDuration(uiState.screenRecordingDurationSec)})",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFFFE4E6)
@@ -481,6 +535,8 @@ fun HomeScreen(
                 },
                 onToggleOverlay = onToggleOverlay,
                 onToggleScreenCast = onToggleScreenCast,
+                onTakeScreenshot = onTakeScreenshot,
+                onToggleScreenRecord = onToggleScreenRecord,
                 onToggleHandsFree = onToggleHandsFree,
                 onToggleMute = onToggleMute,
                 onMicBadgeClick = onMicBadgeClick,
@@ -516,6 +572,8 @@ private fun ControlCenterSheet(
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
     onToggleScreenCast: () -> Unit,
+    onTakeScreenshot: () -> Unit,
+    onToggleScreenRecord: () -> Unit,
     onToggleHandsFree: (Boolean) -> Unit,
     onToggleMute: () -> Unit,
     onMicBadgeClick: () -> Unit,
@@ -699,6 +757,23 @@ private fun ControlCenterSheet(
                         onClick = {
                             onRunQuickCommand("screen par kya dikh raha hai")
                             onMinimize()
+                        }
+                    )
+                    MinimalPillButton(
+                        label = "Screenshot",
+                        icon = Icons.Rounded.CameraAlt,
+                        onClick = {
+                            onMinimize()
+                            onTakeScreenshot()
+                        }
+                    )
+                    MinimalPillButton(
+                        label = if (uiState.isScreenRecording) "Stop REC" else "Screen Rec",
+                        icon = if (uiState.isScreenRecording) Icons.Rounded.StopCircle else Icons.Rounded.Videocam,
+                        active = uiState.isScreenRecording,
+                        onClick = {
+                            onMinimize()
+                            onToggleScreenRecord()
                         }
                     )
                     if (uiState.latestAssistantReply.isNotBlank()) {
@@ -926,6 +1001,17 @@ private fun ControlCenterSheet(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    QuickActionChip("Screenshot", Icons.Rounded.CameraAlt) {
+                                        onMinimize()
+                                        onTakeScreenshot()
+                                    }
+                                    QuickActionChip(
+                                        if (uiState.isScreenRecording) "Stop REC" else "Screen Rec",
+                                        Icons.Rounded.Videocam
+                                    ) {
+                                        onMinimize()
+                                        onToggleScreenRecord()
+                                    }
                                     QuickActionChip("Selfie", Icons.Rounded.CameraAlt) { onRunQuickCommand("selfie lo") }
                                     QuickActionChip("Torch", Icons.Rounded.FlashlightOn) { onRunQuickCommand("torch toggle") }
                                     QuickActionChip("Next Song", Icons.Rounded.SkipNext) { onRunQuickCommand("next song") }

@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.0",
+                        text = "User Guide · v9.1",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -133,6 +133,19 @@ fun UserGuideScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            GuideCard(
+                title = if (isHinglish) {
+                    "New in v9.1: Voice Screenshot & Screen Recording"
+                } else {
+                    "New in v9.1: Voice Screenshot & Screen Recording"
+                },
+                subtitle = if (isHinglish) {
+                    "• Voice Screenshot (Zero-Popup): Bolein 'Screenshot lo', 'Take a screenshot' ya 'स्क्रीनशॉट लो' — seedha Gallery ke Pictures/JarvisLite folder me save ho jayega! (Accessibility Service ON honi chahiye.)\n• Voice Screen Recording: Bolein 'Screen recording start karo' — Android permission popup par 'Start Now' tap karein. HD MP4 video Movies/JarvisLite me save hoti hai.\n• Band karke save karna: Video recording ke dauran mic free rehta hai — bolein 'Screen recording band karo' ya 'Stop recording', ya Home/Orb/Notification par 'Stop REC' dabayein.\n• Safety Shield: PhonePe, GPay, Paytm, BHIM ya kisi banking app par screenshot aur recording start hard-blocked hai; recording chalte waqt banking app khulne par recording apne aap band ho jati hai."
+                } else {
+                    "• Voice Screenshot (Zero-Popup): Say 'Take a screenshot' or 'Screenshot lo' to save a full-resolution PNG directly to Pictures/JarvisLite in Gallery (requires Accessibility Service).\n• Voice Screen Recording: Say 'Start screen recording' (tap 'Start Now' on Android's system dialog). Records video-only HD MP4 to Movies/JarvisLite so your mic stays free.\n• Stop & Save: Say 'Stop recording' or tap 'Stop REC' on Home, Floating Orb, or Notification.\n• Safety Shield: Hard-blocked inside PhonePe, GPay, Paytm, BHIM, and banking apps; active recordings auto-stop immediately if a blocked banking app opens."
+                }
+            ) {}
+
             GuideCard(
                 title = "0. Security, Voice Lock, Noise Cancel & Turbo Speed (v9.0)",
                 subtitle = if (isHinglish) {
@@ -246,6 +259,15 @@ fun UserGuideScreen(
                     "Tap any example chip to jump to Home and execute it immediately."
                 }
             ) {
+                CommandGroup(
+                    heading = "New in v9.1 (Screenshot & Screen Recording)",
+                    commands = listOf(
+                        "screenshot lo",
+                        "screen recording start karo",
+                        "screen recording band karo"
+                    ),
+                    onTryCommand = onTryCommand
+                )
                 CommandGroup(
                     heading = "New in v6.0 (Live Screen Cast · Vision)",
                     commands = listOf(

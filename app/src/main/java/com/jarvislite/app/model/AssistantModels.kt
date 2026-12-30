@@ -20,6 +20,8 @@ enum class ActionType(val wireName: String) {
     OPEN_SETTINGS("open_settings"),
     DEVICE_STATUS("device_status"),
     SCREEN_CAST("screen_cast"),
+    TAKE_SCREENSHOT("take_screenshot"),
+    SCREEN_RECORD("screen_record"),
     SCREEN_ACTION("screen_action"),
     NONE("none");
 

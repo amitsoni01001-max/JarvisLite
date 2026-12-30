@@ -42,6 +42,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setScreenCastEnabled(enabled: Boolean): Boolean = engine.setScreenCastEnabled(enabled)
 
+    fun triggerVoiceScreenshot() = engine.triggerVoiceScreenshot()
+
+    fun toggleScreenRecording() = engine.toggleScreenRecording()
+
     fun replayLatestReply() = engine.replayLatestReply()
 
     fun toggleVoiceListening() = engine.toggleVoiceListening()

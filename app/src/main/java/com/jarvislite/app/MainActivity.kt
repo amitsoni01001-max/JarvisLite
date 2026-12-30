@@ -380,6 +380,11 @@ class MainActivity : ComponentActivity() {
                                 onLockNow = { assistantViewModel.lockAppNow() },
                                 onToggleOverlay = requestOverlayToggle,
                                 onToggleScreenCast = toggleScreenCast,
+                                onTakeScreenshot = { assistantViewModel.triggerVoiceScreenshot() },
+                                onToggleScreenRecord = {
+                                    suppressNextAutoLock = true
+                                    assistantViewModel.toggleScreenRecording()
+                                },
                                 onToggleTheme = { assistantViewModel.toggleStarkHudTheme(!uiState.starkHudTheme) },
                                 onMicBadgeClick = {
                                     suppressNextAutoLock = true

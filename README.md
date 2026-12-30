@@ -1,6 +1,14 @@
-# JarvisLite v9.0 — Voice Lock, Fingerprint/Passcode App Lock, Noise Cancel, Patterns & Turbo Speed
+# JarvisLite v9.1 — Voice Screenshot & Screen Recording, Voice Lock, App Lock & Turbo Speed
 
 Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` + hardware `NoiseSuppressor`/`AcousticEchoCanceler` + DSP high-pass/FFT spectral subtraction -> on-device Voice Lock -> Gemini multimodal WAV audio + live Screen Cast vision).
+
+## What's New in v9.1
+- **Voice Screenshot (Zero-Popup via Accessibility)**:
+  - Say `"screenshot lo"`, `"take a screenshot"`, or `"स्क्रीनशॉट लो"` (or tap **Screenshot** in Controls / Floating HUD). Captures full-resolution PNG directly to **`Pictures/JarvisLite`** in Gallery (API 30+; system screenshot fallback on API 28–29).
+- **Voice Screen Recording (Android 14 Compliant + Auto-Stop Shield)**:
+  - Say `"screen recording start karo"` / `"start screen recording"` to begin HD video-only MP4 recording saved to **`Movies/JarvisLite`** (keeps mic free so you can say `"screen recording band karo"` / `"stop recording"` anytime!).
+  - Dedicated `ScreenRecordService` (`foregroundServiceType="mediaProjection"`) + transparent `ScreenRecordConsentActivity` + live **`● REC MM:SS`** badge on Home Dynamic Island, Floating Orb, HUD, and Notification.
+  - **Banking/UPI Auto-Stop Shield**: Immediately stops & protects recording if PhonePe, GPay, Paytm, BHIM, or any blocked banking app opens. Hard-blocks screenshots and recording starts inside sensitive apps.
 
 ## What's New in v9.0
 - **Fingerprint & Multi-User Passcode App Lock**:
@@ -15,7 +23,7 @@ Personal voice-controlled Native Android AI Assistant built with **Kotlin** and 
 - **Personal Command Pattern Learning**:
   - Automatically learns repeated Hindi/Hinglish/English phrasing habits and recalls them in **<10 ms on-device** (still routed through `SafetyPolicy`). Includes Pin/Delete/Clear + manual **"+ Teach Pattern"**.
 - **Turbo Speed Mode**:
-  - Faster 32ms VAD chunk loop, 160ms calibration, 580ms end-of-speech cutoff, smart Screen Cast vision skipping on non-screen commands, downscaled 480px/Q55 screenshots, `maxOutputTokens = 220`, OkHttp keep-alive pooling, and persona-safe `<20 ms` fast-path even when non-conflicting Custom Instructions are ON.
+  - Faster 32ms VAD chunk loop, 160ms calibration, 580ms end-of-speech cutoff, smart Screen Cast vision skipping on non-screen commands, downscaled 480px/Q55 screenshots, `maxOutputTokens = 1024` (prevents truncation on Gemini thinking models), OkHttp keep-alive pooling, and persona-safe `<20 ms` fast-path even when non-conflicting Custom Instructions are ON.
 - **1-Tap Single-Command Cancel (`✕ Cancel Command` / Floating `✕ STOP`)**:
   - Stops ONLY the currently running, listening, thinking, or speaking command (leaving Screen Cast, Auto-Listen, Floating Orb & Flashlight active). Available on Home Screen, Control Center, Floating Orb chip, expanded HUD, and notification (`Cancel Cmd`).
 
@@ -32,11 +40,11 @@ Personal voice-controlled Native Android AI Assistant built with **Kotlin** and 
 - **Gemini-Style Custom Instructions ("Saved Rules")**:
   - Dedicated **`Custom Instructions`** screen (`Controls → Custom Instructions` or `Settings → Custom Instructions`) to add, edit, toggle, delete, and persist personal rules inside `EncryptedSharedPreferences`. Rules actively guide Gemini on every voice, text, and Screen Cast command while preserving safety guardrails.
 
-## Live Screen Cast (Gemini Vision + Full Screen Control, 18 Actions)
-- Uses Android Accessibility `canTakeScreenshot="true"` (API 30+, downscaled JPEG) + normalized `0..1000` interactive UI element map sent multimodally to Gemini — **no disruptive MediaProjection "Start recording?" popup**.
+## Live Screen Cast & Capture (Gemini Vision + Full Screen Control, 20 Actions)
+- Uses Android Accessibility `canTakeScreenshot="true"` (API 30+, downscaled JPEG) + normalized `0..1000` interactive UI element map sent multimodally to Gemini — **no disruptive MediaProjection "Start recording?" popup** for Screen Cast vision or API 30+ screenshots.
 - Supports **direct on-screen actions**: `tap_id`, `tap_xy`, `long_press_xy`, `click_text` (with gesture fallback), `type_text` / `type_into` (with optional `|enter`), `scroll_down/up`, `swipe_left/right`, `go_back`, `go_home`, `open_recents`, `open_notifications`, and `open_quick_settings`.
-- Auto-collapses the Floating HUD right before `Speak` / `Scan` so Jarvis never blocks its own screenshot.
-- **18 Total Actions**: `screen_cast`, `open_camera`, `media_control`, `navigate_maps`, `quick_note`, `device_status`, `open_app`, `play_youtube`, `set_timer`, `set_alarm`, `adjust_volume`, `toggle_flashlight`, `search_web`, `make_call`, `send_whatsapp`, `open_settings`, `screen_action`, and `none`.
+- Auto-collapses the Floating HUD right before `Speak` / `Scan` / `Screenshot` so Jarvis never blocks its own capture.
+- **20 Total Actions**: `screen_cast`, `take_screenshot`, `screen_record`, `open_camera`, `media_control`, `navigate_maps`, `quick_note`, `device_status`, `open_app`, `play_youtube`, `set_timer`, `set_alarm`, `adjust_volume`, `toggle_flashlight`, `search_web`, `make_call`, `send_whatsapp`, `open_settings`, `screen_action`, and `none`.
 
 ## Build APK via GitHub Actions
 Push to `main` (or trigger `workflow_dispatch`): [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) runs unit tests + `./gradlew assembleDebug` on Temurin JDK 17 and uploads **`JarvisLite-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).

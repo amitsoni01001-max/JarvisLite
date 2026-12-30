@@ -112,4 +112,41 @@ class LocalCommandParserTest {
         assertNull(LocalCommandParser.parse("ye photo kholo"))
         assertNull(LocalCommandParser.parse("play game"))
     }
+
+    @Test
+    fun parsesV91ScreenshotAndScreenRecordingCommands() {
+        assertEquals(ActionType.TAKE_SCREENSHOT, LocalCommandParser.parse("screenshot lo")?.action)
+        assertEquals(ActionType.TAKE_SCREENSHOT, LocalCommandParser.parse("take a screenshot")?.action)
+        assertEquals(ActionType.TAKE_SCREENSHOT, LocalCommandParser.parse("स्क्रीनशॉट लो")?.action)
+        assertEquals(ActionType.TAKE_SCREENSHOT, LocalCommandParser.parse("capture screen")?.action)
+
+        val startHi = LocalCommandParser.parse("screen recording start karo")
+        assertEquals(ActionType.SCREEN_RECORD, startHi?.action)
+        assertEquals("start", startHi?.target)
+
+        val startEn = LocalCommandParser.parse("start screen recording")
+        assertEquals(ActionType.SCREEN_RECORD, startEn?.action)
+        assertEquals("start", startEn?.target)
+
+        val startDeva = LocalCommandParser.parse("स्क्रीन रिकॉर्डिंग शुरू करो")
+        assertEquals(ActionType.SCREEN_RECORD, startDeva?.action)
+        assertEquals("start", startDeva?.target)
+
+        val stopHi = LocalCommandParser.parse("screen recording band karo")
+        assertEquals(ActionType.SCREEN_RECORD, stopHi?.action)
+        assertEquals("stop", stopHi?.target)
+
+        val stopShort = LocalCommandParser.parse("stop recording")
+        assertEquals(ActionType.SCREEN_RECORD, stopShort?.action)
+        assertEquals("stop", stopShort?.target)
+
+        val stopDeva = LocalCommandParser.parse("रिकॉर्डिंग बंद करो")
+        assertEquals(ActionType.SCREEN_RECORD, stopDeva?.action)
+        assertEquals("stop", stopDeva?.target)
+
+        // Negative guards: gallery/delete queries must not trigger capture; "video record karo" stays camera.
+        assertNull(LocalCommandParser.parse("screenshot gallery dikhao"))
+        assertNull(LocalCommandParser.parse("screenshot delete karo"))
+        assertEquals(ActionType.OPEN_CAMERA, LocalCommandParser.parse("video record karo")?.action)
+    }
 }

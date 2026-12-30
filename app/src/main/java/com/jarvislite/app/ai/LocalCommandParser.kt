@@ -39,6 +39,9 @@ object LocalCommandParser {
         // 3b. Live Screen Cast toggle
         parseScreenCast(lower)?.let { return it }
 
+        // 3c. Voice Screenshot & Screen Recording
+        parseScreenCapture(lower)?.let { return it }
+
         // 4. Quick Voice Notes Vault
         parseQuickNote(input, lower)?.let { return it }
 
@@ -273,6 +276,84 @@ object LocalCommandParser {
             isOn -> buildAction(ActionType.SCREEN_CAST, "on", "Live Screen Cast chalu kar raha hoon, sir.")
             else -> buildAction(ActionType.SCREEN_CAST, "toggle", "Live Screen Cast toggle kar raha hoon, sir.")
         }
+    }
+
+    private fun parseScreenCapture(lower: String): AssistantAction? {
+        if (containsAny(lower, "gallery", "dikhao", "show", "delete", "hatado", "hatao", "share", "bhejo", "send")) {
+            return null
+        }
+
+        val mentionsScreenRec = containsAny(
+            lower,
+            "screen record",
+            "screen recording",
+            "screenrecorder",
+            "screen recorder",
+            "record screen",
+            "record my screen",
+            "record the screen",
+            "स्क्रीन रिकॉर्ड",
+            "स्क्रीन रिकॉर्डिंग",
+            "स्क्रीन की रिकॉर्डिंग"
+        )
+        val isGenericStopRec = containsAny(
+            lower,
+            "stop recording",
+            "stop screen recording",
+            "recording stop",
+            "recording band",
+            "recording roko",
+            "end recording",
+            "save recording",
+            "रिकॉर्डिंग बंद",
+            "रिकॉर्डिंग रोको",
+            "रिकॉर्डिंग स्टॉप"
+        )
+        if (isGenericStopRec) {
+            return buildAction(
+                ActionType.SCREEN_RECORD,
+                "stop",
+                "Screen recording band karke save kar raha hoon, sir."
+            )
+        }
+        if (mentionsScreenRec) {
+            val isStop = containsAny(
+                lower,
+                "stop", "off", "band", "roko", "end", "close", "finish", "save",
+                "बंद", "रोको", "ऑफ", "खत्म"
+            )
+            return when {
+                isStop -> buildAction(
+                    ActionType.SCREEN_RECORD,
+                    "stop",
+                    "Screen recording band karke save kar raha hoon, sir."
+                )
+                lower.contains("toggle") -> buildAction(
+                    ActionType.SCREEN_RECORD,
+                    "toggle",
+                    "Screen recording toggle kar raha hoon, sir."
+                )
+                else -> buildAction(
+                    ActionType.SCREEN_RECORD,
+                    "start",
+                    "Screen recording shuru kar raha hoon, sir."
+                )
+            }
+        }
+
+        val mentionsScreenshot = containsAny(
+            lower,
+            "screenshot",
+            "screen shot",
+            "screen capture",
+            "capture screen",
+            "स्क्रीनशॉट",
+            "स्क्रीन शॉट"
+        )
+        if (mentionsScreenshot && !containsAny(lower, "open ", "kholo", "खोलो")) {
+            return buildAction(ActionType.TAKE_SCREENSHOT, "", "Screenshot le raha hoon, sir.")
+        }
+        return null
     }
 
     private fun parseScreenAction(raw: String, lower: String): AssistantAction? {

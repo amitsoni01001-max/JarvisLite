@@ -110,4 +110,24 @@ class CommandPatternLearnerTest {
             CustomInstructionFormatter.ruleMayAffectCommand(appOverride, true, "play Arijit song", ytSong)
         )
     }
+
+    @Test
+    fun skipsScreenVisionAndRespectsPolarityForCaptureCommands() {
+        assertFalse(CommandPatternLearner.needsScreenVision("screenshot lo"))
+        assertFalse(CommandPatternLearner.needsScreenVision("screen recording start karo"))
+        assertFalse(CommandPatternLearner.needsScreenVision("screen recording band karo"))
+        assertFalse(CommandPatternLearner.needsScreenVision("screen cast on karo"))
+
+        val recStart = AssistantAction(ActionType.SCREEN_RECORD, "screen_record", "start", "Starting.", "{}")
+        var patterns = emptyList<LearnedCommandPattern>()
+        patterns = CommandPatternLearner.recordExecution(patterns, "screen recording start karo", recStart, nowMs = 1L)
+        patterns = CommandPatternLearner.recordExecution(patterns, "screen recording start karo", recStart, nowMs = 2L)
+        assertNotNull(CommandPatternLearner.findBestMatch("screen recording start karo", patterns, requireEstablished = true))
+        assertNull(CommandPatternLearner.findBestMatch("screen recording stop karo", patterns, requireEstablished = true))
+        assertNull(CommandPatternLearner.findBestMatch("screen recording band karo", patterns, requireEstablished = true))
+
+        val shot = AssistantAction(ActionType.TAKE_SCREENSHOT, "take_screenshot", "", "Taking.", "{}")
+        val withShot = CommandPatternLearner.recordExecution(patterns, "screenshot lo", shot, nowMs = 3L)
+        assertEquals(2, withShot.size)
+    }
 }
