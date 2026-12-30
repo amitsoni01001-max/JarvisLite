@@ -76,6 +76,7 @@ import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AppLockTimeout
 import com.jarvislite.app.model.NoiseCancellationLevel
+import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceLockSensitivity
 import com.jarvislite.app.security.AppLockManager
 import com.jarvislite.app.security.BiometricHardwareStatus
@@ -124,6 +125,8 @@ fun VoiceSecurityScreen(
     onDeleteVoiceProfile: (String) -> Unit,
     onSetNoiseCancellationLevel: (NoiseCancellationLevel) -> Unit,
     onSetWakeWordAutoListenOnly: (Boolean) -> Unit,
+    onSetWakeWordAlwaysOn: (Boolean) -> Unit,
+    onSetSpeechPauseMode: (SpeechPauseMode) -> Unit,
     onRequestMicPermission: () -> Unit,
     // Patterns & Speed
     onSetPatternLearningEnabled: (Boolean) -> Unit,
@@ -474,6 +477,8 @@ fun VoiceSecurityScreen(
                             onDeleteVoiceProfile = onDeleteVoiceProfile,
                             onSetNoiseCancellationLevel = onSetNoiseCancellationLevel,
                             onSetWakeWordAutoListenOnly = onSetWakeWordAutoListenOnly,
+                            onSetWakeWordAlwaysOn = onSetWakeWordAlwaysOn,
+                            onSetSpeechPauseMode = onSetSpeechPauseMode,
                             onRequestMicPermission = onRequestMicPermission
                         )
 
@@ -699,6 +704,8 @@ private fun VoiceLockTabContent(
     onDeleteVoiceProfile: (String) -> Unit,
     onSetNoiseCancellationLevel: (NoiseCancellationLevel) -> Unit,
     onSetWakeWordAutoListenOnly: (Boolean) -> Unit,
+    onSetWakeWordAlwaysOn: (Boolean) -> Unit,
+    onSetSpeechPauseMode: (SpeechPauseMode) -> Unit,
     onRequestMicPermission: () -> Unit
 ) {
     // 1. Voice Lock Master + Sensitivity
@@ -902,6 +909,33 @@ private fun VoiceLockTabContent(
             }
             Switch(checked = uiState.wakeWordAutoListenOnly, onCheckedChange = onSetWakeWordAutoListenOnly)
         }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("\"Hey Jarvis\" Always-Ready Wake Word", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
+                Text(
+                    "ON hone par 'Jarvis' / 'Hey Jarvis' bolte hi listening chalu ho jayegi (Voice Lock active hone par PCM verify karega).",
+                    fontSize = 11.sp,
+                    color = StarkTextSecondary
+                )
+            }
+            Switch(checked = uiState.wakeWordAlwaysOn, onCheckedChange = onSetWakeWordAlwaysOn)
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Text("Speech Pause Patience (Long Commands)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SpeechPauseMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = uiState.speechPauseMode == mode,
+                    onClick = { onSetSpeechPauseMode(mode) },
+                    label = { Text(mode.label, fontSize = 11.sp) }
+                )
+            }
+        }
     }
 }
 
@@ -933,7 +967,7 @@ private fun PatternsAndSpeedTabContent(
                 Column {
                     Text("Turbo Speed Mode", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
                     Text(
-                        "Fast 580ms silence cutoff, smart Screen Cast skip, keep-alive HTTP & instant pattern recall.",
+                        "Fast smart Screen Cast skip, keep-alive HTTP & instant pattern recall.",
                         fontSize = 11.sp,
                         color = StarkTextSecondary
                     )

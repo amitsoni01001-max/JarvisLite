@@ -614,7 +614,7 @@ class ActionExecutor(
                 onClearNotes()
                 ExecutionResult.Success(
                     message = "All saved notes cleared.",
-                    spokenOverride = "Saare notes clear kar diye, sir."
+                    spokenOverride = "Notes cleared."
                 )
             }
             lower.isEmpty() || lower in setOf("read", "list", "show") -> {
@@ -622,14 +622,14 @@ class ActionExecutor(
                 if (notes.isEmpty()) {
                     ExecutionResult.Success(
                         message = "No saved notes yet.",
-                        spokenOverride = "Abhi koi note save nahi hai, sir."
+                        spokenOverride = "No saved notes."
                     )
                 } else {
                     val recent = notes.takeLast(4)
                     val joined = recent.mapIndexed { idx, text -> "${idx + 1}. $text" }.joinToString(" | ")
                     ExecutionResult.Success(
                         message = "Notes (${notes.size}): $joined",
-                        spokenOverride = "Aapke ${notes.size} notes hain sir. Latest: ${recent.joinToString(", ")}."
+                        spokenOverride = "${notes.size} notes saved."
                     )
                 }
             }
@@ -645,7 +645,7 @@ class ActionExecutor(
                 val updated = onAddNote(noteText)
                 ExecutionResult.Success(
                     message = "Saved note #${updated.size}: $noteText",
-                    spokenOverride = "Note save kar liya sir: $noteText"
+                    spokenOverride = "Note saved."
                 )
             }
         }
@@ -664,7 +664,7 @@ class ActionExecutor(
             target.contains("date") -> {
                 ExecutionResult.Success(
                     message = "Date: $dateText",
-                    spokenOverride = "Aaj $dateText hai, sir."
+                    spokenOverride = "$dateText."
                 )
             }
             target.contains("system") || target.contains("status") || target.contains("report") -> {
@@ -672,28 +672,28 @@ class ActionExecutor(
                 val chargeNote = if (charging) " (charging)" else ""
                 ExecutionResult.Success(
                     message = "MK-85 Systems Online | Battery: $pctLabel$chargeNote | $timeText | $dateText | Notes: $notesCount",
-                    spokenOverride = "All systems online, sir. Battery $pctLabel${if (charging) " charging" else ""}, time $timeText, and $notesCount saved notes."
+                    spokenOverride = "Online. Battery $pctLabel, $timeText."
                 )
             }
             target.contains("battery") -> {
                 val chargeNote = if (charging) " (charging)" else ""
                 val spoken = if (batteryPct in 0..100) {
-                    "Battery abhi $batteryPct percent hai${if (charging) " aur charge ho rahi hai" else ""}, sir."
+                    "Battery $pctLabel${if (charging) " charging" else ""}."
                 } else {
-                    "Battery percentage read nahi ho paya, sir."
+                    "Battery unavailable."
                 }
                 ExecutionResult.Success("Battery: $pctLabel$chargeNote", spokenOverride = spoken)
             }
             target.contains("time") -> {
                 ExecutionResult.Success(
                     message = "Current time: $timeText",
-                    spokenOverride = "Abhi $timeText hue hain, sir."
+                    spokenOverride = "$timeText."
                 )
             }
             else -> {
                 ExecutionResult.Success(
                     message = "Battery: $pctLabel | Time: $timeText | $dateText",
-                    spokenOverride = "Battery $pctLabel hai aur time $timeText hai, sir."
+                    spokenOverride = "Battery $pctLabel, $timeText."
                 )
             }
         }

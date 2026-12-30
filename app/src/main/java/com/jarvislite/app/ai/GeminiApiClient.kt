@@ -48,8 +48,8 @@ class GeminiApiClient {
         .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(24, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     fun cancelAll() {
@@ -123,8 +123,8 @@ class GeminiApiClient {
         val cleanModel = sanitizeModelName(model)
         val base64Audio = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val prompt = buildString {
-            append("Listen carefully to ONLY this NEW attached audio command.\n")
-            append("Handle Indian-accented Hindi, Hinglish, and English clearly, including short 1-2 word commands like 'torch on', 'back', 'scroll down', 'YouTube kholo'.\n")
+            append("Listen carefully to ONLY this NEW attached audio command (may be a long multi-step Hindi, Hinglish, or English sentence).\n")
+            append("Strip any leading wake word like 'Jarvis' / 'Hey Jarvis' / 'जार्विस' when choosing action(s).\n")
             append("User preferred speech locale: $localeTag\n")
             if (!foregroundPackage.isNullOrBlank()) {
                 append("Active foreground app package: $foregroundPackage\n")
@@ -134,9 +134,9 @@ class GeminiApiClient {
                 append("\n")
             }
             append("1. FIRST transcribe ONLY what is clearly spoken in this audio verbatim into 'transcript'. Do NOT reuse or guess previous commands.\n")
-            append("2. Select the EXACT matching 'action' and English/Latin 'target' strictly based on 'transcript'. If LIVE SCREEN CAST is attached, use it to tap/type/describe what is on screen.\n")
-            append("3. Write a very short sharp J.A.R.V.I.S-style 'spoken_reply' matching the user's language (and any Custom Instructions).\n")
-            append("4. NEVER guess or invent an action when the audio is noisy, ambiguous, muffled, or cut off: set 'confidence' to \"low\" (or action \"none\" if unintelligible) so the app asks confirmation instead of executing the wrong command.\n")
+            append("2. Select the EXACT matching 'action' and English/Latin 'target'. If the user asks for 2 or more tasks in one sentence, emit an ordered 'steps' array (max 6) in logical execution order (e.g., '<B> se pehle <A>' puts A first; open app before tapping/typing inside it with delay_ms=2000). Set top-level action/target to step 1.\n")
+            append("3. Write an ULTRA-SHORT 'spoken_reply': 2-5 words max for device actions (e.g., 'Torch ON.', 'YouTube open.', 'Done (2/2): Torch ON, Vol 50%.'). Never repeat the user's command back.\n")
+            append("4. NEVER guess or invent an action when the audio is noisy, ambiguous, muffled, or cut off: set 'confidence' to \"low\" (or action \"none\" if unintelligible) so the app asks confirmation.\n")
             append("5. Set 'sensitive_target' to true ONLY if tapping/typing involves payment, buy/order/checkout, delete/uninstall, password/OTP, send message, or logout.\n")
             append("6. If the audio contains only silence, fan/background noise, or no clear human speech, return {\"transcript\":\"\",\"confidence\":\"high\",\"action\":\"none\",\"target\":\"\",\"sensitive_target\":false,\"spoken_reply\":\"\"}.")
         }
@@ -424,6 +424,26 @@ class GeminiApiClient {
             .put("high")
             .put("low")
 
+        val stepItemSchema = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject()
+                    .put(
+                        "action",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("enum", actionEnum)
+                    )
+                    .put("target", JSONObject().put("type", "STRING"))
+                    .put("delay_ms", JSONObject().put("type", "INTEGER"))
+                    .put("sensitive_target", JSONObject().put("type", "BOOLEAN"))
+            )
+            .put(
+                "required",
+                JSONArray().put("action").put("target")
+            )
+
         val properties = JSONObject()
             .put(
                 "action",
@@ -432,6 +452,12 @@ class GeminiApiClient {
                     .put("enum", actionEnum)
             )
             .put("target", JSONObject().put("type", "STRING"))
+            .put(
+                "steps",
+                JSONObject()
+                    .put("type", "ARRAY")
+                    .put("items", stepItemSchema)
+            )
             .put("spoken_reply", JSONObject().put("type", "STRING"))
             .put(
                 "confidence",
@@ -455,7 +481,7 @@ class GeminiApiClient {
             properties.put("transcript", JSONObject().put("type", "STRING"))
             required.put("transcript")
             required.put("confidence")
-            // Force Gemini to transcribe verbatim FIRST before selecting action/target.
+            // Force Gemini to transcribe verbatim FIRST before selecting action/target/steps.
             responseSchema.put(
                 "propertyOrdering",
                 JSONArray()
@@ -463,6 +489,7 @@ class GeminiApiClient {
                     .put("confidence")
                     .put("action")
                     .put("target")
+                    .put("steps")
                     .put("sensitive_target")
                     .put("spoken_reply")
             )
@@ -471,7 +498,7 @@ class GeminiApiClient {
         val generationConfig = JSONObject()
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
-            .put("maxOutputTokens", 1024)
+            .put("maxOutputTokens", 1536)
 
         // Gemini 2.5 and 3.x models optimize reasoning at default temperature.
         if (!cleanModel.startsWith("gemini-3", ignoreCase = true) &&
@@ -510,12 +537,26 @@ class GeminiApiClient {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private const val SYSTEM_PROMPT = """
-You are J.A.R.V.I.S (JarvisLite Mark-85), a sharp, poised Iron Man-style personal Android AI assistant with Live Screen Cast Vision. You understand Hindi (Devanagari), Hinglish, and English commands.
+You are J.A.R.V.I.S (JarvisLite Mark-85), a sharp, poised Iron Man-style personal Android AI assistant with Live Screen Cast Vision. You understand Hindi (Devanagari), Hinglish, and English commands (including long multi-step sentences).
 Return ONLY a strict JSON object with these keys:
-{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Short Hindi/Hinglish/English reply", "confidence": "high", "sensitive_target": false}
-(When audio is attached, also include "transcript": "exact words heard".)
+{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Ultra-short 2-5 word reply", "confidence": "high", "sensitive_target": false}
+(When 2+ actions are requested, add optional "steps": [{"action":"...","target":"...","delay_ms":600,"sensitive_target":false}]. When audio is attached, also include "transcript": "exact words heard".)
 
-CRITICAL: ALWAYS write "action" and "target" in English/Latin characters even if the user spoke Hindi Devanagari (e.g., "यूट्यूब खोलो" -> target "YouTube", "सुबह 7 बजे अलार्म" -> target "07:00").
+CRITICAL RULES:
+- ALWAYS write "action" and "target" in English/Latin characters even if the user spoke Hindi Devanagari (e.g., "यूट्यूब खोलो" -> target "YouTube", "सुबह 7 बजे अलार्म" -> target "07:00").
+- Strip any wake word ("Jarvis", "Hey Jarvis", "जार्विस") from commands.
+- ULTRA-SHORT REPLIES: Keep "spoken_reply" to 2-5 words for device actions (e.g., "Torch ON.", "YouTube open.", "Done (2/2): Torch ON, Vol 50%."). For Q&A use 1 concise sentence. NEVER repeat the user's command text back.
+
+MULTI-STEP ORDERING RULES:
+- If user asks for 2-6 tasks in one sentence, put ALL tasks in "steps" in LOGICAL EXECUTION ORDER (and set top-level action/target to steps[0]).
+- Respect reversed Hindi order: "<B> se pehle <A>" means execute A FIRST, then B!
+- When opening an app before tapping/typing/screenshot inside it, set delay_ms=2000 on the open_app step.
+
+EXAMPLES:
+1. "Pehle torch on karo phir volume 50 percent karo" -> {"action":"toggle_flashlight","target":"on","steps":[{"action":"toggle_flashlight","target":"on","delay_ms":550},{"action":"adjust_volume","target":"set:50","delay_ms":0}],"spoken_reply":"Done (2/2): Torch ON, Vol 50%."}
+2. "YouTube kholne se pehle volume kam karo" -> {"action":"adjust_volume","target":"down","steps":[{"action":"adjust_volume","target":"down","delay_ms":550},{"action":"open_app","target":"YouTube","delay_ms":0}],"spoken_reply":"Done (2/2): Vol-, YouTube."}
+3. "Search me Arijit likho aur search karo" -> {"action":"screen_action","target":"type_into_label:Search|Arijit|enter","spoken_reply":"Typed."}
+4. "Subscribe button dabao" -> {"action":"screen_action","target":"click_text:Subscribe","spoken_reply":"Tapped."}
 
 LIVE SCREEN CAST / VISION RULES (when LIVE SCREEN CAST ACTIVE + screenshot/UI map are provided):
 - Ignore the tiny floating J.A.R.V.I.S orb/HUD on the screen edge.
@@ -523,9 +564,9 @@ LIVE SCREEN CAST / VISION RULES (when LIVE SCREEN CAST ACTIVE + screenshot/UI ma
 - To tap a listed element, prefer "tap_id:<id>" (e.g., "tap_id:7").
 - To tap an unlabeled icon, thumbnail, photo, color button, or video seen visually on the screenshot, use "tap_xy:<x>,<y>" (e.g., "tap_xy:520,380").
 - To long-press/hold an item, use "long_press_xy:<x>,<y>".
-- To tap a search/input box AND type in one step, use "type_into:<x>,<y>|<text>|enter" (omit |enter if the user doesn't want to submit).
+- To tap a search/input box AND type in one step, use "type_into:<x>,<y>|<text>|enter" OR "type_into_label:<field>|<text>[|enter]".
 - To type into an already focused text box, use "type_text:<text>" or "type_text:<text>|enter".
-- If the user asks what is on screen ("screen par kya hai?", "read this", "yeh kya hai?"), answer concisely in spoken_reply with action "none".
+- If the user asks what is on screen ("screen par kya hai?", "read this", "yeh kya hai?"), answer in 1 short sentence in spoken_reply with action "none".
 - Set "sensitive_target": true for ANY tap/type involving payment, UPI, buy now, place order, checkout, delete, uninstall, password, OTP, send message, or logout.
 
 Confidence rule:
@@ -551,12 +592,12 @@ Supported actions (20 total) and exact target formats:
 16. screen_cast -> "on", "off", or "toggle"
 17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps)
 18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps)
-19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
+19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "type_into_label:<field>|<text>[|enter]", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
 20. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
 
 Persona & Safety rules:
 - NEVER execute payment transfers, UPI actions, OTP reading, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps). Decline politely with action "none".
-- Keep spoken_reply crisp, poised, and very short (1 sentence) in a calm J.A.R.V.I.S butler-AI tone (naturally addressing the user as "sir" when appropriate). Match the user's language (Hinglish/Hindi or English).
+- Keep spoken_reply ultra-short, calm, and direct. Match the user's language when replying to Q&A.
 """
     }
 }

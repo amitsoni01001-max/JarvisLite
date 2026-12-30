@@ -210,4 +210,28 @@ class ActionParserTest {
         assertEquals(ActionType.SCREEN_RECORD, rec.action)
         assertEquals("start", rec.target)
     }
+
+    @Test
+    fun parsesV92MultiStepJsonArrayAndDelayClamping() {
+        val raw = """
+            {
+              "action": "none",
+              "target": "",
+              "spoken_reply": "Done (2/2): Torch ON, YouTube.",
+              "steps": [
+                {"action": "toggle_flashlight", "target": "on", "delay_ms": 9999},
+                {"action": "open_app", "target": "YouTube", "delay_ms": -50}
+              ]
+            }
+        """.trimIndent()
+        val parsed = ActionParser.parseActionJson(raw).getOrThrow()
+        assertEquals(2, parsed.steps.size)
+        // Top-level "none" promotes step 1
+        assertEquals(ActionType.TOGGLE_FLASHLIGHT, parsed.action)
+        assertEquals("on", parsed.target)
+        assertEquals(4000L, parsed.steps[0].delayAfterMs)
+        assertEquals(ActionType.OPEN_APP, parsed.steps[1].action)
+        assertEquals(0L, parsed.steps[1].delayAfterMs)
+        assertEquals("Done (2/2): Torch ON, YouTube.", parsed.spokenReply)
+    }
 }

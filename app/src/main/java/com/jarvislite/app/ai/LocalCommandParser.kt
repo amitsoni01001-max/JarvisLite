@@ -394,31 +394,103 @@ object LocalCommandParser {
         if (lower in setOf("quick settings", "quick settings kholo", "control center", "control center kholo", "क्विक सेटिंग्स")) {
             return buildAction(ActionType.SCREEN_ACTION, "open_quick_settings", "Quick settings khol raha hoon, sir.")
         }
-        val typePrefix = Regex("^(?:type|likho|enter text)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        val fieldTypeRegex = Regex(
+            "^(.+?)\\s+(?:me|mein|par|pe|में|पर)\\s+(.+?)\\s+(?:type\\s+karo|type\\s+kardo|type\\s+kar|likho|likh\\s+do|enter\\s+karo|टाइप\\s+करो|लिखो)(?:\\s+(?:aur|and|phir)\\s+(?:search|send|enter|submit|भेजो|सर्च)\\s*(?:karo|करो)?)?$",
+            RegexOption.IGNORE_CASE
+        )
+        val fieldTypeMatch = fieldTypeRegex.find(raw.trim())
+        if (fieldTypeMatch != null) {
+            val rawField = fieldTypeMatch.groupValues[1].trim()
+            val fieldLower = rawField.lowercase()
+            val skipFieldTargets = setOf(
+                "google", "youtube", "whatsapp", "maps", "google maps", "note", "notes",
+                "गूगल", "यूट्यूब", "व्हाट्सएप", "नोट"
+            )
+            if (rawField.isNotEmpty() && fieldLower !in skipFieldTargets && !lower.startsWith("note ")) {
+                val cleanedField = rawField
+                    .replace(Regex("\\s+(?:box|field|bar|बॉक्स)$", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                    .ifEmpty { rawField }
+                val textPayload = fieldTypeMatch.groupValues[2].trim()
+                if (textPayload.isNotEmpty()) {
+                    val pressEnter = Regex(
+                        "(?:aur|and|phir)\\s+(?:search|send|enter|submit|भेजो|सर्च)",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(raw)
+                    val enterSuffix = if (pressEnter) "|enter" else ""
+                    return buildAction(
+                        ActionType.SCREEN_ACTION,
+                        "type_into_label:$cleanedField|$textPayload$enterSuffix",
+                        "Typed."
+                    )
+                }
+            }
+        }
+
+        val typePrefix = Regex("^(?:type|likho|enter text|टाइप करो|लिखो)\\s+(.+)$", RegexOption.IGNORE_CASE)
             .find(raw.trim())
         if (typePrefix != null) {
-            val text = typePrefix.groupValues[1].trim()
+            var text = typePrefix.groupValues[1].trim()
             if (text.isNotEmpty() && !lower.startsWith("note likho")) {
-                return buildAction(ActionType.SCREEN_ACTION, "type_text:$text", "Type kar raha hoon, sir.")
+                val enterTail = Regex(
+                    "\\s+(?:and|aur|phir)\\s+(?:search|send|enter|submit|भेजो|सर्च)(?:\\s+(?:karo|करो))?$",
+                    RegexOption.IGNORE_CASE
+                )
+                val pressEnter = enterTail.containsMatchIn(text)
+                if (pressEnter) {
+                    text = text.replace(enterTail, "").trim()
+                }
+                if (text.isNotEmpty()) {
+                    val enterSuffix = if (pressEnter) "|enter" else ""
+                    return buildAction(ActionType.SCREEN_ACTION, "type_text:$text$enterSuffix", "Typed.")
+                }
             }
         }
-        val clickPrefix = Regex("^(?:click|tap|press)\\s+(?:on\\s+)?(.+)$", RegexOption.IGNORE_CASE)
+
+        val typeSuffix = Regex(
+            "^(.+?)\\s+(?:type\\s+karo|type\\s+kardo|type\\s+kar|likh\\s+do|likho|टाइप\\s+करो|लिखो|लिख\\s+दो)(?:\\s+(?:aur|and|phir)\\s+(?:search|send|enter|submit|भेजो|सर्च)\\s*(?:karo|करो)?)?$",
+            RegexOption.IGNORE_CASE
+        ).find(raw.trim())
+        if (typeSuffix != null && !lower.startsWith("note ") && !lower.startsWith("नोट ")) {
+            val text = typeSuffix.groupValues[1].trim()
+            if (text.isNotEmpty()) {
+                val pressEnter = Regex(
+                    "(?:aur|and|phir)\\s+(?:search|send|enter|submit|भेजो|सर्च)",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(raw)
+                val enterSuffix = if (pressEnter) "|enter" else ""
+                return buildAction(ActionType.SCREEN_ACTION, "type_text:$text$enterSuffix", "Typed.")
+            }
+        }
+
+        val clickPrefix = Regex("^(?:click|tap|press|touch|select)\\s+(?:on\\s+)?(.+)$", RegexOption.IGNORE_CASE)
             .find(raw.trim())
         if (clickPrefix != null) {
-            val label = clickPrefix.groupValues[1].trim()
-            if (label.isNotEmpty() && !isVagueVisualTarget(label.lowercase())) {
-                return buildAction(ActionType.SCREEN_ACTION, "click_text:$label", "$label par click kar raha hoon.")
+            val rawLabel = clickPrefix.groupValues[1].trim()
+            val cleanedLabel = stripTapFiller(rawLabel)
+            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(rawLabel.lowercase())) {
+                return buildAction(ActionType.SCREEN_ACTION, "click_text:$cleanedLabel", "Tapped.")
             }
         }
-        val hindiClick = Regex("^(.+?)\\s+(?:par|pe|पर)\\s+(?:click|tap|क्लिक|टैप).*$", RegexOption.IGNORE_CASE)
-            .find(raw.trim())
+        val hindiClick = Regex(
+            "^(.+?)\\s+(?:(?:par|pe|ko|पर|पे|को)\\s+)?(?:click|tap|touch|press|dabao|davao|daba\\s+do|select\\s+karo|chuno|क्लिक|टैप|टच|दबाओ|दबा\\s+दो|चुनो)(?:\\s+(?:karo|kardo|kar\\s+do|करो))?$",
+            RegexOption.IGNORE_CASE
+        ).find(raw.trim())
         if (hindiClick != null) {
-            val label = hindiClick.groupValues[1].trim()
-            if (label.isNotEmpty() && !isVagueVisualTarget(label.lowercase())) {
-                return buildAction(ActionType.SCREEN_ACTION, "click_text:$label", "$label par click kar raha hoon.")
+            val rawLabel = hindiClick.groupValues[1].trim()
+            val cleanedLabel = stripTapFiller(rawLabel)
+            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(rawLabel.lowercase())) {
+                return buildAction(ActionType.SCREEN_ACTION, "click_text:$cleanedLabel", "Tapped.")
             }
         }
         return null
+    }
+
+    private fun stripTapFiller(rawLabel: String): String {
+        val cleaned = rawLabel
+            .replace(Regex("\\s+(?:button|icon|wala|wali|बटन|आइकन)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return cleaned.ifEmpty { rawLabel.trim() }
     }
 
     private fun isVagueVisualTarget(targetLower: String): Boolean {

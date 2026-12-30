@@ -394,19 +394,7 @@ object VoiceprintEngine {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (lower.isEmpty()) return false
-        val wakeTokens = listOf(
-            "hey jarvis",
-            "ok jarvis",
-            "okay jarvis",
-            "hi jarvis",
-            "jarvis",
-            "jarvish",
-            "jarves",
-            "जार्विस",
-            "जर्विस",
-            "हे जार्विस"
-        )
-        return wakeTokens.any { token ->
+        return WAKE_PHRASES.any { token ->
             if (token.contains(' ')) {
                 lower.contains(token)
             } else {
@@ -414,6 +402,59 @@ object VoiceprintEngine {
             }
         }
     }
+
+    /**
+     * Strips leading/trailing/inline Jarvis wake phrases so only the spoken command remains.
+     * Returns "" if the user only called "Jarvis" with no follow-up command.
+     */
+    fun extractCommandAfterWakeWord(transcript: String): String {
+        val raw = transcript.trim()
+        if (raw.isEmpty()) return ""
+        val leadingMatch = LEADING_WAKE_REGEX.find(raw)
+        if (leadingMatch != null) {
+            return raw.substring(leadingMatch.range.last + 1)
+                .trimStart(',', '.', ':', ';', '!', '?', '—', '–', '-', ' ')
+                .trim()
+        }
+        val stripped = INLINE_WAKE_REGEX.replace(raw, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim(',', '.', ':', ';', '!', '?', '—', '–', '-', ' ')
+            .trim()
+        return stripped
+    }
+
+    private val WAKE_PHRASES = listOf(
+        "hey jarvis",
+        "ok jarvis",
+        "okay jarvis",
+        "hi jarvis",
+        "hello jarvis",
+        "are jarvis",
+        "sun jarvis",
+        "jarvis",
+        "jarvish",
+        "jarves",
+        "jarvas",
+        "jarviz",
+        "jarbas",
+        "हे जार्विस",
+        "ओके जार्विस",
+        "अरे जार्विस",
+        "जार्विस",
+        "जर्विस",
+        "जार्बिस",
+        "जाविस"
+    )
+
+    private val LEADING_WAKE_REGEX = Regex(
+        "^(?:(?:hey|ok|okay|hi|hello|are|sun|हे|ओके|अरे)\\s+)?(?:jarvis|jarvish|jarves|jarvas|jarviz|jarbas|जार्विस|जर्विस|जार्बिस|जाविस)(?=[\\s,.:;!?\\-—–]|$)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val INLINE_WAKE_REGEX = Regex(
+        "(?:(?<![\\p{L}\\p{M}])(?:(?:hey|ok|okay|hi|hello|are|sun|हे|ओके|अरे)\\s+)?(?:jarvis|jarvish|jarves|jarvas|jarviz|jarbas|जार्विस|जर्विस|जार्बिस|जाविस)(?![\\p{L}\\p{M}]))",
+        RegexOption.IGNORE_CASE
+    )
 
     private fun l2Normalize(vec: FloatArray): FloatArray {
         var sumSq = 0.0

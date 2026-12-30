@@ -19,6 +19,12 @@ sealed class ParsedScreenTarget {
         val pressEnter: Boolean
     ) : ParsedScreenTarget()
 
+    data class TypeIntoLabel(
+        val fieldQuery: String,
+        val text: String,
+        val pressEnter: Boolean
+    ) : ParsedScreenTarget()
+
     data object ScrollDown : ParsedScreenTarget()
     data object ScrollUp : ParsedScreenTarget()
     data object SwipeLeft : ParsedScreenTarget()
@@ -105,6 +111,19 @@ object ScreenActionTargetParser {
             }
         }
 
+        if (lower.startsWith("type_into_label:")) {
+            val payload = raw.substringAfter(':').trim()
+            val pipeIdx = payload.indexOf('|')
+            if (pipeIdx <= 0) return ParsedScreenTarget.Unsupported(raw)
+            val fieldQuery = payload.substring(0, pipeIdx).trim()
+            val (text, pressEnter) = splitOptionalEnter(payload.substring(pipeIdx + 1).trim())
+            return if (fieldQuery.isNotEmpty() && text.isNotEmpty()) {
+                ParsedScreenTarget.TypeIntoLabel(fieldQuery, text, pressEnter)
+            } else {
+                ParsedScreenTarget.Unsupported(raw)
+            }
+        }
+
         if (lower.startsWith("type_into:")) {
             val payload = raw.substringAfter(':').trim()
             val pipeIdx = payload.indexOf('|')
@@ -146,6 +165,7 @@ object ScreenActionTargetParser {
                 elements.firstOrNull { it.id == parsed.id }?.label?.takeIf { it.isNotBlank() }
             }
             is ParsedScreenTarget.ClickText -> parsed.query
+            is ParsedScreenTarget.TypeIntoLabel -> parsed.fieldQuery
             is ParsedScreenTarget.TapXY -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)
             is ParsedScreenTarget.LongPressXY -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)
             is ParsedScreenTarget.TypeInto -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)

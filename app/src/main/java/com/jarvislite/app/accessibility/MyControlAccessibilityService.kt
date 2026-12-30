@@ -2,6 +2,8 @@ package com.jarvislite.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
@@ -296,7 +298,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                                             onSuccess = { savedPath ->
                                                 ExecutionResult.Success(
                                                     message = "Screenshot saved to $savedPath",
-                                                    spokenOverride = "Screenshot save ho gaya Gallery me, sir."
+                                                    spokenOverride = "Screenshot saved."
                                                 )
                                             },
                                             onFailure = { err ->
@@ -328,7 +330,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                                             if (ok) {
                                                 ExecutionResult.Success(
                                                     message = "System screenshot captured!",
-                                                    spokenOverride = "Screenshot le liya, sir."
+                                                    spokenOverride = "Screenshot saved."
                                                 )
                                             } else {
                                                 ExecutionResult.Error(
@@ -347,7 +349,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                         if (ok) {
                             ExecutionResult.Success(
                                 message = "System screenshot captured!",
-                                spokenOverride = "Screenshot le liya, sir."
+                                spokenOverride = "Screenshot saved."
                             )
                         } else {
                             ExecutionResult.Error("Screenshot failed: ${e.message ?: e.javaClass.simpleName}")
@@ -361,7 +363,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                     if (ok) {
                         ExecutionResult.Success(
                             message = "System screenshot captured!",
-                            spokenOverride = "Screenshot le liya, sir."
+                            spokenOverride = "Screenshot saved."
                         )
                     } else {
                         ExecutionResult.Error("Android declined system screenshot.")
@@ -432,12 +434,6 @@ class MyControlAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (rootPkg == packageName) {
-                return ExecutionResult.Error(
-                    "Open another app (YouTube, Chrome, Instagram, etc.) and use the Floating Orb to control that screen."
-                )
-            }
-
             when (parsed) {
                 ParsedScreenTarget.ScrollDown -> performScroll(root, forward = true)
                 ParsedScreenTarget.ScrollUp -> performScroll(root, forward = false)
@@ -449,6 +445,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                 is ParsedScreenTarget.LongPressXY -> performTapNormalized(parsed.xNorm, parsed.yNorm, "Hold", longPress = true)
                 is ParsedScreenTarget.TypeText -> performTypeText(root, parsed.text, parsed.pressEnter)
                 is ParsedScreenTarget.TypeInto -> performTypeInto(parsed.xNorm, parsed.yNorm, parsed.text, parsed.pressEnter)
+                is ParsedScreenTarget.TypeIntoLabel -> performTypeIntoLabel(root, parsed.fieldQuery, parsed.text, parsed.pressEnter)
                 else -> ExecutionResult.Error("Unsupported screen_action target '$target'.")
             }
         } finally {
@@ -630,27 +627,53 @@ class MyControlAccessibilityService : AccessibilityService() {
             return ExecutionResult.Error("click_text requires non-empty text after 'click_text:'.")
         }
 
+        val (screenW, screenH) = getFullScreenSize()
         val rect = Rect()
-        val matches = root.findAccessibilityNodeInfosByText(query).orEmpty()
-        for (node in matches) {
-            if (tryClickNodeOrAncestor(node)) {
-                node.getBoundsInScreen(rect)
+        val (nodes, candidates) = collectTapCandidates(root, screenW, screenH)
+        val bestMatch = ScreenTextMatcher.findBestMatch(query, candidates)
+        if (bestMatch != null && bestMatch.index in nodes.indices) {
+            val matchedNode = nodes[bestMatch.index]
+            matchedNode.getBoundsInScreen(rect)
+            if (tryClickNodeOrAncestor(matchedNode)) {
                 if (!rect.isEmpty) {
                     _tapVisualEvent.value = TapVisualEvent(
                         rect.centerX().toFloat(),
                         rect.centerY().toFloat(),
-                        query.take(24),
+                        bestMatch.matchedLabel.take(24),
                         System.currentTimeMillis()
                     )
                 }
-                return ExecutionResult.Success("Clicked element matching '$query'.")
+                return ExecutionResult.Success(
+                    message = "Tapped '${bestMatch.matchedLabel}' (score=${bestMatch.score}).",
+                    spokenOverride = "Tapped."
+                )
+            }
+            if (!rect.isEmpty) {
+                val res = dispatchPointGesture(
+                    rect.centerX().toFloat(),
+                    rect.centerY().toFloat(),
+                    bestMatch.matchedLabel,
+                    longPress = false
+                )
+                return if (res is ExecutionResult.Success) {
+                    res.copy(spokenOverride = "Tapped.")
+                } else {
+                    res
+                }
             }
         }
 
-        val matchNode = findNodeByTextOrDescription(root, query.lowercase())
-        if (matchNode != null) {
-            matchNode.getBoundsInScreen(rect)
-            if (tryClickNodeOrAncestor(matchNode)) {
+        // Fallback to framework text search, preferring visible/on-screen nodes first.
+        val frameworkMatches = root.findAccessibilityNodeInfosByText(query).orEmpty()
+        val sortedMatches = frameworkMatches.sortedByDescending { node ->
+            node.getBoundsInScreen(rect)
+            val onScreen = node.isVisibleToUser && !rect.isEmpty &&
+                rect.right > 0 && rect.bottom > 0 && rect.left < screenW && rect.top < screenH
+            (if (onScreen) 2 else 0) + (if (hasClickableAncestor(node)) 1 else 0)
+        }
+        for (node in sortedMatches) {
+            node.getBoundsInScreen(rect)
+            if (tryClickNodeOrAncestor(node)) {
                 if (!rect.isEmpty) {
                     _tapVisualEvent.value = TapVisualEvent(
                         rect.centerX().toFloat(),
@@ -659,46 +682,147 @@ class MyControlAccessibilityService : AccessibilityService() {
                         System.currentTimeMillis()
                     )
                 }
-                return ExecutionResult.Success("Clicked element matching '$query'.")
+                return ExecutionResult.Success(
+                    message = "Tapped '$query'.",
+                    spokenOverride = "Tapped."
+                )
             }
-            // Coordinate gesture fallback for custom-drawn views (YouTube/Instagram cards, compose icons).
-            if (!rect.isEmpty) {
-                return dispatchPointGesture(
+            if (!rect.isEmpty && node.isVisibleToUser) {
+                val res = dispatchPointGesture(
                     rect.centerX().toFloat(),
                     rect.centerY().toFloat(),
                     query,
                     longPress = false
                 )
+                return if (res is ExecutionResult.Success) {
+                    res.copy(spokenOverride = "Tapped.")
+                } else {
+                    res
+                }
             }
         }
 
-        return ExecutionResult.Error("Could not find a clickable element matching '$query' on screen.")
+        return ExecutionResult.Error("'$query' not found on screen.")
     }
 
     private fun performTypeText(
         root: AccessibilityNodeInfo,
         text: String,
-        pressEnter: Boolean
+        pressEnter: Boolean,
+        allowAutoOpenInput: Boolean = true
     ): ExecutionResult {
         val targetNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?.takeIf { it.isEditable }
+            ?.takeIf { it.isEditable && it.isVisibleToUser }
             ?: findFirstEditableNode(root)
-            ?: return ExecutionResult.Error("No active text box found on screen. Tap a search/input box first.")
+
+        if (targetNode == null) {
+            if (allowAutoOpenInput) {
+                val triggers = listOf("search", "type a message", "message", "add a comment", "comment", "ask", "write")
+                for (trigger in triggers) {
+                    val opened = performClickText(root, trigger)
+                    if (opened is ExecutionResult.Success) {
+                        scheduleDelayedType(text, pressEnter)
+                        return ExecutionResult.Success(
+                            message = "Opened input box ('$trigger') and typing '$text'.",
+                            spokenOverride = "Typed."
+                        )
+                    }
+                }
+            }
+            return ExecutionResult.Error("No text box found on screen. Tap a search or message box first.")
+        }
+
+        runCatching { targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        runCatching { targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
 
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val typed = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var typed = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!typed) {
-            return ExecutionResult.Error("Could not type into the active input field.")
+            typed = pasteIntoNode(targetNode, text)
         }
-        if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        if (!typed) {
+            return ExecutionResult.Error("Could not type into this input field.")
+        }
+
+        if (pressEnter) {
+            var enterSent = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                enterSent = runCatching {
+                    targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                }.getOrDefault(false)
+            }
+            if (!enterSent) {
+                mainHandler.postDelayed({
+                    if (emergencyStopped.get()) return@postDelayed
+                    if (SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) return@postDelayed
+                    val freshRoot = getTargetAppRootNode() ?: return@postDelayed
+                    try {
+                        val freshPkg = freshRoot.packageName?.toString()
+                        if (SensitiveAppBlocklist.isBlockedPackage(freshPkg)) return@postDelayed
+                        for (submitWord in listOf("send", "search", "go", "submit", "done")) {
+                            if (performClickText(freshRoot, submitWord) is ExecutionResult.Success) {
+                                break
+                            }
+                        }
+                    } finally {
+                        recycleSafely(freshRoot)
+                    }
+                }, 180L)
             }
         }
         val suffix = if (pressEnter) " + Enter" else ""
-        return ExecutionResult.Success("Typed '$text'$suffix.")
+        return ExecutionResult.Success("Typed '$text'$suffix.", spokenOverride = "Typed.")
+    }
+
+    private fun pasteIntoNode(node: AccessibilityNodeInfo, text: String): Boolean {
+        return runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+            cm.setPrimaryClip(ClipData.newPlainText("jarvis_type", text))
+            val existingText = node.text?.toString().orEmpty()
+            val hintText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString().orEmpty()
+            } else {
+                ""
+            }
+            if (existingText.isNotEmpty() && existingText != hintText) {
+                val selArgs = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, existingText.length)
+                }
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }.getOrDefault(false)
+    }
+
+    private fun scheduleDelayedType(text: String, pressEnter: Boolean, attempt: Int = 0) {
+        val delayMs = if (attempt == 0) 380L else 440L
+        mainHandler.postDelayed({
+            if (emergencyStopped.get()) return@postDelayed
+            if (SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) return@postDelayed
+            val freshRoot = getTargetAppRootNode() ?: run {
+                if (attempt == 0) scheduleDelayedType(text, pressEnter, attempt = 1)
+                return@postDelayed
+            }
+            try {
+                val freshPkg = freshRoot.packageName?.toString()
+                if (SensitiveAppBlocklist.isBlockedPackage(freshPkg)) {
+                    return@postDelayed
+                }
+                val hasEditable = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?.takeIf { it.isEditable && it.isVisibleToUser } != null ||
+                    findFirstEditableNode(freshRoot) != null
+                if (!hasEditable && attempt == 0) {
+                    scheduleDelayedType(text, pressEnter, attempt = 1)
+                    return@postDelayed
+                }
+                performTypeText(freshRoot, text, pressEnter, allowAutoOpenInput = false)
+            } finally {
+                recycleSafely(freshRoot)
+            }
+        }, delayMs)
     }
 
     private fun performTypeInto(
@@ -711,21 +835,118 @@ class MyControlAccessibilityService : AccessibilityService() {
         if (tapOutcome !is ExecutionResult.Success) {
             return tapOutcome
         }
-        mainHandler.postDelayed({
-            if (emergencyStopped.get()) return@postDelayed
-            if (SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) return@postDelayed
-            val freshRoot = getTargetAppRootNode() ?: return@postDelayed
-            try {
-                val freshPkg = freshRoot.packageName?.toString()
-                if (freshPkg == packageName || SensitiveAppBlocklist.isBlockedPackage(freshPkg)) {
-                    return@postDelayed
-                }
-                performTypeText(freshRoot, text, pressEnter)
-            } finally {
-                recycleSafely(freshRoot)
+        scheduleDelayedType(text, pressEnter)
+        return ExecutionResult.Success(
+            message = "Tapped input field and typing '$text'${if (pressEnter) " + Enter" else ""}.",
+            spokenOverride = "Typed."
+        )
+    }
+
+    private fun performTypeIntoLabel(
+        root: AccessibilityNodeInfo,
+        fieldQuery: String,
+        text: String,
+        pressEnter: Boolean
+    ): ExecutionResult {
+        val (screenW, screenH) = getFullScreenSize()
+        val (nodes, candidates) = collectTapCandidates(root, screenW, screenH)
+        val editableMatches = candidates.filter { idxCandidate ->
+            nodes[idxCandidate.index].isEditable && nodes[idxCandidate.index].isVisibleToUser
+        }
+        val directEditable = ScreenTextMatcher.findBestMatch(fieldQuery, editableMatches)
+        if (directEditable != null && directEditable.index in nodes.indices) {
+            val node = nodes[directEditable.index]
+            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-        }, 420L)
-        return ExecutionResult.Success("Tapped input field and typing '$text'${if (pressEnter) " + Enter" else ""}.")
+            var typed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (!typed) typed = pasteIntoNode(node, text)
+            if (typed) {
+                if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
+                }
+                return ExecutionResult.Success(
+                    message = "Typed '$text' in '${directEditable.matchedLabel}'.",
+                    spokenOverride = "Typed."
+                )
+            }
+        }
+
+        val tapOutcome = performClickText(root, fieldQuery)
+        if (tapOutcome !is ExecutionResult.Success) {
+            return tapOutcome
+        }
+        scheduleDelayedType(text, pressEnter)
+        return ExecutionResult.Success(
+            message = "Typing '$text' in '$fieldQuery'${if (pressEnter) " + Enter" else ""}.",
+            spokenOverride = "Typed."
+        )
+    }
+
+    private fun collectTapCandidates(
+        root: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int
+    ): Pair<List<AccessibilityNodeInfo>, List<TapCandidate>> {
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        val candidates = mutableListOf<TapCandidate>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        val rect = Rect()
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < MAX_NODE_VISITS) {
+            val current = queue.removeFirst()
+            visited++
+            val text = current.text?.toString()?.trim().orEmpty()
+            val desc = current.contentDescription?.toString()?.trim().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                current.hintText?.toString()?.trim().orEmpty()
+            } else {
+                ""
+            }
+            if (text.isNotEmpty() || desc.isNotEmpty() || hint.isNotEmpty()) {
+                current.getBoundsInScreen(rect)
+                val visibleOnScreen = current.isVisibleToUser &&
+                    !rect.isEmpty &&
+                    rect.right > 0 &&
+                    rect.bottom > 0 &&
+                    rect.left < screenW &&
+                    rect.top < screenH
+                val area = rect.width().coerceAtLeast(1) * rect.height().coerceAtLeast(1)
+                val idx = nodes.size
+                nodes.add(current)
+                candidates.add(
+                    TapCandidate(
+                        index = idx,
+                        text = text,
+                        contentDescription = desc,
+                        hintText = hint,
+                        clickableOrHasClickableAncestor = hasClickableAncestor(current),
+                        visibleAndOnScreen = visibleOnScreen,
+                        areaPx = area
+                    )
+                )
+            }
+            val count = current.childCount
+            for (i in 0 until count) {
+                current.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return nodes to candidates
+    }
+
+    private fun hasClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (current != null && hops <= MAX_ANCESTOR_HOPS) {
+            if (current.isClickable && current.isEnabled) return true
+            current = current.parent
+            hops++
+        }
+        return false
     }
 
     private fun findFirstEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -738,34 +959,6 @@ class MyControlAccessibilityService : AccessibilityService() {
             if (current.isEditable && current.isVisibleToUser) {
                 return current
             }
-            val count = current.childCount
-            for (i in 0 until count) {
-                current.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        return null
-    }
-
-    private fun findNodeByTextOrDescription(
-        root: AccessibilityNodeInfo,
-        queryLower: String
-    ): AccessibilityNodeInfo? {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-
-        while (queue.isNotEmpty() && visited < MAX_NODE_VISITS) {
-            val current = queue.removeFirst()
-            visited++
-
-            val text = current.text?.toString()?.lowercase().orEmpty()
-            val desc = current.contentDescription?.toString()?.lowercase().orEmpty()
-            if ((text.isNotEmpty() && text.contains(queryLower)) ||
-                (desc.isNotEmpty() && desc.contains(queryLower))
-            ) {
-                return current
-            }
-
             val count = current.childCount
             for (i in 0 until count) {
                 current.getChild(i)?.let { queue.add(it) }
@@ -866,9 +1059,9 @@ class MyControlAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val MAX_NODE_VISITS = 300
-        private const val MAX_SNAPSHOT_NODES = 360
-        private const val MAX_SNAPSHOT_ELEMENTS = 45
+        private const val MAX_NODE_VISITS = 900
+        private const val MAX_SNAPSHOT_NODES = 700
+        private const val MAX_SNAPSHOT_ELEMENTS = 60
         private const val MAX_ANCESTOR_HOPS = 6
 
         @Volatile

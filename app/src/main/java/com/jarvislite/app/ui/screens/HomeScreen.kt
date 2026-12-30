@@ -99,6 +99,7 @@ import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.model.SpeechLocaleOption
+import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.ui.components.DebugConsolePanel
 import com.jarvislite.app.ui.components.SensitiveActionDialog
 import com.jarvislite.app.ui.components.StarkGiantArcReactor
@@ -147,6 +148,9 @@ fun HomeScreen(
     onOpenGoogleMicPopup: () -> Unit,
     onLocaleSelected: (SpeechLocaleOption) -> Unit,
     onToggleHandsFree: (Boolean) -> Unit,
+    onToggleWakeWordAlwaysOn: (Boolean) -> Unit,
+    onToggleShowCancelButton: (Boolean) -> Unit,
+    onSpeechPauseModeSelected: (SpeechPauseMode) -> Unit,
     onToggleListening: () -> Unit,
     onToggleMute: () -> Unit,
     onReplayReply: () -> Unit,
@@ -176,7 +180,8 @@ fun HomeScreen(
     }
 
     val isStopped = uiState.killSwitchBanner != null
-    val isCommandBusy = uiState.isListening || uiState.isProcessing || uiState.isSpeaking || uiState.pendingConfirmation != null
+    val isCommandBusy = uiState.isListening || uiState.isProcessing || uiState.isSpeaking ||
+        uiState.pendingConfirmation != null || uiState.totalStepsCount > 1
     val activeRulesCount = if (uiState.customInstructionsEnabled) {
         uiState.customInstructions.count { it.enabled }
     } else {
@@ -186,31 +191,44 @@ fun HomeScreen(
 
     val phaseColor = when {
         uiState.sensitiveAppActive || isStopped -> PhaseRed
+        uiState.totalStepsCount > 1 && uiState.activeStepIndex > 0 -> PhaseOrange
         uiState.isListening && uiState.isHearingSpeech -> Color(0xFF5CFFE0)
         uiState.isListening -> PhaseGreen
         uiState.isProcessing -> PhaseOrange
         uiState.isSpeaking -> PhasePurple
+        uiState.isWakeWordStandbyActive -> Color(0xFF5CFFE0)
         else -> StarkNeonCyan
     }
     val phaseLabel = when {
         uiState.sensitiveAppActive -> "Shield Active"
         isStopped -> "Stopped"
+        uiState.totalStepsCount > 1 && uiState.activeStepIndex > 0 ->
+            "Step ${uiState.activeStepIndex}/${uiState.totalStepsCount}"
         uiState.isListening && uiState.isHearingSpeech -> "Hearing"
+        uiState.isListening && uiState.isAutoListenQuietCycle -> "Auto ON"
         uiState.isListening -> "Listening"
         uiState.isProcessing -> "Thinking"
         uiState.isSpeaking -> "Speaking"
+        uiState.isWakeWordStandbyActive -> "Hey Jarvis"
         uiState.screenCastEnabled -> "Ready · Cast"
+        uiState.handsFreeMode -> "Auto ON"
         else -> "Ready"
     }
     val centerCaption = when {
         uiState.sensitiveAppActive -> "Paused on banking / UPI app"
         isStopped -> uiState.killSwitchBanner.orEmpty()
-        uiState.isListening && uiState.partialTranscript.isNotBlank() -> "\"${uiState.partialTranscript}\""
-        uiState.isListening && uiState.isHearingSpeech -> "Hearing your voice..."
-        uiState.isListening -> "Listening · Speak Hindi or English"
-        uiState.isProcessing -> "Thinking with Gemini..."
-        uiState.isSpeaking -> uiState.latestAssistantReply.ifBlank { "Speaking reply..." }
+        uiState.totalStepsCount > 1 && uiState.activeStepIndex > 0 ->
+            "Step ${uiState.activeStepIndex}/${uiState.totalStepsCount} · ${uiState.activeStepSummary}"
+        uiState.isListening && uiState.isAutoListenQuietCycle && !uiState.isHearingSpeech ->
+            "Auto-Listen · Boliye..."
+        uiState.isListening && uiState.partialTranscript.isNotBlank() -> uiState.partialTranscript
+        uiState.isListening && uiState.isHearingSpeech -> "Sun raha hoon... bolte rahiye"
+        uiState.isListening -> "Listening · Bolte rahiye"
+        uiState.isProcessing -> "Thinking..."
+        uiState.isSpeaking -> uiState.latestAssistantReply.ifBlank { "Speaking..." }
         !uiState.micPermissionGranted -> "Tap Reactor to allow Microphone"
+        uiState.isWakeWordStandbyActive -> "Say \"Jarvis\" or tap Reactor"
+        uiState.handsFreeMode -> "Auto-Listen ON · Boliye ya tap karein"
         else -> "Tap to speak"
     }
 
@@ -358,7 +376,7 @@ fun HomeScreen(
                 )
 
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = isCommandBusy,
+                    visible = isCommandBusy && uiState.showCancelCommandButton,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -538,6 +556,9 @@ fun HomeScreen(
                 onTakeScreenshot = onTakeScreenshot,
                 onToggleScreenRecord = onToggleScreenRecord,
                 onToggleHandsFree = onToggleHandsFree,
+                onToggleWakeWordAlwaysOn = onToggleWakeWordAlwaysOn,
+                onToggleShowCancelButton = onToggleShowCancelButton,
+                onSpeechPauseModeSelected = onSpeechPauseModeSelected,
                 onToggleMute = onToggleMute,
                 onMicBadgeClick = onMicBadgeClick,
                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -575,6 +596,9 @@ private fun ControlCenterSheet(
     onTakeScreenshot: () -> Unit,
     onToggleScreenRecord: () -> Unit,
     onToggleHandsFree: (Boolean) -> Unit,
+    onToggleWakeWordAlwaysOn: (Boolean) -> Unit,
+    onToggleShowCancelButton: (Boolean) -> Unit,
+    onSpeechPauseModeSelected: (SpeechPauseMode) -> Unit,
     onToggleMute: () -> Unit,
     onMicBadgeClick: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -746,6 +770,23 @@ private fun ControlCenterSheet(
                             )
                         }
                     )
+                    val pauseShort = when (uiState.speechPauseMode) {
+                        SpeechPauseMode.PATIENT -> "2.2s"
+                        SpeechPauseMode.BALANCED -> "1.5s"
+                        SpeechPauseMode.FAST -> "1.1s"
+                    }
+                    MinimalPillButton(
+                        label = "Pause: $pauseShort",
+                        active = uiState.speechPauseMode == SpeechPauseMode.PATIENT,
+                        onClick = {
+                            val nextMode = when (uiState.speechPauseMode) {
+                                SpeechPauseMode.PATIENT -> SpeechPauseMode.BALANCED
+                                SpeechPauseMode.BALANCED -> SpeechPauseMode.FAST
+                                SpeechPauseMode.FAST -> SpeechPauseMode.PATIENT
+                            }
+                            onSpeechPauseModeSelected(nextMode)
+                        }
+                    )
                     MinimalPillButton(
                         label = "Google Mic",
                         icon = Icons.Rounded.RecordVoiceOver,
@@ -790,7 +831,7 @@ private fun ControlCenterSheet(
                             onClick = onLockNow
                         )
                     }
-                    if (isCommandBusy) {
+                    if (isCommandBusy && uiState.showCancelCommandButton) {
                         MinimalPillButton(
                             label = "Cancel Cmd",
                             icon = Icons.Rounded.Close,
@@ -799,7 +840,7 @@ private fun ControlCenterSheet(
                     }
                 }
 
-                // Apple Control Center 2x2 Big Squircle Toggle Tiles
+                // Apple Control Center 3x2 Big Squircle Toggle Tiles
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -834,7 +875,7 @@ private fun ControlCenterSheet(
                     ) {
                         AppleToggleTile(
                             title = "Auto-Listen",
-                            subtitle = if (uiState.handsFreeMode) "Hands-Free ON" else "Tap Only",
+                            subtitle = if (uiState.handsFreeMode) "Continuous ON" else "Tap Only",
                             icon = Icons.Rounded.Hearing,
                             active = uiState.handsFreeMode,
                             activeColor = StarkEmerald,
@@ -853,6 +894,33 @@ private fun ControlCenterSheet(
                             activeColor = StarkNeonCyan,
                             inactiveTint = StarkCrimson,
                             onClick = onToggleMute,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppleToggleTile(
+                            title = "Hey Jarvis",
+                            subtitle = if (uiState.wakeWordAlwaysOn) {
+                                if (uiState.isWakeWordStandbyActive) "Listening" else "Active"
+                            } else {
+                                "Off"
+                            },
+                            icon = Icons.Rounded.RecordVoiceOver,
+                            active = uiState.wakeWordAlwaysOn,
+                            activeColor = Color(0xFF5CFFE0),
+                            onClick = { onToggleWakeWordAlwaysOn(!uiState.wakeWordAlwaysOn) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        AppleToggleTile(
+                            title = "Cancel Button",
+                            subtitle = if (uiState.showCancelCommandButton) "Shown" else "Hidden",
+                            icon = Icons.Rounded.Close,
+                            active = uiState.showCancelCommandButton,
+                            activeColor = StarkMarkGold,
+                            onClick = { onToggleShowCancelButton(!uiState.showCancelCommandButton) },
                             modifier = Modifier.weight(1f)
                         )
                     }

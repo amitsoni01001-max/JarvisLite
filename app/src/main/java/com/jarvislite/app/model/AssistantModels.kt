@@ -50,6 +50,18 @@ enum class VoiceCaptureMode(val id: String, val label: String) {
 }
 
 /**
+ * Single ordered step inside a multi-step command queue.
+ */
+data class PlannedStep(
+    val action: ActionType,
+    val rawActionName: String,
+    val target: String,
+    val spokenReply: String,
+    val isSensitiveScreenTarget: Boolean = false,
+    val delayAfterMs: Long = 700L
+)
+
+/**
  * Structured action parsed from Gemini JSON or the instant LocalCommandParser.
  */
 data class AssistantAction(
@@ -60,7 +72,8 @@ data class AssistantAction(
     val rawJson: String,
     val transcript: String = "",
     val isLowConfidence: Boolean = false,
-    val isSensitiveScreenTarget: Boolean = false
+    val isSensitiveScreenTarget: Boolean = false,
+    val steps: List<PlannedStep> = emptyList()
 )
 
 /**
@@ -249,6 +262,26 @@ enum class NoiseCancellationLevel(val id: String, val label: String) {
     companion object {
         fun fromId(id: String?): NoiseCancellationLevel {
             return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
+        }
+    }
+}
+
+/**
+ * End-of-speech silence window controlling how patiently Jarvis listens for long sentences.
+ */
+enum class SpeechPauseMode(
+    val id: String,
+    val label: String,
+    val silenceMs: Long,
+    val shortSpeechSilenceMs: Long
+) {
+    FAST("fast", "Quick (1.1s)", 1100L, 1400L),
+    BALANCED("balanced", "Normal (1.5s)", 1500L, 1800L),
+    PATIENT("patient", "Long Speech (2.2s)", 2200L, 2500L);
+
+    companion object {
+        fun fromId(id: String?): SpeechPauseMode {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: PATIENT
         }
     }
 }

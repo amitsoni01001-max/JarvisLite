@@ -9,6 +9,7 @@ import com.jarvislite.app.model.AppLockTimeout
 import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.model.NoiseCancellationLevel
 import com.jarvislite.app.model.SpeechLocaleOption
+import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.model.VoiceLockSensitivity
 import kotlinx.coroutines.flow.StateFlow
@@ -109,6 +110,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun setNoiseCancellationLevel(level: NoiseCancellationLevel) = engine.setNoiseCancellationLevel(level)
 
     fun setWakeWordAutoListenOnly(enabled: Boolean) = engine.setWakeWordAutoListenOnly(enabled)
+
+    // --- v9.2 Toggleable Cancel Button, Long-Speech Pause Patience & Hey Jarvis Wake-Word ---
+    fun setShowCancelCommandButton(show: Boolean) = engine.setShowCancelCommandButton(show)
+
+    fun setSpeechPauseMode(mode: SpeechPauseMode) = engine.setSpeechPauseMode(mode)
+
+    fun setWakeWordAlwaysOn(enabled: Boolean) = engine.setWakeWordAlwaysOn(enabled)
 
     // --- v9.0 Command Pattern Learning & Turbo Speed ---
     fun setPatternLearningEnabled(enabled: Boolean) = engine.setPatternLearningEnabled(enabled)

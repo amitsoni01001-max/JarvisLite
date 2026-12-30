@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ApiTestResult
+import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.safety.SensitiveAppBlocklist
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
@@ -101,6 +102,9 @@ fun SettingsScreen(
     onVoiceModeSelected: (VoiceCaptureMode) -> Unit,
     onToggleFastLocalMode: (Boolean) -> Unit,
     onToggleHandsFreeMode: (Boolean) -> Unit,
+    onToggleWakeWordAlwaysOn: (Boolean) -> Unit,
+    onToggleShowCancelButton: (Boolean) -> Unit,
+    onSpeechPauseModeSelected: (SpeechPauseMode) -> Unit,
     onToggleScreenCast: () -> Unit,
     onToggleStarkHudTheme: (Boolean) -> Unit,
     onToggleOverlay: () -> Unit,
@@ -152,7 +156,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.1",
+                        text = "Settings · v9.2",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -497,7 +501,7 @@ fun SettingsScreen(
                                 color = colors.onSurface
                             )
                             Text(
-                                text = "After replies, automatically listen again (up to 5 quiet retries).",
+                                text = "Continuous hands-free listening with auto-recovery & background Orb support (no 5-try cutoff).",
                                 fontSize = 11.sp,
                                 color = colors.onSurfaceVariant
                             )
@@ -506,6 +510,77 @@ fun SettingsScreen(
                         Switch(
                             checked = uiState.handsFreeMode,
                             onCheckedChange = onToggleHandsFreeMode
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "\"Hey Jarvis\" Wake-Word Standby",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Sirf 'Jarvis' / 'Hey Jarvis' bolne par listening chalu karega.",
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.wakeWordAlwaysOn,
+                            onCheckedChange = onToggleWakeWordAlwaysOn
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Speech Pause Patience (Long Commands)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            SpeechPauseMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = uiState.speechPauseMode == mode,
+                                    onClick = { onSpeechPauseModeSelected(mode) },
+                                    label = { Text(mode.label, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Show \"Cancel Command\" Button",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "OFF karne par Cancel Command button kahin bhi show nahi hoga (Home, Orb, HUD, Notification).",
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.showCancelCommandButton,
+                            onCheckedChange = onToggleShowCancelButton
                         )
                     }
 

@@ -110,6 +110,8 @@ class JarvisOverlayService : Service() {
     private var micFgsActive: Boolean = false
 
     private var lastShownText: String = ""
+    private var lastDisplayedReplyId: Long = 0L
+    private var lastDisplayedErrorText: String = ""
     private var lastNotificationSignature: String = ""
 
     private val hideStatusRunnable = Runnable {
@@ -243,12 +245,13 @@ class JarvisOverlayService : Service() {
         )
 
         val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null
+        val showCancelNotif = commandBusy && state.showCancelCommandButton
         val firstActionIntent = Intent(this, JarvisOverlayService::class.java).apply {
-            action = if (commandBusy) ACTION_CANCEL_CMD else ACTION_LISTEN
+            action = if (showCancelNotif) ACTION_CANCEL_CMD else ACTION_LISTEN
         }
         val firstActionPending = PendingIntent.getService(
             this,
-            if (commandBusy) 3 else 2,
+            if (showCancelNotif) 3 else 2,
             firstActionIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -276,18 +279,22 @@ class JarvisOverlayService : Service() {
         val statusText = when {
             state.sensitiveAppActive -> "Paused for banking/UPI safety shield"
             state.isScreenRecording -> "● REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)} · Say 'stop recording' anytime"
+            state.totalStepsCount > 1 && state.activeStepIndex > 0 ->
+                "Step ${state.activeStepIndex}/${state.totalStepsCount}: ${state.activeStepSummary}"
             state.isListening && state.isHearingSpeech -> "Hearing your voice..."
+            state.isListening && state.isAutoListenQuietCycle -> "Auto-Listen ON · Speak anytime"
             state.isListening -> if (state.screenCastEnabled) "Vision listening... Speak now" else "Listening... Speak now"
             state.isProcessing -> if (state.screenCastEnabled) "Analyzing screen + command..." else "Thinking with Gemini..."
             state.isSpeaking -> "Speaking reply..."
+            state.isWakeWordStandbyActive -> "Say 'Jarvis' or tap Speak"
             state.screenCastEnabled -> "Screen Cast LIVE · Tap Speak over any app"
-            state.handsFreeMode -> "Auto-Listen ON · Tap Speak anytime"
+            state.handsFreeMode -> "Auto-Listen ON · Speak anytime"
             micFgsActive -> "Ready (BG Mic active) · Tap Speak"
             else -> getString(R.string.overlay_notification_body)
         }
 
         val castLabel = if (state.screenCastEnabled) "Cast ON" else "Cast"
-        val firstActionLabel = if (commandBusy) "Cancel Cmd" else "Speak"
+        val firstActionLabel = if (showCancelNotif) "Cancel Cmd" else "Speak"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_jarvis)
@@ -304,7 +311,7 @@ class JarvisOverlayService : Service() {
 
     private fun updateNotificationIfNeeded(state: AssistantUiState) {
         val hasPending = state.pendingConfirmation != null
-        val signature = "${state.sensitiveAppActive}|${state.isScreenRecording}|${state.screenRecordingDurationSec}|${state.isListening}|${state.isHearingSpeech}|${state.isProcessing}|${state.isSpeaking}|$hasPending|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
+        val signature = "${state.sensitiveAppActive}|${state.isScreenRecording}|${state.screenRecordingDurationSec}|${state.isListening}|${state.isHearingSpeech}|${state.isAutoListenQuietCycle}|${state.isProcessing}|${state.isSpeaking}|$hasPending|${state.showCancelCommandButton}|${state.isWakeWordStandbyActive}|${state.activeStepIndex}|${state.totalStepsCount}|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
         if (signature == lastNotificationSignature) return
         lastNotificationSignature = signature
         runCatching {
@@ -1172,6 +1179,12 @@ class JarvisOverlayService : Service() {
                 chipBorderHex = "#FF3B30"
                 chipTextHex = "#FCA5A5"
             }
+            state.totalStepsCount > 1 && state.activeStepIndex > 0 -> {
+                chipLabel = "STEP ${state.activeStepIndex}/${state.totalStepsCount}"
+                chipBgHex = "#EE331E03"
+                chipBorderHex = "#FF9F1C"
+                chipTextHex = "#FFB703"
+            }
             mode == OrbMode.HEARING -> {
                 chipLabel = "HEARING"
                 chipBgHex = "#EE042E1D"
@@ -1179,7 +1192,7 @@ class JarvisOverlayService : Service() {
                 chipTextHex = "#5CFFE0"
             }
             mode == OrbMode.LISTENING -> {
-                chipLabel = "LISTEN"
+                chipLabel = if (state.isAutoListenQuietCycle) "AUTO" else "LISTEN"
                 chipBgHex = "#EE042E1D"
                 chipBorderHex = "#10F088"
                 chipTextHex = "#10F088"
@@ -1203,11 +1216,23 @@ class JarvisOverlayService : Service() {
                 chipBorderHex = "#FF3B30"
                 chipTextHex = "#FFE4E6"
             }
+            state.isWakeWordStandbyActive -> {
+                chipLabel = "JARVIS"
+                chipBgHex = "#EE04282E"
+                chipBorderHex = "#5CFFE0"
+                chipTextHex = "#5CFFE0"
+            }
             state.screenCastEnabled -> {
                 chipLabel = "CAST"
                 chipBgHex = "#EE041828"
                 chipBorderHex = "#4CEEFF"
                 chipTextHex = "#F3CE7A"
+            }
+            state.handsFreeMode -> {
+                chipLabel = "AUTO"
+                chipBgHex = "#EE042E1D"
+                chipBorderHex = "#10F088"
+                chipTextHex = "#10F088"
             }
             else -> {
                 chipLabel = "READY"
@@ -1224,9 +1249,10 @@ class JarvisOverlayService : Service() {
             setStroke(dp(1), Color.parseColor(chipBorderHex))
         }
 
-        val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null
-        cancelCmdChip?.visibility = if (commandBusy) View.VISIBLE else View.GONE
-        btnCancelCmdHud?.visibility = if (commandBusy) View.VISIBLE else View.GONE
+        val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null || state.totalStepsCount > 1
+        val showCancel = commandBusy && state.showCancelCommandButton
+        cancelCmdChip?.visibility = if (showCancel) View.VISIBLE else View.GONE
+        btnCancelCmdHud?.visibility = if (showCancel) View.VISIBLE else View.GONE
         if (state.isScreenRecording) {
             stopRecChip?.text = "■ REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
             stopRecChip?.visibility = View.VISIBLE
@@ -1259,21 +1285,28 @@ class JarvisOverlayService : Service() {
             val badgeLabel = when {
                 state.sensitiveAppActive -> "SHIELD"
                 state.isScreenRecording -> "● REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
+                state.totalStepsCount > 1 && state.activeStepIndex > 0 ->
+                    "STEP ${state.activeStepIndex}/${state.totalStepsCount}"
                 state.isListening && state.isHearingSpeech -> "HEARING"
+                state.isListening && state.isAutoListenQuietCycle -> "AUTO ON"
                 state.isListening -> "LISTEN"
                 state.isProcessing -> "THINK"
                 state.isSpeaking -> "OUTPUT"
                 state.killSwitchBanner != null -> "STOPPED"
+                state.isWakeWordStandbyActive -> "HEY JARVIS"
                 state.screenCastEnabled -> "CAST LIVE"
+                state.handsFreeMode -> "AUTO ON"
                 micFgsActive -> "BG MIC OK"
                 else -> "READY"
             }
             val badgeColor = when {
                 state.sensitiveAppActive || state.killSwitchBanner != null || state.isScreenRecording -> "#FCA5A5"
+                state.totalStepsCount > 1 -> "#FF9F1C"
                 state.isListening && state.isHearingSpeech -> "#5CFFE0"
                 state.isListening -> "#10F088"
                 state.isProcessing -> "#FF9F1C"
                 state.isSpeaking -> "#C084FC"
+                state.isWakeWordStandbyActive -> "#5CFFE0"
                 else -> "#4CEEFF"
             }
             hudBadge?.text = badgeLabel
@@ -1281,22 +1314,24 @@ class JarvisOverlayService : Service() {
             btnHeaderMute?.text = if (state.isMuted) "🔇" else "🔊"
 
             hudTranscript?.text = when {
+                state.totalStepsCount > 1 && state.activeStepIndex > 0 ->
+                    "Step ${state.activeStepIndex}/${state.totalStepsCount} · ${state.activeStepSummary}"
                 state.isListening && state.isHearingSpeech ->
-                    state.partialTranscript.ifBlank { "Hearing your voice..." }
+                    state.partialTranscript.ifBlank { "Sun raha hoon... bolte rahiye" }
+                state.isListening && state.isAutoListenQuietCycle ->
+                    "Auto-Listen ON · Speak anytime"
                 state.isListening ->
                     state.partialTranscript.ifBlank { "Listening... Speak now" }
                 state.isProcessing ->
-                    state.partialTranscript.ifBlank { "Thinking with Gemini..." }
+                    state.partialTranscript.ifBlank { "Thinking..." }
                 state.killSwitchBanner != null ->
                     state.killSwitchBanner
                 state.lastOverlayError.isNotBlank() ->
                     "Error: ${state.lastOverlayError}"
-                state.latestUserText.isNotBlank() || state.latestAssistantReply.isNotBlank() -> {
-                    buildString {
-                        if (state.latestUserText.isNotBlank()) append("You: ${state.latestUserText}\n")
-                        if (state.latestAssistantReply.isNotBlank()) append("J.A.R.V.I.S.: ${state.latestAssistantReply}")
-                    }.trim()
-                }
+                state.latestAssistantReply.isNotBlank() ->
+                    "J.A.R.V.I.S.: ${state.latestAssistantReply}"
+                state.isWakeWordStandbyActive ->
+                    "Say 'Jarvis' or tap Speak."
                 else -> "Tap Speak or Scan to control this screen."
             }
 
@@ -1337,69 +1372,101 @@ class JarvisOverlayService : Service() {
             statusPill?.visibility = View.GONE
             return
         }
-        val isActive = state.isListening || state.isProcessing || state.isSpeaking
-        val isError: Boolean
-        val borderHex: String
-        val bgHex: String
-        val pillText = when {
-            state.isListening && state.isHearingSpeech -> {
-                isError = false
-                borderHex = "#5CFFE0"
-                bgHex = "#EE042E1D"
-                if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Hearing your voice..."
-            }
-            state.isListening -> {
-                isError = false
-                borderHex = "#10F088"
-                bgHex = "#EE042E1D"
-                if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Listening... Speak now"
-            }
-            state.isProcessing -> {
-                isError = false
-                borderHex = "#FF9F1C"
-                bgHex = "#EE331E03"
-                if (state.partialTranscript.isNotBlank()) state.partialTranscript else "Thinking with Gemini..."
-            }
-            state.isSpeaking -> {
-                isError = false
-                borderHex = "#C084FC"
-                bgHex = "#EE240A3D"
-                state.latestAssistantReply.ifBlank { "Speaking reply..." }
-            }
-            state.killSwitchBanner != null -> {
-                isError = true
-                borderHex = "#FF3B30"
-                bgHex = "#F03B0B10"
-                state.killSwitchBanner
-            }
-            state.lastOverlayError.isNotBlank() && !engine.isUiVisible() -> {
-                isError = true
-                borderHex = "#FF3B30"
-                bgHex = "#F07F1D1D"
-                state.lastOverlayError
-            }
-            state.latestAssistantReply.isNotBlank() && !engine.isUiVisible() -> {
-                isError = false
-                borderHex = "#4CEEFF"
-                bgHex = "#EE020814"
-                state.latestAssistantReply
-            }
-            else -> {
-                isError = false
-                borderHex = "#4CEEFF"
-                bgHex = "#EE020814"
-                ""
-            }
+
+        // Reset error dedup latch whenever error clears.
+        if (state.lastOverlayError.isBlank()) {
+            lastDisplayedErrorText = ""
         }
-        if (pillText.isNotEmpty() && (pillText != lastShownText || isActive)) {
-            lastShownText = pillText
+
+        // Quiet Auto-Listen cycles keep the orb green WITHOUT nagging with a floating text pill.
+        if (state.isListening && state.isAutoListenQuietCycle && !state.isHearingSpeech) {
+            mainHandler.removeCallbacks(hideStatusRunnable)
+            statusPill?.visibility = View.GONE
+            return
+        }
+
+        val isMultiStepActive = state.totalStepsCount > 1 && state.activeStepIndex > 0
+        val isActive = state.isListening || state.isProcessing || state.isSpeaking || isMultiStepActive
+
+        if (isActive) {
+            val activeText: String
+            val borderHex: String
+            val bgHex: String
+            when {
+                isMultiStepActive -> {
+                    activeText = "Step ${state.activeStepIndex}/${state.totalStepsCount}: ${state.activeStepSummary}"
+                    borderHex = "#FF9F1C"
+                    bgHex = "#EE331E03"
+                }
+                state.isListening && state.isHearingSpeech -> {
+                    activeText = state.partialTranscript.ifBlank { "Sun raha hoon..." }
+                    borderHex = "#5CFFE0"
+                    bgHex = "#EE042E1D"
+                }
+                state.isListening -> {
+                    activeText = state.partialTranscript.ifBlank { "Listening..." }
+                    borderHex = "#10F088"
+                    bgHex = "#EE042E1D"
+                }
+                state.isProcessing -> {
+                    activeText = state.partialTranscript.ifBlank { "Thinking..." }
+                    borderHex = "#FF9F1C"
+                    bgHex = "#EE331E03"
+                }
+                else -> {
+                    activeText = state.latestAssistantReply.ifBlank { "Speaking..." }
+                    borderHex = "#C084FC"
+                    bgHex = "#EE240A3D"
+                }
+            }
+            lastShownText = activeText
             showTemporaryStatus(
-                text = pillText,
-                isError = isError,
-                autoHide = !isActive,
+                text = activeText,
+                isError = false,
+                autoHide = false,
                 borderHex = borderHex,
                 bgHex = bgHex
             )
+            return
+        }
+
+        // Idle popups: show each brand-new result or error ONCE (never repeat stale commands!).
+        when {
+            state.killSwitchBanner != null && state.killSwitchBanner != lastShownText -> {
+                lastShownText = state.killSwitchBanner
+                showTemporaryStatus(
+                    text = state.killSwitchBanner,
+                    isError = true,
+                    autoHide = true,
+                    borderHex = "#FF3B30",
+                    bgHex = "#F03B0B10",
+                    durationMs = 3600L
+                )
+            }
+            state.lastOverlayError.isNotBlank() && state.lastOverlayError != lastDisplayedErrorText -> {
+                lastDisplayedErrorText = state.lastOverlayError
+                lastShownText = state.lastOverlayError
+                showTemporaryStatus(
+                    text = state.lastOverlayError,
+                    isError = true,
+                    autoHide = true,
+                    borderHex = "#FF3B30",
+                    bgHex = "#F07F1D1D",
+                    durationMs = 3800L
+                )
+            }
+            state.latestReplyId > lastDisplayedReplyId && state.latestAssistantReply.isNotBlank() -> {
+                lastDisplayedReplyId = state.latestReplyId
+                lastShownText = state.latestAssistantReply
+                showTemporaryStatus(
+                    text = state.latestAssistantReply,
+                    isError = false,
+                    autoHide = true,
+                    borderHex = "#4CEEFF",
+                    bgHex = "#EE020814",
+                    durationMs = 2800L
+                )
+            }
         }
     }
 
@@ -1408,7 +1475,8 @@ class JarvisOverlayService : Service() {
         isError: Boolean,
         autoHide: Boolean,
         borderHex: String = if (isError) "#FF3B30" else "#4CEEFF",
-        bgHex: String = if (isError) "#F07F1D1D" else "#EE020814"
+        bgHex: String = if (isError) "#F07F1D1D" else "#EE020814",
+        durationMs: Long = if (isError) 3800L else 2800L
     ) {
         val pill = statusPill ?: return
         pill.text = text
@@ -1420,7 +1488,7 @@ class JarvisOverlayService : Service() {
         pill.visibility = View.VISIBLE
         mainHandler.removeCallbacks(hideStatusRunnable)
         if (autoHide) {
-            mainHandler.postDelayed(hideStatusRunnable, if (isError) 6500L else 5500L)
+            mainHandler.postDelayed(hideStatusRunnable, durationMs)
         }
     }
 

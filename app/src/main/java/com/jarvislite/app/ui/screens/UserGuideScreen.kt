@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.1",
+                        text = "User Guide · v9.2",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,11 +134,16 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = if (isHinglish) {
-                    "New in v9.1: Voice Screenshot & Screen Recording"
+                title = "New in v9.2: Long Speech, Multi-Step, Wake-Word, Tap/Type & Auto-Listen",
+                subtitle = if (isHinglish) {
+                    "• Patient Long-Speech (25s): Ab Jarvis beech me saans lene par jaldi cut nahi karega (2.2s pause patience, 25s max). Controls me 'Pause' pill se 1.1s / 1.5s / 2.2s badlein.\n• Multi-Step Smart Queue: Ek hi lambi baat me kai kaam bolein — 'Pehle torch on karo phir volume 50 percent karo' ya 'YouTube kholne se pehle volume kam karo'. Jarvis sahi order me ek-ek karke poora karega.\n• 'Hey Jarvis' Wake-Word: Controls → 'Hey Jarvis' ON karein; 'Jarvis' bolne par apne aap sunne lagega.\n• Continuous Auto-Listen (Fixed!): Ab 5 silent tries ke baad Auto-Listen band nahi hota, music pause nahi karta, error ke baad recover karta hai, aur Background Orb permission milte hi doosre apps par bhi chalta hai.\n• Upgraded Tap & Type: 'Subscribe dabao', 'लाइक दबाओ', 'Search me Arijit likho', ya 'hello world type karo' — fuzzy Hindi/English matching + Clipboard paste fallback!\n• Cancel Button ON/OFF Switch: Controls ya Settings se 'Cancel Button' OFF karein to kahin bhi Cancel button nahi dikhega.\n• Ultra-Short Results & No Repeats: Sirf 2-5 words me final natija ('Torch ON.', 'Done (2/2)...') — purana command baar-baar popup nahi hoga!"
                 } else {
-                    "New in v9.1: Voice Screenshot & Screen Recording"
-                },
+                    "• Patient Long-Speech (25s): Natural breathing pauses no longer cut off sentences (2.2s default silence patience, up to 25s). Cycle 1.1s / 1.5s / 2.2s from Controls.\n• Multi-Step Ordered Queue: Speak compound commands ('First turn torch on then volume 50%', 'YouTube kholne se pehle volume kam karo'). Steps execute sequentially with per-step SafetyPolicy checks.\n• 'Hey Jarvis' Wake-Word: Toggle 'Hey Jarvis' ON in Controls to wake automatically (1-breath or 2-step).\n• Continuous Auto-Listen Overhaul: No more 5-try cutoff, no music interruption on quiet retries, auto-recovery after transient errors, banking-shield pause/resume, and auto-start Background Orb.\n• Upgraded Tap & Type: Fuzzy Devanagari/English UI matching (900-node BFS) + Clipboard paste fallback + auto-open input box + Enter/Send fallback.\n• Toggleable Cancel Button: Hide or show Cancel Command everywhere (Home, Orb, HUD, Notification).\n• Ultra-Short Replies & No Repeats: 2-5 word outcomes shown once via monotonic reply IDs."
+                }
+            ) {}
+
+            GuideCard(
+                title = "Voice Screenshot & Screen Recording (v9.1)",
                 subtitle = if (isHinglish) {
                     "• Voice Screenshot (Zero-Popup): Bolein 'Screenshot lo', 'Take a screenshot' ya 'स्क्रीनशॉट लो' — seedha Gallery ke Pictures/JarvisLite folder me save ho jayega! (Accessibility Service ON honi chahiye.)\n• Voice Screen Recording: Bolein 'Screen recording start karo' — Android permission popup par 'Start Now' tap karein. HD MP4 video Movies/JarvisLite me save hoti hai.\n• Band karke save karna: Video recording ke dauran mic free rehta hai — bolein 'Screen recording band karo' ya 'Stop recording', ya Home/Orb/Notification par 'Stop REC' dabayein.\n• Safety Shield: PhonePe, GPay, Paytm, BHIM ya kisi banking app par screenshot aur recording start hard-blocked hai; recording chalte waqt banking app khulne par recording apne aap band ho jati hai."
                 } else {

@@ -20,6 +20,8 @@ import com.jarvislite.app.ai.CustomInstructionFormatter
 import com.jarvislite.app.ai.GeminiApiClient
 import com.jarvislite.app.ai.GeminiCallResult
 import com.jarvislite.app.ai.LocalCommandParser
+import com.jarvislite.app.ai.MultiStepCommandParser
+import com.jarvislite.app.ai.ShortReplyFormatter
 import com.jarvislite.app.capture.ScreenRecordConsentActivity
 import com.jarvislite.app.capture.ScreenRecordEvent
 import com.jarvislite.app.capture.ScreenRecordService
@@ -40,8 +42,10 @@ import com.jarvislite.app.model.NoiseCancellationLevel
 import com.jarvislite.app.model.PendingConfirmation
 import com.jarvislite.app.model.PipelineStageStatus
 import com.jarvislite.app.model.PipelineStatus
+import com.jarvislite.app.model.PlannedStep
 import com.jarvislite.app.model.ScreenSnapshot
 import com.jarvislite.app.model.SpeechLocaleOption
+import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.model.VoiceLockSensitivity
 import com.jarvislite.app.model.VoiceProfile
@@ -52,6 +56,7 @@ import com.jarvislite.app.security.AppLockManager
 import com.jarvislite.app.security.BiometricAuthHelper
 import com.jarvislite.app.security.BiometricHardwareStatus
 import com.jarvislite.app.voice.DirectAudioRecorder
+import com.jarvislite.app.voice.JarvisWakeWordManager
 import com.jarvislite.app.voice.SpeechRecognizerManager
 import com.jarvislite.app.voice.TextToSpeechManager
 import com.jarvislite.app.voice.VoiceprintEngine
@@ -107,6 +112,7 @@ data class AssistantUiState(
     val confirmAllActions: Boolean = false,
     val fastLocalMode: Boolean = true,
     val handsFreeMode: Boolean = false,
+    val isAutoListenQuietCycle: Boolean = false,
     val isMuted: Boolean = false,
     val starkHudTheme: Boolean = true,
     val batteryPercent: Int = -1,
@@ -120,6 +126,13 @@ data class AssistantUiState(
     val lastMatchedSpeakerName: String? = null,
     val noiseCancellationLevel: NoiseCancellationLevel = NoiseCancellationLevel.STANDARD,
     val wakeWordAutoListenOnly: Boolean = false,
+    val showCancelCommandButton: Boolean = true,
+    val speechPauseMode: SpeechPauseMode = SpeechPauseMode.PATIENT,
+    val wakeWordAlwaysOn: Boolean = false,
+    val isWakeWordStandbyActive: Boolean = false,
+    val activeStepIndex: Int = 0,
+    val totalStepsCount: Int = 0,
+    val activeStepSummary: String = "",
     val isEnrollingVoice: Boolean = false,
     val enrollmentSpeakerName: String = "",
     val enrollmentSamplesCollected: Int = 0,
@@ -144,6 +157,7 @@ data class AssistantUiState(
     val lastOverlayError: String = "",
     val latestUserText: String = "",
     val latestAssistantReply: String = "",
+    val latestReplyId: Long = 0L,
     val latestActionSummary: String = "",
     val chatHistory: List<ChatTurn> = emptyList(),
     val pipeline: PipelineStatus = PipelineStatus(),
@@ -156,10 +170,10 @@ data class AssistantUiState(
  * App-scoped singleton engine shared by AssistantViewModel (in-app UI) and
  * JarvisOverlayService (floating Jarvis HUD over other apps).
  *
- * v6.0 (Mark-85 Live Screen Cast):
- * - Captures live Accessibility UI maps + API 30+ downscaled JPEG screenshots for Gemini Vision.
- * - Executes tap_id, tap_xy, long_press_xy, click_text, type_text, type_into, swipes, and global actions.
- * - Keeps banking/UPI apps hard-blocked and sensitive taps confirmed.
+ * v9.2 (Patient Long-Speech + Multi-Step Queue + Hey Jarvis + Fuzzy Tap/Type + Auto-Listen Overhaul):
+ * - Continuous hands-free Auto-Listen with zero 5-try cutoff, banking-shield pause/resume, and error recovery.
+ * - Optional always-ready "Jarvis" wake-word standby, toggleable Cancel button, and ultra-short outcomes.
+ * - Ordered multi-step execution queue with per-step SafetyPolicy checks and confirmation pause/resume.
  */
 class JarvisEngine private constructor(context: Context) {
 
@@ -213,6 +227,7 @@ class JarvisEngine private constructor(context: Context) {
     private val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val logIdGen = AtomicLong(1L)
+    private val replyIdGen = AtomicLong(0L)
     private val timeFormatter = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val shortTimeFormatter = SimpleDateFormat("hh:mm a", Locale.US)
 
@@ -222,9 +237,24 @@ class JarvisEngine private constructor(context: Context) {
     private var ttsFallbackJob: Job? = null
     private var speakingIndicatorJob: Job? = null
     private var listenStartJob: Job? = null
+    private var stepQueueJob: Job? = null
     private var activeAudioFocusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var consecutiveEmptyAutoListenCount: Int = 0
+    private var consecutiveAutoErrorCount: Int = 0
+
+    // Multi-step sequential command queue
+    private val pendingStepQueue = ArrayDeque<PlannedStep>()
+    private val completedStepsInQueue = mutableListOf<PlannedStep>()
+    private var totalStepsInCurrentPlan: Int = 0
+    private var activeQueueUserCommand: String = ""
+    private var pendingConfirmationFromQueue: Boolean = false
+
+    @Volatile
+    private var wakeWordFallbackToDirectAudio: Boolean = false
+
+    @Volatile
+    private var postActionAutoDelayMs: Long = 550L
 
     @Volatile
     private var pendingAutoListenUtteranceId: String? = null
@@ -259,6 +289,8 @@ class JarvisEngine private constructor(context: Context) {
     private val enrollmentSamples = mutableListOf<FloatArray>()
     private var enrollmentIsOwner: Boolean = false
 
+    private fun nextReplyId(): Long = replyIdGen.incrementAndGet()
+
     private val _state = MutableStateFlow(
         run {
             val savedUsers = prefs.getAllowedPasscodeUsers()
@@ -285,6 +317,9 @@ class JarvisEngine private constructor(context: Context) {
                 voiceProfiles = prefs.getVoiceProfiles(),
                 noiseCancellationLevel = NoiseCancellationLevel.fromId(prefs.getNoiseCancellationLevel()),
                 wakeWordAutoListenOnly = prefs.isWakeWordAutoListenOnly(),
+                showCancelCommandButton = prefs.isShowCancelCommandButton(),
+                speechPauseMode = SpeechPauseMode.fromId(prefs.getSpeechPauseMode()),
+                wakeWordAlwaysOn = prefs.isWakeWordAlwaysOn(),
                 patternLearningEnabled = prefs.isPatternLearningEnabled(),
                 turboSpeedMode = prefs.isTurboSpeedModeEnabled(),
                 learnedPatterns = prefs.getLearnedPatterns(),
@@ -301,6 +336,21 @@ class JarvisEngine private constructor(context: Context) {
     )
     val state: StateFlow<AssistantUiState> = _state.asStateFlow()
 
+    private val wakeWordManager = JarvisWakeWordManager(
+        context = appContext,
+        onStandbyStateChanged = { active ->
+            _state.update { it.copy(isWakeWordStandbyActive = active) }
+        },
+        onWakeWordDetected = { fullTranscript, commandAfterWake, isPartial ->
+            handleWakeWordTriggered(fullTranscript, commandAfterWake, isPartial)
+        },
+        onFallbackToDirectAudioStandby = { reason ->
+            appendLog(LogLevel.INFO, reason)
+            wakeWordFallbackToDirectAudio = true
+            resumeStandbyOrAutoListen(500L)
+        }
+    )
+
     private val ttsManager = TextToSpeechManager(appContext) { statusMessage ->
         appendLog(LogLevel.TTS, statusMessage)
     }.apply {
@@ -316,7 +366,7 @@ class JarvisEngine private constructor(context: Context) {
                 pendingAutoListenUtteranceId = null
                 ttsFallbackJob?.cancel()
                 ttsFallbackJob = null
-                scheduleHandsFreeListen(if (_state.value.turboSpeedMode) 320L else 550L)
+                resumeStandbyOrAutoListen(postActionAutoDelayMs)
             } else {
                 abandonAudioFocus()
                 releaseWakeLock()
@@ -330,6 +380,7 @@ class JarvisEngine private constructor(context: Context) {
                 s.copy(
                     isListening = listening,
                     isHearingSpeech = if (!listening) false else s.isHearingSpeech,
+                    isAutoListenQuietCycle = if (!listening) false else s.isAutoListenQuietCycle,
                     voiceRmsLevel = if (!listening) 0f else s.voiceRmsLevel
                 )
             }
@@ -338,12 +389,17 @@ class JarvisEngine private constructor(context: Context) {
             _state.update { it.copy(voiceRmsLevel = rms) }
         },
         onSpeechDetectedChanged = { hearing ->
-            _state.update { it.copy(isHearingSpeech = hearing) }
+            _state.update { s ->
+                s.copy(
+                    isHearingSpeech = hearing,
+                    isAutoListenQuietCycle = if (hearing) false else s.isAutoListenQuietCycle
+                )
+            }
         },
         onStatusUpdate = { status ->
             _state.update { s ->
                 s.copy(
-                    partialTranscript = status,
+                    partialTranscript = if (s.isAutoListenQuietCycle && !s.isHearingSpeech) "" else status,
                     pipeline = s.pipeline.copy(
                         recognizedSpeech = status,
                         speechStatus = PipelineStageStatus.RUNNING
@@ -357,6 +413,7 @@ class JarvisEngine private constructor(context: Context) {
                 handleVoiceEnrollmentSample(cleanPcm)
             } else {
                 consecutiveEmptyAutoListenCount = 0
+                consecutiveAutoErrorCount = 0
                 val current = _state.value
                 val hasActiveVoiceProfiles = current.voiceProfiles.any { it.enabled }
                 if (current.voiceLockEnabled && hasActiveVoiceProfiles) {
@@ -386,6 +443,7 @@ class JarvisEngine private constructor(context: Context) {
                                     )
                                 )
                             }
+                            scheduleAutoRecoveryAfterError()
                         }
                         return@DirectAudioRecorder
                     } else {
@@ -415,6 +473,7 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { s ->
                     s.copy(
                         isHearingSpeech = false,
+                        isAutoListenQuietCycle = false,
                         partialTranscript = "",
                         voiceRmsLevel = 0f,
                         lastOverlayError = errorMsg,
@@ -425,6 +484,7 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
+                scheduleAutoRecoveryAfterError()
             }
         },
         onMicSilencedByOs = { reason ->
@@ -447,6 +507,7 @@ class JarvisEngine private constructor(context: Context) {
                 s.copy(
                     isListening = listening,
                     isHearingSpeech = if (!listening) false else s.isHearingSpeech,
+                    isAutoListenQuietCycle = if (!listening) false else s.isAutoListenQuietCycle,
                     partialTranscript = if (!listening) "" else s.partialTranscript,
                     voiceRmsLevel = if (!listening) 0f else s.voiceRmsLevel
                 )
@@ -456,7 +517,8 @@ class JarvisEngine private constructor(context: Context) {
             _state.update { s ->
                 s.copy(
                     voiceRmsLevel = rms,
-                    isHearingSpeech = s.isListening && rms > 0.35f
+                    isHearingSpeech = s.isListening && rms > 0.35f,
+                    isAutoListenQuietCycle = if (s.isListening && rms > 0.35f) false else s.isAutoListenQuietCycle
                 )
             }
         },
@@ -464,6 +526,7 @@ class JarvisEngine private constructor(context: Context) {
             _state.update { s ->
                 s.copy(
                     isHearingSpeech = true,
+                    isAutoListenQuietCycle = false,
                     partialTranscript = partial,
                     pipeline = s.pipeline.copy(
                         recognizedSpeech = "Listening: \"$partial\"",
@@ -474,6 +537,7 @@ class JarvisEngine private constructor(context: Context) {
         },
         onFinalResult = { transcript ->
             abandonAudioFocus()
+            consecutiveAutoErrorCount = 0
             if (shouldRejectForMissingWakeWord(transcript)) {
                 releaseWakeLock()
                 return@SpeechRecognizerManager
@@ -488,6 +552,7 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { s ->
                     s.copy(
                         isHearingSpeech = false,
+                        isAutoListenQuietCycle = false,
                         partialTranscript = "",
                         voiceRmsLevel = 0f,
                         lastOverlayError = errorMsg,
@@ -498,6 +563,7 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
+                scheduleAutoRecoveryAfterError()
             }
         },
         onDiagnostic = { info ->
@@ -508,7 +574,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.1 (Voice Screenshot & Screen Recording + Voice Lock + App Lock + DSP Noise Cancel) ready | Model=${prefs.getModelName()} | NC=${prefs.getNoiseCancellationLevel()} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.2 (Patient Speech + Multi-Step Queue + Hey Jarvis + Fuzzy Tap/Type + Continuous Auto-Listen) ready | Model=${prefs.getModelName()} | Pause=${prefs.getSpeechPauseMode()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         observeScreenRecordState()
@@ -533,11 +599,28 @@ class JarvisEngine private constructor(context: Context) {
         }
         scope.launch {
             MyControlAccessibilityService.isSensitiveAppActive.collect { active ->
+                val wasActive = _state.value.sensitiveAppActive
                 _state.update { s ->
                     s.copy(
                         sensitiveAppActive = active,
                         screenCastVisionReady = s.screenCastEnabled && s.accessibilityServiceConnected && !active
                     )
+                }
+                if (active && !wasActive) {
+                    wakeWordManager.pause()
+                    handsFreeJob?.cancel()
+                    handsFreeJob = null
+                    if (currentListenWasAutoRetry && _state.value.isListening) {
+                        directAudioRecorder.cancel()
+                        speechManager.cancel()
+                    }
+                    appendLog(LogLevel.SAFETY, "Banking/UPI shield active — paused Auto-Listen / Wake-Word temporarily.")
+                } else if (!active && wasActive) {
+                    val cur = _state.value
+                    if (cur.handsFreeMode || cur.wakeWordAlwaysOn) {
+                        appendLog(LogLevel.INFO, "Left banking/UPI app — resuming Auto-Listen / Wake-Word.")
+                        resumeStandbyOrAutoListen(800L)
+                    }
                 }
             }
         }
@@ -564,14 +647,14 @@ class JarvisEngine private constructor(context: Context) {
                         _state.update { s ->
                             s.copy(
                                 lastOverlayError = "",
-                                latestActionSummary = "Recording screen...",
+                                latestActionSummary = "Recording...",
                                 pipeline = s.pipeline.copy(
                                     executionResult = "Screen recording LIVE (say 'stop recording' to save)",
                                     executionStatus = PipelineStageStatus.SUCCESS
                                 )
                             )
                         }
-                        speakReply("Screen recording shuru ho gayi, sir.", autoFollowUp = false)
+                        speakReply("Recording started.", autoFollowUp = false)
                     }
                     is ScreenRecordEvent.Saved -> {
                         val msg = "Screen recording saved to ${event.fileName} (${event.durationSec}s)"
@@ -579,7 +662,8 @@ class JarvisEngine private constructor(context: Context) {
                         _state.update { s ->
                             s.copy(
                                 lastOverlayError = "",
-                                latestAssistantReply = "Recording Gallery me save ho gayi, sir.",
+                                latestAssistantReply = "Recording saved.",
+                                latestReplyId = nextReplyId(),
                                 latestActionSummary = msg,
                                 pipeline = s.pipeline.copy(
                                     executionResult = msg,
@@ -587,7 +671,9 @@ class JarvisEngine private constructor(context: Context) {
                                 )
                             )
                         }
-                        speakReply("Screen recording save ho gayi Gallery me, sir.", autoFollowUp = false)
+                        val auto = _state.value.handsFreeMode || _state.value.wakeWordAlwaysOn
+                        postActionAutoDelayMs = 600L
+                        speakReply("Recording saved.", autoFollowUp = auto)
                     }
                     is ScreenRecordEvent.StoppedForSafety -> {
                         val savedNote = if (event.savedFileName != null) " (saved clip before switch)" else ""
@@ -596,7 +682,8 @@ class JarvisEngine private constructor(context: Context) {
                         _state.update { s ->
                             s.copy(
                                 lastOverlayError = msg,
-                                latestAssistantReply = msg,
+                                latestAssistantReply = "Banking app: recording stopped.",
+                                latestReplyId = nextReplyId(),
                                 latestActionSummary = "Safety Stop",
                                 pipeline = s.pipeline.copy(
                                     executionResult = msg,
@@ -604,14 +691,15 @@ class JarvisEngine private constructor(context: Context) {
                                 )
                             )
                         }
-                        speakReply("Banking app khulne par screen recording safety ke liye band kar di, sir.", autoFollowUp = false)
+                        speakReply("Banking app: recording stopped.", autoFollowUp = false)
                     }
                     is ScreenRecordEvent.Error -> {
                         appendLog(LogLevel.ERROR, "Screen recording error: ${event.message}")
                         _state.update { s ->
                             s.copy(
                                 lastOverlayError = event.message,
-                                latestAssistantReply = event.message,
+                                latestAssistantReply = "Recording failed.",
+                                latestReplyId = nextReplyId(),
                                 latestActionSummary = "Record Error",
                                 pipeline = s.pipeline.copy(
                                     executionResult = event.message,
@@ -619,7 +707,9 @@ class JarvisEngine private constructor(context: Context) {
                                 )
                             )
                         }
-                        speakReply("Screen recording start nahi ho payi, sir.", autoFollowUp = false)
+                        val auto = _state.value.handsFreeMode || _state.value.wakeWordAlwaysOn
+                        postActionAutoDelayMs = 900L
+                        speakReply("Recording failed.", autoFollowUp = auto)
                     }
                 }
             }
@@ -818,17 +908,52 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     fun setUiInForeground(inForeground: Boolean) {
+        val wasForeground = isUiInForeground
         isUiInForeground = inForeground
+        if (inForeground && !wasForeground) {
+            val cur = _state.value
+            if ((cur.handsFreeMode || cur.wakeWordAlwaysOn) &&
+                !cur.isAppLocked &&
+                !cur.isListening &&
+                !cur.isProcessing &&
+                !cur.isSpeaking &&
+                !cur.sensitiveAppActive &&
+                !MyControlAccessibilityService.emergencyStopped.get()
+            ) {
+                resumeStandbyOrAutoListen(550L)
+            }
+        } else if (!inForeground && !_state.value.isOverlayRunning) {
+            wakeWordManager.pause()
+            handsFreeJob?.cancel()
+            handsFreeJob = null
+        }
     }
 
     fun isUiVisible(): Boolean = isUiInForeground
 
     fun setOverlayRunning(running: Boolean, micFgsActive: Boolean = false) {
+        val wasRunning = _state.value.isOverlayRunning
         _state.update {
             it.copy(
                 isOverlayRunning = running,
                 overlayMicFgsActive = running && micFgsActive
             )
+        }
+        if (running && !wasRunning) {
+            val cur = _state.value
+            if ((cur.handsFreeMode || cur.wakeWordAlwaysOn) &&
+                !cur.isListening &&
+                !cur.isProcessing &&
+                !cur.isSpeaking &&
+                !cur.sensitiveAppActive &&
+                !MyControlAccessibilityService.emergencyStopped.get()
+            ) {
+                resumeStandbyOrAutoListen(600L)
+            }
+        } else if (!running && !isUiInForeground) {
+            wakeWordManager.pause()
+            handsFreeJob?.cancel()
+            handsFreeJob = null
         }
     }
 
@@ -893,6 +1018,9 @@ class JarvisEngine private constructor(context: Context) {
                 confirmAllActions = prefs.isConfirmAllActionsEnabled(),
                 fastLocalMode = prefs.isFastLocalModeEnabled(),
                 handsFreeMode = prefs.isHandsFreeModeEnabled(),
+                showCancelCommandButton = prefs.isShowCancelCommandButton(),
+                speechPauseMode = SpeechPauseMode.fromId(prefs.getSpeechPauseMode()),
+                wakeWordAlwaysOn = prefs.isWakeWordAlwaysOn(),
                 isMuted = prefs.isMuted(),
                 voiceCaptureMode = mode,
                 activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
@@ -939,8 +1067,9 @@ class JarvisEngine private constructor(context: Context) {
 
     fun toggleHandsFreeMode(enabled: Boolean) {
         prefs.setHandsFreeModeEnabled(enabled)
-        _state.update { it.copy(handsFreeMode = enabled) }
+        _state.update { it.copy(handsFreeMode = enabled, isAutoListenQuietCycle = false) }
         consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
         if (!enabled) {
             handsFreeJob?.cancel()
             handsFreeJob = null
@@ -949,15 +1078,30 @@ class JarvisEngine private constructor(context: Context) {
             listenStartJob?.cancel()
             listenStartJob = null
             pendingAutoListenUtteranceId = null
-            appendLog(LogLevel.INFO, "Hands-Free Auto-Listen: OFF")
+            if (_state.value.isListening && currentListenWasAutoRetry) {
+                directAudioRecorder.cancel()
+                speechManager.cancel()
+                abandonAudioFocus()
+                releaseWakeLock()
+            }
+            appendLog(LogLevel.INFO, "Continuous Auto-Listen: OFF")
+            if (_state.value.wakeWordAlwaysOn) {
+                resumeStandbyOrAutoListen(350L)
+            }
         } else {
-            appendLog(LogLevel.INFO, "Hands-Free Auto-Listen: ON")
-            if (_state.value.micPermissionGranted &&
-                !_state.value.isListening &&
-                !_state.value.isProcessing &&
+            appendLog(LogLevel.INFO, "Continuous Auto-Listen: ON")
+            val cur = _state.value
+            if (cur.micPermissionGranted &&
+                !cur.isListening &&
+                !cur.isProcessing &&
+                !cur.sensitiveAppActive &&
                 !MyControlAccessibilityService.emergencyStopped.get()
             ) {
-                startVoiceListening(isAutoRetry = false)
+                if (cur.wakeWordAlwaysOn) {
+                    resumeStandbyOrAutoListen(250L)
+                } else {
+                    startVoiceListening(isAutoRetry = false)
+                }
             }
         }
     }
@@ -1001,6 +1145,7 @@ class JarvisEngine private constructor(context: Context) {
             stopVoiceListening()
         } else {
             consecutiveEmptyAutoListenCount = 0
+            consecutiveAutoErrorCount = 0
             startVoiceListening(isAutoRetry = false)
         }
     }
@@ -1022,6 +1167,9 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
+        // Always pause continuous wake-word SpeechRecognizer before opening active mic capture.
+        wakeWordManager.pause()
+
         handsFreeJob?.cancel()
         handsFreeJob = null
         ttsFallbackJob?.cancel()
@@ -1032,9 +1180,7 @@ class JarvisEngine private constructor(context: Context) {
         listenStartJob = null
         pendingAutoListenUtteranceId = null
         currentListenWasAutoRetry = isAutoRetry
-        if (!isAutoRetry) {
-            triedAndroidFallbackForCurrentTap = false
-        }
+        triedAndroidFallbackForCurrentTap = false
         ttsManager.stop()
         MyControlAccessibilityService.emergencyStopped.set(false)
 
@@ -1054,12 +1200,16 @@ class JarvisEngine private constructor(context: Context) {
         val actuallyDirect = useDirectAudio && hasKey
         usingDirectRecorderForCurrentSession = actuallyDirect
 
-        requestRecordingAudioFocus()
-        acquireShortWakeLock(20_000L)
+        // Skip exclusive audio focus on quiet Auto-Listen retries so music/YouTube isn't paused repeatedly.
+        if (!isAutoRetry) {
+            requestRecordingAudioFocus()
+        }
+        acquireShortWakeLock(35_000L)
 
         _state.update {
             it.copy(
                 isListening = true,
+                isAutoListenQuietCycle = isAutoRetry,
                 isSpeaking = false,
                 killSwitchBanner = null,
                 suggestSystemVoicePopup = false,
@@ -1068,8 +1218,10 @@ class JarvisEngine private constructor(context: Context) {
                 partialTranscript = "",
                 activeVoiceEngineLabel = if (actuallyDirect) "Gemini Direct Audio" else "Android Speech",
                 pipeline = PipelineStatus(
-                    recognizedSpeech = if (actuallyDirect) {
-                        "Direct Audio listening... Speak now"
+                    recognizedSpeech = if (isAutoRetry) {
+                        "Auto-Listen active..."
+                    } else if (actuallyDirect) {
+                        "Listening (${it.speechPauseMode.label})... bolte rahiye"
                     } else {
                         "Listening (${it.selectedLocale.tag})..."
                     },
@@ -1078,7 +1230,7 @@ class JarvisEngine private constructor(context: Context) {
             )
         }
 
-        val timeoutMs = if (_state.value.handsFreeMode) {
+        val timeoutMs = if (_state.value.handsFreeMode || (_state.value.wakeWordAlwaysOn && wakeWordFallbackToDirectAudio)) {
             AUTO_LISTEN_TIMEOUT_MS
         } else {
             DirectAudioRecorder.DEFAULT_NO_SPEECH_TIMEOUT_MS
@@ -1104,22 +1256,32 @@ class JarvisEngine private constructor(context: Context) {
         if (useDirectAudio) {
             speechManager.cancel()
             val nc = _state.value.noiseCancellationLevel
-            val silenceMs = if (_state.value.turboSpeedMode) {
-                DirectAudioRecorder.FAST_SILENCE_AUTO_STOP_MS
+            val pauseMode = _state.value.speechPauseMode
+            val statusLabel = if (currentListenWasAutoRetry) {
+                "Auto-Listen active..."
             } else {
-                DirectAudioRecorder.STANDARD_SILENCE_AUTO_STOP_MS
+                "Listening... bolte rahiye"
             }
-            appendLog(LogLevel.SPEECH, "Started Direct Audio (NC=${nc.label}, cutoff=${silenceMs}ms).")
+            if (!currentListenWasAutoRetry || consecutiveEmptyAutoListenCount == 0) {
+                appendLog(
+                    LogLevel.SPEECH,
+                    "Started Direct Audio (NC=${nc.label}, pause=${pauseMode.silenceMs}ms, auto=${currentListenWasAutoRetry})."
+                )
+            }
             directAudioRecorder.startRecording(
                 noSpeechTimeoutMs = noSpeechTimeoutMs,
                 noiseCancellationLevel = nc,
-                silenceAutoStopMs = silenceMs,
+                silenceAutoStopMs = pauseMode.silenceMs,
+                shortSpeechSilenceMs = pauseMode.shortSpeechSilenceMs,
+                statusLabel = statusLabel,
                 enrollmentMode = false,
                 allowSoftSpeechFallback = !currentListenWasAutoRetry
             )
         } else {
             directAudioRecorder.cancel()
-            appendLog(LogLevel.SPEECH, "Started Android SpeechRecognizer (${_state.value.selectedLocale.tag}).")
+            if (!currentListenWasAutoRetry || consecutiveEmptyAutoListenCount == 0) {
+                appendLog(LogLevel.SPEECH, "Started Android SpeechRecognizer (${_state.value.selectedLocale.tag}).")
+            }
             speechManager.startListening(_state.value.selectedLocale.tag)
         }
     }
@@ -1136,12 +1298,33 @@ class JarvisEngine private constructor(context: Context) {
                 it.copy(
                     isListening = false,
                     isHearingSpeech = false,
+                    isAutoListenQuietCycle = false,
                     voiceRmsLevel = 0f,
                     partialTranscript = ""
                 )
             }
         } else {
             speechManager.stopListening()
+        }
+    }
+
+    private fun handleWakeWordTriggered(
+        fullTranscript: String,
+        commandAfterWake: String,
+        isPartial: Boolean
+    ) {
+        if (MyControlAccessibilityService.emergencyStopped.get() || _state.value.sensitiveAppActive) {
+            return
+        }
+        consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
+        val hasVoiceLock = _state.value.voiceLockEnabled && _state.value.voiceProfiles.any { it.enabled }
+        playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, 45, 45)
+        appendLog(LogLevel.SPEECH, "Wake word 'Jarvis' detected: \"$fullTranscript\"")
+        if (!hasVoiceLock && commandAfterWake.isNotBlank() && !isPartial) {
+            handleTranscript(commandAfterWake, "wake-word")
+        } else {
+            startVoiceListening(isAutoRetry = false)
         }
     }
 
@@ -1155,6 +1338,7 @@ class JarvisEngine private constructor(context: Context) {
             _state.update { s ->
                 s.copy(
                     isHearingSpeech = false,
+                    isAutoListenQuietCycle = false,
                     partialTranscript = msg,
                     voiceRmsLevel = 0f,
                     activeVoiceEngineLabel = "Android Speech",
@@ -1173,6 +1357,7 @@ class JarvisEngine private constructor(context: Context) {
                 s.copy(
                     isListening = false,
                     isHearingSpeech = false,
+                    isAutoListenQuietCycle = false,
                     partialTranscript = "",
                     voiceRmsLevel = 0f,
                     lastOverlayError = guidance,
@@ -1227,7 +1412,9 @@ class JarvisEngine private constructor(context: Context) {
 
     private fun shouldRejectForMissingWakeWord(transcript: String): Boolean {
         val current = _state.value
-        if (!currentListenWasAutoRetry || !current.handsFreeMode || !current.wakeWordAutoListenOnly) {
+        val wakeGuardActive = (current.handsFreeMode && current.wakeWordAutoListenOnly) ||
+            (current.wakeWordAlwaysOn && wakeWordFallbackToDirectAudio)
+        if (!currentListenWasAutoRetry || !wakeGuardActive) {
             return false
         }
         if (VoiceprintEngine.containsWakeWord(transcript)) {
@@ -1268,7 +1455,7 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
-        acquireShortWakeLock(25_000L)
+        acquireShortWakeLock(35_000L)
         val kb = (wavBytes.size / 1024).coerceAtLeast(1)
         val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
         val patTag = if (learnedBlock.isNotBlank()) " [Patterns]" else ""
@@ -1315,7 +1502,8 @@ class JarvisEngine private constructor(context: Context) {
                         s.copy(
                             isProcessing = false,
                             lastOverlayError = result.errorMessage,
-                            latestAssistantReply = result.errorMessage,
+                            latestAssistantReply = if (result.httpCode == 503 || result.httpCode == 429) "Server busy. Retry." else "API error.",
+                            latestReplyId = nextReplyId(),
                             pipeline = s.pipeline.copy(
                                 apiStatus = "Audio API failed (${result.latencyMs} ms): ${result.errorMessage}",
                                 apiStageStatus = PipelineStageStatus.ERROR,
@@ -1327,11 +1515,13 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     }
                     val spokenError = if (result.httpCode == 503 || result.httpCode == 429) {
-                        "Gemini server abhi busy hai. 2 second baad dobara bolein."
+                        "Server busy. Retry."
                     } else {
-                        "Audio command process nahi ho paya. Debug console check kijiye."
+                        "API error."
                     }
-                    speakReply(spokenError, autoFollowUp = false)
+                    val recover = shouldAutoFollowUpAfterError()
+                    postActionAutoDelayMs = 2400L
+                    speakReply(spokenError, autoFollowUp = recover)
                 }
 
                 is GeminiCallResult.Success -> {
@@ -1341,7 +1531,8 @@ class JarvisEngine private constructor(context: Context) {
                     // Filter silence / fan-noise-only audio without polluting chat with "(Voice command)".
                     if (action.transcript.isBlank() &&
                         action.action == ActionType.NONE &&
-                        action.spokenReply.isBlank()
+                        action.spokenReply.isBlank() &&
+                        action.steps.isEmpty()
                     ) {
                         releaseWakeLock()
                         appendLog(LogLevel.SPEECH, "Audio had only background noise / no clear speech.")
@@ -1366,28 +1557,59 @@ class JarvisEngine private constructor(context: Context) {
                         return@launch
                     }
 
-                    val heardText = action.transcript.ifBlank { "(Voice command)" }
+                    val rawTranscript = action.transcript
+                    val heardText = rawTranscript.ifBlank { "(Voice command)" }
 
                     // Optional Auto-Listen wake-word guard rejects stray room speech.
-                    if (action.transcript.isNotBlank() && shouldRejectForMissingWakeWord(action.transcript)) {
+                    if (rawTranscript.isNotBlank() && shouldRejectForMissingWakeWord(rawTranscript)) {
                         releaseWakeLock()
                         _state.update { it.copy(isProcessing = false, partialTranscript = "") }
                         return@launch
                     }
 
-                    // Backup via Learned Command Pattern when Gemini returned NONE/low-confidence.
+                    val strippedTranscript = if (rawTranscript.isNotBlank() && VoiceprintEngine.containsWakeWord(rawTranscript)) {
+                        VoiceprintEngine.extractCommandAfterWakeWord(rawTranscript).ifBlank { rawTranscript }
+                    } else {
+                        rawTranscript
+                    }
+
+                    // Upgrade to local multi-step plan when Gemini missed compound steps on a clean transcript.
+                    if (screenSnapshot == null &&
+                        _state.value.fastLocalMode &&
+                        action.steps.size < 2 &&
+                        strippedTranscript.isNotBlank()
+                    ) {
+                        val multiPlan = MultiStepCommandParser.parse(strippedTranscript)
+                        val ruleBlocked = multiPlan != null && CustomInstructionFormatter.ruleMayAffectCommand(
+                            instructions = _state.value.customInstructions,
+                            enabled = _state.value.customInstructionsEnabled,
+                            command = strippedTranscript,
+                            localAction = multiPlan
+                        )
+                        if (multiPlan != null && !ruleBlocked) {
+                            appendLog(LogLevel.LOCAL, "Upgraded audio transcript to ${multiPlan.steps.size}-step plan.")
+                            action = multiPlan.copy(
+                                transcript = rawTranscript,
+                                isLowConfidence = action.isLowConfidence
+                            )
+                        }
+                    }
+
+                    // Backup via Learned Command Pattern when Gemini returned NONE/low-confidence (single-step only).
                     if (screenSnapshot == null &&
                         _state.value.patternLearningEnabled &&
+                        action.steps.size < 2 &&
                         (action.action == ActionType.NONE || action.isLowConfidence) &&
-                        action.transcript.isNotBlank()
+                        strippedTranscript.isNotBlank() &&
+                        !MultiStepCommandParser.looksMultiStep(strippedTranscript)
                     ) {
                         val patternMatch = CommandPatternLearner.findBestMatch(
-                            rawInput = action.transcript,
+                            rawInput = strippedTranscript,
                             patterns = _state.value.learnedPatterns,
                             requireEstablished = true
                         )
                         if (patternMatch != null) {
-                            val patAction = CommandPatternLearner.toAssistantAction(patternMatch, action.transcript)
+                            val patAction = CommandPatternLearner.toAssistantAction(patternMatch, strippedTranscript)
                             appendLog(
                                 LogLevel.LOCAL,
                                 "Audio transcript matched learned pattern '${patternMatch.samplePhrase}' (${patternMatch.hitCount}x)."
@@ -1400,21 +1622,22 @@ class JarvisEngine private constructor(context: Context) {
                     }
 
                     // Force confirmation if Gemini proposed an action with an empty transcript.
-                    if (action.action != ActionType.NONE && action.transcript.isBlank()) {
+                    if (action.action != ActionType.NONE && rawTranscript.isBlank()) {
                         action = action.copy(isLowConfidence = true)
                     }
 
-                    // Transcript-vs-Action deterministic sanity guard:
-                    // Correct NONE or mismatched Gemini actions when the transcript is a clear local command.
+                    // Transcript-vs-Action deterministic sanity guard (never override multi-step plans!).
                     if (screenSnapshot == null &&
                         _state.value.fastLocalMode &&
-                        action.transcript.isNotBlank()
+                        action.steps.size < 2 &&
+                        strippedTranscript.isNotBlank() &&
+                        !MultiStepCommandParser.looksMultiStep(strippedTranscript)
                     ) {
-                        val localMatch = LocalCommandParser.parse(action.transcript)
+                        val localMatch = LocalCommandParser.parse(strippedTranscript)
                         val ruleBlocked = CustomInstructionFormatter.ruleMayAffectCommand(
                             instructions = _state.value.customInstructions,
                             enabled = _state.value.customInstructionsEnabled,
-                            command = action.transcript,
+                            command = strippedTranscript,
                             localAction = localMatch
                         )
                         if (localMatch != null &&
@@ -1427,7 +1650,7 @@ class JarvisEngine private constructor(context: Context) {
                                 "Verified/corrected audio action '${action.rawActionName}' -> '${localMatch.rawActionName}' from transcript."
                             )
                             action = localMatch.copy(
-                                transcript = action.transcript,
+                                transcript = rawTranscript,
                                 spokenReply = applyPreferredAddress(localMatch.spokenReply),
                                 isLowConfidence = action.isLowConfidence
                             )
@@ -1453,7 +1676,7 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    evaluateAndDispatch(heardText, action)
+                    dispatchActionOrQueue(heardText, action)
                 }
             }
         }
@@ -1473,6 +1696,7 @@ class JarvisEngine private constructor(context: Context) {
         listenStartJob = null
         pendingAutoListenUtteranceId = null
         consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
         MyControlAccessibilityService.emergencyStopped.set(false)
         appendLog(LogLevel.SPEECH, "Text command: \"$command\"")
         _state.update { state ->
@@ -1505,6 +1729,7 @@ class JarvisEngine private constructor(context: Context) {
         listenStartJob = null
         pendingAutoListenUtteranceId = null
         consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
         MyControlAccessibilityService.emergencyStopped.set(false)
         appendLog(LogLevel.SPEECH, "Quick command: \"$command\"")
         _state.update { state ->
@@ -1527,11 +1752,13 @@ class JarvisEngine private constructor(context: Context) {
 
     private fun handleTranscript(transcript: String, sourceTag: String) {
         consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
         appendLog(LogLevel.SPEECH, "Recognized ($sourceTag): \"$transcript\"")
         _state.update { state ->
             state.copy(
                 partialTranscript = "",
                 isHearingSpeech = false,
+                isAutoListenQuietCycle = false,
                 voiceRmsLevel = 0f,
                 lastOverlayError = "",
                 latestUserText = transcript,
@@ -1552,22 +1779,58 @@ class JarvisEngine private constructor(context: Context) {
         val apiKey = prefs.getApiKey()
         val customRulesBlock = activeCustomInstructionsBlock()
         val learnedBlock = activeLearnedPatternsBlock()
+        val cleanCmd = if (VoiceprintEngine.containsWakeWord(command)) {
+            VoiceprintEngine.extractCommandAfterWakeWord(command).ifBlank { command }
+        } else {
+            command
+        }
+        val isMultiStepCandidate = MultiStepCommandParser.looksMultiStep(cleanCmd)
 
-        // 1a. Learned Command Pattern Fast-Path (<10ms) — still routed through SafetyPolicy.
-        if (allowLocalFastPath && _state.value.patternLearningEnabled && _state.value.fastLocalMode) {
+        // 1. Multi-Step Sequential Command Parser (runs BEFORE greedy single-step shortcuts)
+        if (allowLocalFastPath && _state.value.fastLocalMode) {
+            val multiAction = MultiStepCommandParser.parse(cleanCmd)
+            if (multiAction != null) {
+                val ruleAffects = apiKey.isNotEmpty() && CustomInstructionFormatter.ruleMayAffectCommand(
+                    instructions = _state.value.customInstructions,
+                    enabled = _state.value.customInstructionsEnabled,
+                    command = cleanCmd,
+                    localAction = multiAction
+                )
+                if (!ruleAffects) {
+                    appendLog(LogLevel.LOCAL, "Local multi-step plan (${multiAction.steps.size} steps).")
+                    appendLog(LogLevel.JSON, multiAction.rawJson)
+                    _state.update { s ->
+                        s.copy(
+                            isProcessing = false,
+                            pipeline = s.pipeline.copy(
+                                apiStatus = "MULTI-STEP PLAN (${multiAction.steps.size} steps)",
+                                apiStageStatus = PipelineStageStatus.SUCCESS,
+                                parsedJson = multiAction.rawJson,
+                                jsonStatus = PipelineStageStatus.SUCCESS
+                            )
+                        )
+                    }
+                    dispatchActionOrQueue(cleanCmd, multiAction)
+                    return
+                }
+            }
+        }
+
+        // 1a. Learned Command Pattern Fast-Path (<10ms, skipped for compound multi-step commands)
+        if (allowLocalFastPath && _state.value.patternLearningEnabled && _state.value.fastLocalMode && !isMultiStepCandidate) {
             val matchedPattern = CommandPatternLearner.findBestMatch(
-                rawInput = command,
+                rawInput = cleanCmd,
                 patterns = _state.value.learnedPatterns,
                 requireEstablished = true
             )
             if (matchedPattern != null) {
-                val patternAction = CommandPatternLearner.toAssistantAction(matchedPattern, command).let {
+                val patternAction = CommandPatternLearner.toAssistantAction(matchedPattern, cleanCmd).let {
                     it.copy(spokenReply = applyPreferredAddress(it.spokenReply))
                 }
                 val ruleAffects = apiKey.isNotEmpty() && CustomInstructionFormatter.ruleMayAffectCommand(
                     instructions = _state.value.customInstructions,
                     enabled = _state.value.customInstructionsEnabled,
-                    command = command,
+                    command = cleanCmd,
                     localAction = patternAction
                 )
                 if (!ruleAffects) {
@@ -1587,22 +1850,21 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    evaluateAndDispatch(command, patternAction, allowVisionRetry = true)
+                    dispatchActionOrQueue(cleanCmd, patternAction, allowVisionRetry = true)
                     return
                 }
             }
         }
 
-        // 1b. Instant on-device fast-path (<20ms).
-        // Pure persona/tone Custom Instructions no longer block fast-path; only action/app-override rules route to Gemini.
-        if (allowLocalFastPath && _state.value.fastLocalMode) {
-            val localAction = LocalCommandParser.parse(command)?.let {
+        // 1b. Instant on-device fast-path (<20ms, skipped for compound multi-step commands so Gemini orders all clauses)
+        if (allowLocalFastPath && _state.value.fastLocalMode && !isMultiStepCandidate) {
+            val localAction = LocalCommandParser.parse(cleanCmd)?.let {
                 it.copy(spokenReply = applyPreferredAddress(it.spokenReply))
             }
             val ruleAffects = apiKey.isNotEmpty() && CustomInstructionFormatter.ruleMayAffectCommand(
                 instructions = _state.value.customInstructions,
                 enabled = _state.value.customInstructionsEnabled,
-                command = command,
+                command = cleanCmd,
                 localAction = localAction
             )
             if (localAction != null && !ruleAffects) {
@@ -1619,12 +1881,12 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                evaluateAndDispatch(command, localAction, allowVisionRetry = true)
+                dispatchActionOrQueue(cleanCmd, localAction, allowVisionRetry = true)
                 return
             }
         }
 
-        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + smart Screen Cast Vision + Custom Rules + Patterns)
+        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + smart Screen Cast Vision + Multi-Step + Custom Rules)
         val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
         val fgPkg = MyControlAccessibilityService.foregroundPackage.value
@@ -1632,7 +1894,7 @@ class JarvisEngine private constructor(context: Context) {
 
         if (apiKey.isEmpty()) {
             releaseWakeLock()
-            val fallback = LocalCommandParser.parse(command)?.let {
+            val fallback = (MultiStepCommandParser.parse(cleanCmd) ?: LocalCommandParser.parse(cleanCmd))?.let {
                 it.copy(spokenReply = applyPreferredAddress(it.spokenReply))
             }
             if (fallback != null) {
@@ -1648,17 +1910,18 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                evaluateAndDispatch(command, fallback)
+                dispatchActionOrQueue(cleanCmd, fallback)
                 return
             }
 
-            val msg = "No Gemini API key saved. Add it in Settings for general AI chat & Live Screen Cast."
+            val msg = "API key missing. Add in Settings."
             appendLog(LogLevel.ERROR, msg)
             _state.update { s ->
                 s.copy(
                     isProcessing = false,
                     lastOverlayError = msg,
                     latestAssistantReply = msg,
+                    latestReplyId = nextReplyId(),
                     pipeline = s.pipeline.copy(
                         apiStatus = msg,
                         apiStageStatus = PipelineStageStatus.ERROR
@@ -1669,7 +1932,7 @@ class JarvisEngine private constructor(context: Context) {
             return
         }
 
-        acquireShortWakeLock(20_000L)
+        acquireShortWakeLock(30_000L)
         _state.update { s ->
             s.copy(
                 isProcessing = true,
@@ -1679,7 +1942,7 @@ class JarvisEngine private constructor(context: Context) {
                 )
             )
         }
-        val shouldCaptureVision = !allowLocalFastPath || CommandPatternLearner.needsScreenVision(command)
+        val shouldCaptureVision = !allowLocalFastPath || CommandPatternLearner.needsScreenVision(cleanCmd)
         val rulesTag = if (customRulesBlock.isNotBlank()) " [Custom Rules]" else ""
         val patTag = if (learnedBlock.isNotBlank()) " [Patterns]" else ""
         val visionTag = if (_state.value.screenCastEnabled && !shouldCaptureVision) " [Vision Skipped]" else ""
@@ -1695,7 +1958,7 @@ class JarvisEngine private constructor(context: Context) {
                 val result = geminiClient.interpretCommand(
                     apiKey = apiKey,
                     model = model,
-                    userCommand = command,
+                    userCommand = cleanCmd,
                     localeTag = localeTag,
                     foregroundPackage = fgPkg,
                     recentHistory = history,
@@ -1706,7 +1969,7 @@ class JarvisEngine private constructor(context: Context) {
             ) {
                 is GeminiCallResult.Error -> {
                     releaseWakeLock()
-                    val offlineFallback = LocalCommandParser.parse(command)
+                    val offlineFallback = MultiStepCommandParser.parse(cleanCmd) ?: LocalCommandParser.parse(cleanCmd)
                     if (offlineFallback != null) {
                         appendLog(
                             LogLevel.LOCAL,
@@ -1723,7 +1986,7 @@ class JarvisEngine private constructor(context: Context) {
                                 )
                             )
                         }
-                        evaluateAndDispatch(command, offlineFallback)
+                        dispatchActionOrQueue(cleanCmd, offlineFallback)
                         return@launch
                     }
 
@@ -1734,11 +1997,13 @@ class JarvisEngine private constructor(context: Context) {
                     if (result.rawBodySnippet.isNotBlank()) {
                         appendLog(LogLevel.ERROR, "Response snippet: ${result.rawBodySnippet}")
                     }
+                    val shortErr = if (result.httpCode == 503 || result.httpCode == 429) "Server busy. Retry." else "API error."
                     _state.update { s ->
                         s.copy(
                             isProcessing = false,
                             lastOverlayError = result.errorMessage,
-                            latestAssistantReply = result.errorMessage,
+                            latestAssistantReply = shortErr,
+                            latestReplyId = nextReplyId(),
                             pipeline = s.pipeline.copy(
                                 apiStatus = "Failed (${result.latencyMs} ms): ${result.errorMessage}",
                                 apiStageStatus = PipelineStageStatus.ERROR,
@@ -1749,12 +2014,9 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    val spokenError = if (result.httpCode == 503 || result.httpCode == 429) {
-                        "Gemini server abhi busy hai. 2 second baad dobara bolein."
-                    } else {
-                        "API error aaya hai. Debug console check kijiye."
-                    }
-                    speakReply(spokenError, autoFollowUp = false)
+                    val recover = shouldAutoFollowUpAfterError()
+                    postActionAutoDelayMs = 2400L
+                    speakReply(shortErr, autoFollowUp = recover)
                 }
 
                 is GeminiCallResult.Success -> {
@@ -1775,7 +2037,7 @@ class JarvisEngine private constructor(context: Context) {
                             )
                         )
                     }
-                    evaluateAndDispatch(command, action)
+                    dispatchActionOrQueue(cleanCmd, action)
                 }
             }
         }
@@ -1798,6 +2060,241 @@ class JarvisEngine private constructor(context: Context) {
         } else if (fallbackReason != null && usedModel.isNotBlank()) {
             sessionHealthyModel = usedModel
             appendLog(LogLevel.INFO, "Failover ($fallbackReason) -> using $usedModel for fast responses.")
+        }
+    }
+
+    private fun dispatchActionOrQueue(
+        userCommand: String,
+        action: AssistantAction,
+        allowVisionRetry: Boolean = false
+    ) {
+        if (action.steps.size >= 2) {
+            clearStepQueue()
+            pendingStepQueue.addAll(action.steps.take(MultiStepCommandParser.MAX_STEPS))
+            totalStepsInCurrentPlan = pendingStepQueue.size
+            activeQueueUserCommand = userCommand
+            appendLog(LogLevel.INFO, "Starting ${totalStepsInCurrentPlan}-step sequence.")
+            runNextQueuedStep()
+        } else {
+            evaluateAndDispatch(userCommand, action, allowVisionRetry = allowVisionRetry)
+        }
+    }
+
+    private fun clearStepQueue() {
+        stepQueueJob?.cancel()
+        stepQueueJob = null
+        pendingStepQueue.clear()
+        completedStepsInQueue.clear()
+        totalStepsInCurrentPlan = 0
+        activeQueueUserCommand = ""
+        pendingConfirmationFromQueue = false
+        _state.update {
+            it.copy(
+                activeStepIndex = 0,
+                totalStepsCount = 0,
+                activeStepSummary = ""
+            )
+        }
+    }
+
+    private fun runNextQueuedStep() {
+        if (MyControlAccessibilityService.emergencyStopped.get()) {
+            clearStepQueue()
+            releaseWakeLock()
+            return
+        }
+        if (pendingStepQueue.isEmpty()) {
+            val doneSteps = completedStepsInQueue.toList()
+            val total = totalStepsInCurrentPlan.coerceAtLeast(doneSteps.size)
+            val cmdText = activeQueueUserCommand
+            val lastType = doneSteps.lastOrNull()?.action ?: ActionType.NONE
+            val summary = applyPreferredAddress(ShortReplyFormatter.formatMultiStepSummary(doneSteps, total))
+            clearStepQueue()
+            val turn = ChatTurn(
+                userText = cmdText,
+                assistantReply = summary,
+                actionSummary = "Multi-step ($total)",
+                timestamp = shortTimeFormatter.format(Date())
+            )
+            appendLog(LogLevel.EXEC, summary)
+            _state.update { s ->
+                s.copy(
+                    lastOverlayError = "",
+                    latestAssistantReply = summary,
+                    latestReplyId = nextReplyId(),
+                    latestActionSummary = summary,
+                    chatHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY),
+                    pipeline = s.pipeline.copy(
+                        executionResult = summary,
+                        executionStatus = PipelineStageStatus.SUCCESS
+                    )
+                )
+            }
+            val auto = shouldAutoContinue(lastType, isStopScreenRecord = false)
+            postActionAutoDelayMs = if (lastType in APP_LAUNCH_DELAY_ACTIONS) 1350L else 550L
+            speakReply(summary, autoFollowUp = auto)
+            return
+        }
+
+        val nextStep = pendingStepQueue.removeFirst()
+        val stepNum = (totalStepsInCurrentPlan - pendingStepQueue.size).coerceAtLeast(1)
+        val stepLabel = ShortReplyFormatter.summarizeStepLabel(nextStep)
+        _state.update {
+            it.copy(
+                activeStepIndex = stepNum,
+                totalStepsCount = totalStepsInCurrentPlan,
+                activeStepSummary = stepLabel
+            )
+        }
+        val stepAction = AssistantAction(
+            action = nextStep.action,
+            rawActionName = nextStep.rawActionName,
+            target = nextStep.target,
+            spokenReply = nextStep.spokenReply.ifBlank { stepLabel },
+            rawJson = """{"step":$stepNum,"total":$totalStepsInCurrentPlan,"action":"${nextStep.rawActionName}","target":"${nextStep.target.replace("\"", "\\\"")}"}""",
+            isSensitiveScreenTarget = nextStep.isSensitiveScreenTarget
+        )
+
+        val currentFg = MyControlAccessibilityService.foregroundPackage.value
+        val targetElementLabel = if (stepAction.action == ActionType.SCREEN_ACTION) {
+            val elements = latestScreenSnapshot?.elements ?: MyControlAccessibilityService.getLastCapturedElements()
+            ScreenActionTargetParser.findNearestElementLabel(
+                elements = elements,
+                parsed = ScreenActionTargetParser.parse(stepAction.target)
+            )
+        } else {
+            null
+        }
+        when (
+            val decision = SafetyPolicy.evaluate(
+                action = stepAction,
+                foregroundPackage = currentFg,
+                confirmAllActions = prefs.isConfirmAllActionsEnabled(),
+                screenCastEnabled = _state.value.screenCastEnabled,
+                targetElementLabel = targetElementLabel
+            )
+        ) {
+            is SafetyDecision.HardBlock -> {
+                clearStepQueue()
+                releaseWakeLock()
+                appendLog(LogLevel.SAFETY, "Step $stepNum HARD BLOCK: ${decision.reason}")
+                _state.update {
+                    it.copy(
+                        lastOverlayError = decision.reason,
+                        latestAssistantReply = "Blocked.",
+                        latestReplyId = nextReplyId(),
+                        latestActionSummary = "Blocked",
+                        pipeline = it.pipeline.copy(
+                            executionResult = decision.reason,
+                            executionStatus = PipelineStageStatus.ERROR
+                        )
+                    )
+                }
+                speakReply("Safety blocked.", autoFollowUp = shouldAutoFollowUpAfterError())
+            }
+            is SafetyDecision.RequireConfirmation -> {
+                releaseWakeLock()
+                pendingConfirmationFromQueue = true
+                appendLog(LogLevel.SAFETY, "Step $stepNum/$totalStepsInCurrentPlan awaiting confirmation: ${decision.reason}")
+                _state.update {
+                    it.copy(
+                        pendingConfirmation = PendingConfirmation(
+                            action = stepAction,
+                            reason = "Step $stepNum/$totalStepsInCurrentPlan: ${decision.reason}",
+                            isStrictModePrompt = decision.reason.contains("Confirm-all-actions", ignoreCase = true)
+                        ),
+                        latestAssistantReply = "Confirm step $stepNum: $stepLabel",
+                        latestReplyId = nextReplyId(),
+                        latestActionSummary = "Needs confirmation",
+                        pipeline = it.pipeline.copy(
+                            executionResult = "Awaiting confirmation (step $stepNum/$totalStepsInCurrentPlan)",
+                            executionStatus = PipelineStageStatus.WARNING
+                        )
+                    )
+                }
+                if (!_state.value.isMuted) {
+                    speakReply("Confirm step $stepNum.", autoFollowUp = false)
+                }
+            }
+            is SafetyDecision.Allow -> {
+                executeQueuedStepNow(nextStep, stepAction, stepNum, stepLabel)
+            }
+        }
+    }
+
+    private fun executeQueuedStepNow(
+        step: PlannedStep,
+        stepAction: AssistantAction,
+        stepNum: Int,
+        stepLabel: String
+    ) {
+        stepQueueJob?.cancel()
+        stepQueueJob = scope.launch {
+            if (MyControlAccessibilityService.emergencyStopped.get()) {
+                clearStepQueue()
+                releaseWakeLock()
+                return@launch
+            }
+            val outcome = if (step.action == ActionType.TAKE_SCREENSHOT) {
+                withTimeoutOrNull(4500L) {
+                    suspendCancellableCoroutine<ExecutionResult> { cont ->
+                        MyControlAccessibilityService.captureVoiceScreenshot { res ->
+                            if (cont.isActive) cont.resume(res)
+                        }
+                    }
+                } ?: ExecutionResult.Error("Screenshot timed out.")
+            } else {
+                actionExecutor.execute(stepAction)
+            }
+            when (outcome) {
+                is ExecutionResult.Success -> {
+                    completedStepsInQueue.add(step)
+                    appendLog(LogLevel.EXEC, "Step $stepNum/$totalStepsInCurrentPlan OK ($stepLabel): ${outcome.message}")
+                    if (pendingStepQueue.isNotEmpty()) {
+                        val waitMs = step.delayAfterMs.coerceIn(250L, 3500L)
+                        delay(waitMs)
+                    }
+                    runNextQueuedStep()
+                }
+                is ExecutionResult.Blocked -> {
+                    clearStepQueue()
+                    releaseWakeLock()
+                    appendLog(LogLevel.SAFETY, "Step $stepNum BLOCKED: ${outcome.reason}")
+                    _state.update {
+                        it.copy(
+                            lastOverlayError = outcome.reason,
+                            latestAssistantReply = "Step $stepNum blocked.",
+                            latestReplyId = nextReplyId(),
+                            latestActionSummary = "Blocked",
+                            pipeline = it.pipeline.copy(
+                                executionResult = outcome.reason,
+                                executionStatus = PipelineStageStatus.WARNING
+                            )
+                        )
+                    }
+                    speakReply("Step $stepNum blocked.", autoFollowUp = shouldAutoFollowUpAfterError())
+                }
+                is ExecutionResult.Error -> {
+                    clearStepQueue()
+                    releaseWakeLock()
+                    appendLog(LogLevel.ERROR, "Step $stepNum failed: ${outcome.message}")
+                    _state.update {
+                        it.copy(
+                            lastOverlayError = outcome.message,
+                            latestAssistantReply = "Step $stepNum failed.",
+                            latestReplyId = nextReplyId(),
+                            latestActionSummary = "Error",
+                            pipeline = it.pipeline.copy(
+                                executionResult = outcome.message,
+                                executionStatus = PipelineStageStatus.ERROR
+                            )
+                        )
+                    }
+                    val recover = shouldAutoFollowUpAfterError()
+                    postActionAutoDelayMs = 2000L
+                    speakReply("Step $stepNum failed.", autoFollowUp = recover)
+                }
+            }
         }
     }
 
@@ -1848,7 +2345,8 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update {
                     it.copy(
                         lastOverlayError = decision.reason,
-                        latestAssistantReply = decision.reason,
+                        latestAssistantReply = "Safety blocked.",
+                        latestReplyId = nextReplyId(),
                         latestActionSummary = "Blocked",
                         pipeline = it.pipeline.copy(
                             executionResult = decision.reason,
@@ -1856,11 +2354,12 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply("Safety block enabled for banking and payment apps.", autoFollowUp = false)
+                speakReply("Safety blocked.", autoFollowUp = false)
             }
 
             is SafetyDecision.RequireConfirmation -> {
                 releaseWakeLock()
+                pendingConfirmationFromQueue = false
                 val isStrictPrompt = decision.reason.contains("Confirm-all-actions", ignoreCase = true)
                 appendLog(LogLevel.SAFETY, "Awaiting user confirmation: ${decision.reason}")
                 _state.update {
@@ -1870,7 +2369,8 @@ class JarvisEngine private constructor(context: Context) {
                             reason = decision.reason,
                             isStrictModePrompt = isStrictPrompt
                         ),
-                        latestAssistantReply = "Confirm: ${action.rawActionName} (${action.target})",
+                        latestAssistantReply = "Confirm: ${action.rawActionName}",
+                        latestReplyId = nextReplyId(),
                         latestActionSummary = "Needs confirmation",
                         pipeline = it.pipeline.copy(
                             executionResult = "Awaiting confirmation: ${decision.reason}",
@@ -1880,9 +2380,9 @@ class JarvisEngine private constructor(context: Context) {
                 }
                 if (!_state.value.isMuted) {
                     val cue = if (action.isLowConfidence) {
-                        "Aawaz thodi unclear thi sir, screen par confirm karein."
+                        "Confirm command."
                     } else {
-                        "Confirmation required sir, screen par confirm karein."
+                        "Confirmation required."
                     }
                     speakReply(cue, autoFollowUp = false)
                 }
@@ -1894,13 +2394,33 @@ class JarvisEngine private constructor(context: Context) {
 
     fun confirmPendingAction() {
         val pending = _state.value.pendingConfirmation ?: return
+        val fromQueue = pendingConfirmationFromQueue
+        pendingConfirmationFromQueue = false
         _state.update { it.copy(pendingConfirmation = null) }
         appendLog(LogLevel.SAFETY, "User confirmed '${pending.action.rawActionName}' -> '${pending.action.target}'")
-        executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
+        if (fromQueue) {
+            val step = PlannedStep(
+                action = pending.action.action,
+                rawActionName = pending.action.rawActionName,
+                target = pending.action.target,
+                spokenReply = pending.action.spokenReply,
+                isSensitiveScreenTarget = pending.action.isSensitiveScreenTarget,
+                delayAfterMs = MultiStepCommandParser.computeDelayAfterMs(
+                    pending.action.action,
+                    pendingStepQueue.firstOrNull()?.action
+                )
+            )
+            val stepNum = (totalStepsInCurrentPlan - pendingStepQueue.size).coerceAtLeast(1)
+            executeQueuedStepNow(step, pending.action, stepNum, ShortReplyFormatter.summarizeStepLabel(step))
+        } else {
+            executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
+        }
     }
 
     fun disableConfirmAllAndExecutePending() {
         val pending = _state.value.pendingConfirmation ?: return
+        val fromQueue = pendingConfirmationFromQueue
+        pendingConfirmationFromQueue = false
         prefs.setConfirmAllActionsEnabled(false)
         _state.update {
             it.copy(
@@ -1912,11 +2432,31 @@ class JarvisEngine private constructor(context: Context) {
             LogLevel.SAFETY,
             "Disabled strict Confirm-All mode; executing '${pending.action.rawActionName}'."
         )
-        executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
+        if (fromQueue) {
+            val step = PlannedStep(
+                action = pending.action.action,
+                rawActionName = pending.action.rawActionName,
+                target = pending.action.target,
+                spokenReply = pending.action.spokenReply,
+                isSensitiveScreenTarget = pending.action.isSensitiveScreenTarget,
+                delayAfterMs = MultiStepCommandParser.computeDelayAfterMs(
+                    pending.action.action,
+                    pendingStepQueue.firstOrNull()?.action
+                )
+            )
+            val stepNum = (totalStepsInCurrentPlan - pendingStepQueue.size).coerceAtLeast(1)
+            executeQueuedStepNow(step, pending.action, stepNum, ShortReplyFormatter.summarizeStepLabel(step))
+        } else {
+            executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
+        }
     }
 
     fun dismissPendingAction() {
         val pending = _state.value.pendingConfirmation ?: return
+        val fromQueue = pendingConfirmationFromQueue
+        if (fromQueue) {
+            clearStepQueue()
+        }
         _state.update {
             it.copy(
                 pendingConfirmation = null,
@@ -1928,6 +2468,9 @@ class JarvisEngine private constructor(context: Context) {
             )
         }
         appendLog(LogLevel.SAFETY, "User canceled '${pending.action.rawActionName}'.")
+        if (_state.value.handsFreeMode || _state.value.wakeWordAlwaysOn) {
+            resumeStandbyOrAutoListen(900L)
+        }
     }
 
     private fun executeActionNow(
@@ -1979,12 +2522,15 @@ class JarvisEngine private constructor(context: Context) {
     ) {
         when (outcome) {
             is ExecutionResult.Success -> {
-                val spoken = outcome.spokenOverride?.takeIf { it.isNotBlank() } ?: action.spokenReply
+                val rawSpoken = outcome.spokenOverride?.takeIf { it.isNotBlank() } ?: action.spokenReply
+                val conciseSpoken = applyPreferredAddress(
+                    ShortReplyFormatter.formatFinalActionReply(action.action, action.target, rawSpoken)
+                )
                 appendLog(LogLevel.EXEC, outcome.message)
                 val summary = if (action.action == ActionType.NONE) "Reply" else "${action.rawActionName}: ${action.target}"
                 val turn = ChatTurn(
                     userText = userCommand,
-                    assistantReply = spoken,
+                    assistantReply = conciseSpoken,
                     actionSummary = summary,
                     timestamp = shortTimeFormatter.format(Date())
                 )
@@ -1995,7 +2541,7 @@ class JarvisEngine private constructor(context: Context) {
                     CommandPatternLearner.recordExecution(
                         existing = _state.value.learnedPatterns,
                         rawPhrase = userCommand,
-                        action = action.copy(spokenReply = spoken)
+                        action = action.copy(spokenReply = conciseSpoken)
                     ).also { saved ->
                         if (saved != _state.value.learnedPatterns) {
                             prefs.saveLearnedPatterns(saved)
@@ -2007,7 +2553,8 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { s ->
                     s.copy(
                         lastOverlayError = "",
-                        latestAssistantReply = spoken,
+                        latestAssistantReply = conciseSpoken,
+                        latestReplyId = nextReplyId(),
                         latestActionSummary = outcome.message,
                         chatHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY),
                         learnedPatterns = updatedPatterns,
@@ -2019,7 +2566,8 @@ class JarvisEngine private constructor(context: Context) {
                 }
                 val isStopRec = action.action == ActionType.SCREEN_RECORD &&
                     action.target.trim().equals("stop", ignoreCase = true)
-                speakReply(spoken, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
+                postActionAutoDelayMs = if (action.action in APP_LAUNCH_DELAY_ACTIONS) 1350L else 550L
+                speakReply(conciseSpoken, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
             }
 
             is ExecutionResult.Blocked -> {
@@ -2028,7 +2576,8 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update {
                     it.copy(
                         lastOverlayError = outcome.reason,
-                        latestAssistantReply = outcome.reason,
+                        latestAssistantReply = "Blocked.",
+                        latestReplyId = nextReplyId(),
                         latestActionSummary = "Blocked",
                         pipeline = it.pipeline.copy(
                             executionResult = outcome.reason,
@@ -2036,29 +2585,33 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply("This action was blocked for safety.", autoFollowUp = false)
+                speakReply("Blocked.", autoFollowUp = shouldAutoFollowUpAfterError())
             }
 
             is ExecutionResult.Error -> {
                 if (allowVisionRetry &&
                     action.action == ActionType.SCREEN_ACTION &&
-                    action.target.startsWith("click_text:", ignoreCase = true) &&
+                    (action.target.startsWith("click_text:", ignoreCase = true) ||
+                        action.target.startsWith("type_into_label:", ignoreCase = true)) &&
                     _state.value.screenCastEnabled &&
                     prefs.getApiKey().isNotEmpty()
                 ) {
                     appendLog(
                         LogLevel.INFO,
-                        "Local click_text missed — escalating to Gemini Live Screen Vision..."
+                        "Local tap/type missed — escalating to Gemini Live Screen Vision..."
                     )
                     processUserCommand(userCommand, allowLocalFastPath = false)
                     return
                 }
                 releaseWakeLock()
                 appendLog(LogLevel.ERROR, "Execution failed: ${outcome.message}")
+                val shortErr = ShortReplyFormatter.compress(outcome.message, maxWords = 6, maxChars = 48)
+                    .ifBlank { "Action failed." }
                 _state.update {
                     it.copy(
                         lastOverlayError = outcome.message,
-                        latestAssistantReply = outcome.message,
+                        latestAssistantReply = shortErr,
+                        latestReplyId = nextReplyId(),
                         latestActionSummary = "Error",
                         pipeline = it.pipeline.copy(
                             executionResult = outcome.message,
@@ -2066,27 +2619,35 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                speakReply("Sorry, yeh action complete nahi ho paya. ${outcome.message.take(70)}", autoFollowUp = false)
+                val recover = shouldAutoFollowUpAfterError()
+                postActionAutoDelayMs = 2000L
+                speakReply(shortErr, autoFollowUp = recover)
             }
         }
     }
 
     private fun shouldAutoContinue(actionType: ActionType, isStopScreenRecord: Boolean = false): Boolean {
         val current = _state.value
-        if (!current.handsFreeMode) return false
-        if (actionType == ActionType.SCREEN_RECORD) {
-            return isStopScreenRecord
+        if (!current.handsFreeMode && !current.wakeWordAlwaysOn) return false
+        if (current.sensitiveAppActive) return false
+        if (actionType == ActionType.MAKE_CALL) return false
+        if (actionType == ActionType.SCREEN_RECORD && !isStopScreenRecord) return false
+        return true
+    }
+
+    private fun shouldAutoFollowUpAfterError(): Boolean {
+        val current = _state.value
+        if (!current.handsFreeMode && !current.wakeWordAlwaysOn) return false
+        if (current.sensitiveAppActive || MyControlAccessibilityService.emergencyStopped.get()) return false
+        if (!(isUiInForeground || current.isOverlayRunning)) return false
+        consecutiveAutoErrorCount++
+        return consecutiveAutoErrorCount <= MAX_CONSECUTIVE_AUTO_ERRORS
+    }
+
+    private fun scheduleAutoRecoveryAfterError() {
+        if (shouldAutoFollowUpAfterError()) {
+            resumeStandbyOrAutoListen(2400L)
         }
-        return current.isOverlayRunning || actionType in setOf(
-            ActionType.NONE,
-            ActionType.TOGGLE_FLASHLIGHT,
-            ActionType.ADJUST_VOLUME,
-            ActionType.MEDIA_CONTROL,
-            ActionType.QUICK_NOTE,
-            ActionType.DEVICE_STATUS,
-            ActionType.TAKE_SCREENSHOT,
-            ActionType.SCREEN_ACTION
-        )
     }
 
     private fun isQuietNoSpeechError(errorMsg: String): Boolean {
@@ -2099,8 +2660,10 @@ class JarvisEngine private constructor(context: Context) {
 
     private fun handleQuietAutoListenRetry(errorMsg: String, sourceLabel: String): Boolean {
         val current = _state.value
-        if (!current.handsFreeMode ||
+        val continuousActive = current.handsFreeMode || (current.wakeWordAlwaysOn && wakeWordFallbackToDirectAudio)
+        if (!continuousActive ||
             !(isUiInForeground || current.isOverlayRunning) ||
+            current.sensitiveAppActive ||
             MyControlAccessibilityService.emergencyStopped.get() ||
             !isQuietNoSpeechError(errorMsg)
         ) {
@@ -2108,44 +2671,31 @@ class JarvisEngine private constructor(context: Context) {
         }
 
         consecutiveEmptyAutoListenCount += 1
-        return if (consecutiveEmptyAutoListenCount <= MAX_EMPTY_AUTO_LISTEN_RETRIES) {
-            val attempt = consecutiveEmptyAutoListenCount
-            val waitMsg = "Auto-Listen: waiting for voice... ($attempt/$MAX_EMPTY_AUTO_LISTEN_RETRIES)"
-            appendLog(LogLevel.INFO, "$sourceLabel quiet ($attempt/$MAX_EMPTY_AUTO_LISTEN_RETRIES) — retrying Auto-Listen.")
-            _state.update { s ->
-                s.copy(
-                    isHearingSpeech = false,
-                    partialTranscript = waitMsg,
-                    voiceRmsLevel = 0f,
-                    lastOverlayError = "",
-                    suggestSystemVoicePopup = false,
-                    pipeline = s.pipeline.copy(
-                        recognizedSpeech = waitMsg,
-                        speechStatus = PipelineStageStatus.WARNING
-                    )
-                )
-            }
-            scheduleHandsFreeListen(900L)
-            true
-        } else {
-            val pauseMsg = "Auto-Listen paused after $MAX_EMPTY_AUTO_LISTEN_RETRIES silent tries. Tap orb to talk."
-            appendLog(LogLevel.INFO, pauseMsg)
-            toggleHandsFreeMode(false)
-            _state.update { s ->
-                s.copy(
-                    isHearingSpeech = false,
-                    partialTranscript = "",
-                    voiceRmsLevel = 0f,
-                    lastOverlayError = "",
-                    suggestSystemVoicePopup = false,
-                    pipeline = s.pipeline.copy(
-                        recognizedSpeech = pauseMsg,
-                        speechStatus = PipelineStageStatus.WARNING
-                    )
-                )
-            }
-            true
+        // Never turn off handsFreeMode after 5 quiet cycles! Use gentle adaptive backoff instead.
+        val nextDelay = when {
+            consecutiveEmptyAutoListenCount <= 3 -> 500L
+            consecutiveEmptyAutoListenCount <= 8 -> 950L
+            else -> 1400L
         }
+        if (consecutiveEmptyAutoListenCount == 1 || consecutiveEmptyAutoListenCount % 5 == 0) {
+            appendLog(LogLevel.INFO, "$sourceLabel quiet (#$consecutiveEmptyAutoListenCount) — staying ready.")
+        }
+        _state.update { s ->
+            s.copy(
+                isHearingSpeech = false,
+                isAutoListenQuietCycle = false,
+                partialTranscript = "",
+                voiceRmsLevel = 0f,
+                lastOverlayError = "",
+                suggestSystemVoicePopup = false,
+                pipeline = s.pipeline.copy(
+                    recognizedSpeech = "Auto-Listen ready...",
+                    speechStatus = PipelineStageStatus.IDLE
+                )
+            )
+        }
+        resumeStandbyOrAutoListen(nextDelay)
+        return true
     }
 
     private fun speakReply(text: String, autoFollowUp: Boolean) {
@@ -2158,7 +2708,7 @@ class JarvisEngine private constructor(context: Context) {
             pendingAutoListenUtteranceId = null
             releaseWakeLock()
             if (autoFollowUp) {
-                scheduleHandsFreeListen(600L)
+                resumeStandbyOrAutoListen(postActionAutoDelayMs)
             }
             return
         }
@@ -2169,7 +2719,7 @@ class JarvisEngine private constructor(context: Context) {
         val id = ttsManager.speak(text)
         if (id != null) {
             _state.update { it.copy(isSpeaking = true) }
-            val maxSpeakMs = maxOf(4500L, text.length * 95L)
+            val maxSpeakMs = maxOf(3500L, text.length * 90L)
             speakingIndicatorJob = scope.launch {
                 delay(maxSpeakMs)
                 _state.update { it.copy(isSpeaking = false) }
@@ -2178,28 +2728,28 @@ class JarvisEngine private constructor(context: Context) {
             // Brief Purple OUTPUT indicator even when muted so user always sees the reply phase.
             _state.update { it.copy(isSpeaking = true) }
             speakingIndicatorJob = scope.launch {
-                delay(1400L)
+                delay(1100L)
                 _state.update { it.copy(isSpeaking = false) }
             }
         }
         if (autoFollowUp) {
             if (id != null) {
                 pendingAutoListenUtteranceId = id
-                val fallbackDelayMs = maxOf(3200L, text.length * 80L)
+                val fallbackDelayMs = maxOf(2800L, text.length * 75L)
                 ttsFallbackJob = scope.launch {
                     delay(fallbackDelayMs)
                     if (pendingAutoListenUtteranceId == id) {
                         pendingAutoListenUtteranceId = null
                         _state.update { it.copy(isSpeaking = false) }
                         abandonAudioFocus()
-                        scheduleHandsFreeListen(600L)
+                        resumeStandbyOrAutoListen(postActionAutoDelayMs)
                     }
                 }
             } else {
                 pendingAutoListenUtteranceId = null
                 abandonAudioFocus()
                 releaseWakeLock()
-                scheduleHandsFreeListen(900L)
+                resumeStandbyOrAutoListen(maxOf(700L, postActionAutoDelayMs))
             }
         } else {
             pendingAutoListenUtteranceId = null
@@ -2210,24 +2760,53 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
-    private fun scheduleHandsFreeListen(delayMs: Long = 550L) {
-        if (!_state.value.handsFreeMode ||
-            MyControlAccessibilityService.emergencyStopped.get() ||
-            !(isUiInForeground || _state.value.isOverlayRunning)
-        ) {
+    private fun resumeStandbyOrAutoListen(delayMs: Long = 550L) {
+        val cur = _state.value
+        val blockedByContext = MyControlAccessibilityService.emergencyStopped.get() ||
+            cur.sensitiveAppActive ||
+            cur.isEnrollingVoice ||
+            (cur.isAppLocked && isUiInForeground) ||
+            cur.pendingConfirmation != null ||
+            pendingStepQueue.isNotEmpty() ||
+            stepQueueJob?.isActive == true ||
+            !cur.micPermissionGranted ||
+            !(isUiInForeground || cur.isOverlayRunning) ||
+            (!cur.handsFreeMode && !cur.wakeWordAlwaysOn)
+
+        if (blockedByContext) {
+            wakeWordManager.pause()
             abandonAudioFocus()
             releaseWakeLock()
             return
         }
+
         handsFreeJob?.cancel()
         handsFreeJob = scope.launch {
             delay(delayMs)
-            if (_state.value.handsFreeMode &&
-                (isUiInForeground || _state.value.isOverlayRunning) &&
-                !_state.value.isListening &&
-                !_state.value.isProcessing &&
-                !MyControlAccessibilityService.emergencyStopped.get()
+            val s = _state.value
+            if (MyControlAccessibilityService.emergencyStopped.get() ||
+                s.sensitiveAppActive ||
+                s.isEnrollingVoice ||
+                (s.isAppLocked && isUiInForeground) ||
+                s.pendingConfirmation != null ||
+                pendingStepQueue.isNotEmpty() ||
+                stepQueueJob?.isActive == true ||
+                !s.micPermissionGranted ||
+                !(isUiInForeground || s.isOverlayRunning) ||
+                s.isListening ||
+                s.isProcessing ||
+                s.isSpeaking
             ) {
+                return@launch
+            }
+            if (s.wakeWordAlwaysOn) {
+                if (!wakeWordFallbackToDirectAudio) {
+                    val hasVoiceLock = s.voiceLockEnabled && s.voiceProfiles.any { it.enabled }
+                    wakeWordManager.startStandby(s.selectedLocale.tag, forceImmediate = hasVoiceLock)
+                } else {
+                    startVoiceListening(isAutoRetry = true)
+                }
+            } else if (s.handsFreeMode) {
                 startVoiceListening(isAutoRetry = true)
             }
         }
@@ -2303,7 +2882,7 @@ class JarvisEngine private constructor(context: Context) {
 
     /**
      * Soft single-command cancel: stops ONLY the currently listening, processing, speaking,
-     * or pending command. Keeps Screen Cast, Auto-Listen, Floating Orb, and flashlight ON.
+     * queued steps, or pending command. Keeps Screen Cast, Auto-Listen, Wake-Word, Orb, and flashlight ON.
      */
     fun cancelCurrentCommand() {
         listenStartJob?.cancel()
@@ -2317,6 +2896,7 @@ class JarvisEngine private constructor(context: Context) {
         handsFreeJob?.cancel()
         handsFreeJob = null
         pendingAutoListenUtteranceId = null
+        clearStepQueue()
 
         geminiClient.cancelAll()
         directAudioRecorder.cancel()
@@ -2330,13 +2910,14 @@ class JarvisEngine private constructor(context: Context) {
             s.copy(
                 isListening = false,
                 isHearingSpeech = false,
+                isAutoListenQuietCycle = false,
                 isProcessing = false,
                 isSpeaking = false,
                 voiceRmsLevel = 0f,
                 partialTranscript = "",
                 pendingConfirmation = null,
                 lastOverlayError = "",
-                latestActionSummary = "Command canceled",
+                latestActionSummary = "Canceled",
                 pipeline = s.pipeline.copy(
                     recognizedSpeech = "Command canceled — Ready",
                     speechStatus = PipelineStageStatus.WARNING,
@@ -2346,6 +2927,9 @@ class JarvisEngine private constructor(context: Context) {
                     executionStatus = PipelineStageStatus.WARNING
                 )
             )
+        }
+        if (_state.value.handsFreeMode || _state.value.wakeWordAlwaysOn) {
+            resumeStandbyOrAutoListen(1000L)
         }
     }
 
@@ -2361,7 +2945,12 @@ class JarvisEngine private constructor(context: Context) {
         listenStartJob = null
         pendingAutoListenUtteranceId = null
         consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
+        wakeWordFallbackToDirectAudio = false
+        wakeWordManager.pause()
+        clearStepQueue()
         prefs.setHandsFreeModeEnabled(false)
+        prefs.setWakeWordAlwaysOn(false)
         prefs.setScreenCastEnabled(false)
         latestScreenSnapshot = null
         activeCommandJob?.cancel()
@@ -2381,7 +2970,7 @@ class JarvisEngine private constructor(context: Context) {
         }
 
         val summary = buildString {
-            append("EMERGENCY STOP triggered: canceled voice, Screen Cast, Auto-Listen, AI requests, TTS, pending actions")
+            append("EMERGENCY STOP triggered: canceled voice, Wake-Word, Screen Cast, Auto-Listen, AI requests, TTS, pending steps")
             if (recStopped) append(", stopped screen recording")
             if (torchOff) append(", and turned flashlight OFF")
             append(".")
@@ -2392,9 +2981,12 @@ class JarvisEngine private constructor(context: Context) {
             state.copy(
                 isListening = false,
                 isHearingSpeech = false,
+                isAutoListenQuietCycle = false,
                 isProcessing = false,
                 isSpeaking = false,
                 handsFreeMode = false,
+                wakeWordAlwaysOn = false,
+                isWakeWordStandbyActive = false,
                 screenCastEnabled = false,
                 screenCastVisionReady = false,
                 lastScreenElementCount = 0,
@@ -2498,6 +3090,41 @@ class JarvisEngine private constructor(context: Context) {
         appendLog(LogLevel.INFO, "Auto-Listen Wake-Word ('Jarvis') Guard: ${if (enabled) "ON" else "OFF"}.")
     }
 
+    // --- v9.2 Cancel Button Toggle, Long-Speech Pause Patience & Hey Jarvis Wake-Word ---
+    fun setShowCancelCommandButton(show: Boolean) {
+        prefs.setShowCancelCommandButton(show)
+        _state.update { it.copy(showCancelCommandButton = show) }
+        appendLog(LogLevel.INFO, "Cancel Command Button: ${if (show) "SHOWN" else "HIDDEN"}.")
+    }
+
+    fun setSpeechPauseMode(mode: SpeechPauseMode) {
+        prefs.setSpeechPauseMode(mode.id)
+        _state.update { it.copy(speechPauseMode = mode) }
+        appendLog(LogLevel.INFO, "Speech pause patience: ${mode.label} (${mode.silenceMs}ms).")
+    }
+
+    fun setWakeWordAlwaysOn(enabled: Boolean) {
+        prefs.setWakeWordAlwaysOn(enabled)
+        wakeWordFallbackToDirectAudio = false
+        consecutiveEmptyAutoListenCount = 0
+        consecutiveAutoErrorCount = 0
+        _state.update {
+            it.copy(
+                wakeWordAlwaysOn = enabled,
+                isWakeWordStandbyActive = if (!enabled) false else it.isWakeWordStandbyActive
+            )
+        }
+        appendLog(LogLevel.INFO, "'Hey Jarvis' Wake-Word Standby: ${if (enabled) "ON" else "OFF"}.")
+        if (enabled) {
+            resumeStandbyOrAutoListen(250L)
+        } else {
+            wakeWordManager.pause()
+            if (_state.value.handsFreeMode) {
+                resumeStandbyOrAutoListen(400L)
+            }
+        }
+    }
+
     fun startVoiceEnrollment(speakerName: String, isOwner: Boolean) {
         val cleanName = speakerName.trim().take(30).ifEmpty { if (isOwner) "My Voice" else "Approved Speaker" }
         if (!_state.value.micPermissionGranted) {
@@ -2533,6 +3160,9 @@ class JarvisEngine private constructor(context: Context) {
             _state.update { it.copy(enrollmentStatusMessage = "Microphone permission needed.") }
             return
         }
+        wakeWordManager.pause()
+        handsFreeJob?.cancel()
+        handsFreeJob = null
         ttsManager.stop()
         speechManager.cancel()
         directAudioRecorder.cancel()
@@ -2738,6 +3368,9 @@ class JarvisEngine private constructor(context: Context) {
                 )
             }
             appendLog(LogLevel.SAFETY, "App unlocked by ${matched.name} (${if (matched.isOwner) "Owner" else "Allowed User"}).")
+            if (_state.value.handsFreeMode || _state.value.wakeWordAlwaysOn) {
+                resumeStandbyOrAutoListen(500L)
+            }
             true to "Unlocked"
         } else {
             val nextFails = current.appLockFailedAttempts + 1
@@ -2771,6 +3404,9 @@ class JarvisEngine private constructor(context: Context) {
             )
         }
         appendLog(LogLevel.SAFETY, "App unlocked via Fingerprint.")
+        if (_state.value.handsFreeMode || _state.value.wakeWordAlwaysOn) {
+            resumeStandbyOrAutoListen(500L)
+        }
     }
 
     fun verifyOwnerPasscode(pin: String): Boolean {
@@ -3032,8 +3668,17 @@ class JarvisEngine private constructor(context: Context) {
     companion object {
         private const val MAX_LOG_ENTRIES = 120
         private const val MAX_CHAT_HISTORY = 12
-        private const val MAX_EMPTY_AUTO_LISTEN_RETRIES = 5
-        private const val AUTO_LISTEN_TIMEOUT_MS = 9500L
+        private const val MAX_CONSECUTIVE_AUTO_ERRORS = 5
+        private const val AUTO_LISTEN_TIMEOUT_MS = 12_000L
+
+        private val APP_LAUNCH_DELAY_ACTIONS = setOf(
+            ActionType.OPEN_APP,
+            ActionType.PLAY_YOUTUBE,
+            ActionType.SEARCH_WEB,
+            ActionType.NAVIGATE_MAPS,
+            ActionType.OPEN_CAMERA,
+            ActionType.OPEN_SETTINGS
+        )
 
         @Volatile
         private var INSTANCE: JarvisEngine? = null

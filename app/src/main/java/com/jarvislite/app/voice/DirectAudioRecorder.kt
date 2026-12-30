@@ -51,7 +51,9 @@ class DirectAudioRecorder(
     fun startRecording(
         noSpeechTimeoutMs: Long = DEFAULT_NO_SPEECH_TIMEOUT_MS,
         noiseCancellationLevel: NoiseCancellationLevel = NoiseCancellationLevel.STANDARD,
-        silenceAutoStopMs: Long = FAST_SILENCE_AUTO_STOP_MS,
+        silenceAutoStopMs: Long = DEFAULT_SILENCE_AUTO_STOP_MS,
+        shortSpeechSilenceMs: Long = DEFAULT_SHORT_SPEECH_SILENCE_MS,
+        statusLabel: String = "Listening... Speak now",
         enrollmentMode: Boolean = false,
         allowSoftSpeechFallback: Boolean = true
     ) {
@@ -138,7 +140,7 @@ class DirectAudioRecorder(
                 emitMain {
                     onListeningChanged(true)
                     onSpeechDetectedChanged(false)
-                    onStatusUpdate(if (enrollmentMode) "Recording voice sample..." else "Listening... Speak now")
+                    onStatusUpdate(if (enrollmentMode) "Recording voice sample..." else statusLabel)
                 }
 
                 var startTimeMs = System.currentTimeMillis()
@@ -155,6 +157,7 @@ class DirectAudioRecorder(
                 var speechStartSample = 0
                 var lastLoudMs = 0L
                 var lastLoudSample = 0
+                var lastReportedSec = 0
                 var silencedByOs = false
 
                 while (!cancelRequested.get() && totalSamples < maxSamples) {
@@ -217,6 +220,7 @@ class DirectAudioRecorder(
                             maxObservedRms = 0f
                             consecutiveLoudChunks = 0
                             speechLikeChunksTotal = 0
+                            lastReportedSec = 0
                             startTimeMs = System.currentTimeMillis()
                             continue
                         } else {
@@ -249,15 +253,15 @@ class DirectAudioRecorder(
                         when (noiseCancellationLevel) {
                             NoiseCancellationLevel.AGGRESSIVE -> {
                                 onsetThreshold = max(0.068f, ambientRms * 2.05f + 0.024f).coerceAtMost(0.28f)
-                                sustainThreshold = max(0.034f, ambientRms * 1.45f + 0.011f).coerceAtMost(0.18f)
+                                sustainThreshold = max(0.026f, ambientRms * 1.32f + 0.009f).coerceAtMost(0.15f)
                             }
                             NoiseCancellationLevel.STANDARD -> {
                                 onsetThreshold = max(0.046f, ambientRms * 1.75f + 0.016f).coerceAtMost(0.22f)
-                                sustainThreshold = max(0.024f, ambientRms * 1.30f + 0.008f).coerceAtMost(0.15f)
+                                sustainThreshold = max(0.018f, ambientRms * 1.18f + 0.006f).coerceAtMost(0.12f)
                             }
                             NoiseCancellationLevel.OFF -> {
                                 onsetThreshold = max(0.040f, ambientRms * 1.65f + 0.014f).coerceAtMost(0.20f)
-                                sustainThreshold = max(0.022f, ambientRms * 1.25f + 0.007f).coerceAtMost(0.14f)
+                                sustainThreshold = max(0.016f, ambientRms * 1.15f + 0.005f).coerceAtMost(0.11f)
                             }
                         }
 
@@ -272,9 +276,10 @@ class DirectAudioRecorder(
                                         .coerceAtLeast(0)
                                     lastLoudMs = nowMs
                                     lastLoudSample = totalSamples
+                                    lastReportedSec = 0
                                     emitMain {
                                         onSpeechDetectedChanged(true)
-                                        onStatusUpdate(if (enrollmentMode) "Capturing sample..." else "Hearing your voice...")
+                                        onStatusUpdate(if (enrollmentMode) "Capturing sample..." else "Sun raha hoon... bolte rahiye")
                                     }
                                 }
                             } else {
@@ -293,9 +298,16 @@ class DirectAudioRecorder(
                     if (speechDetected) {
                         val speechDuration = nowMs - speechStartMs
                         val silenceDuration = nowMs - lastLoudMs
-                        // Adaptive silence window: allow natural pause after wake word ("Jarvis ... torch on").
+                        if (!enrollmentMode) {
+                            val sec = (speechDuration / 1000L).toInt()
+                            if (sec >= 2 && sec != lastReportedSec) {
+                                lastReportedSec = sec
+                                emitMain { onStatusUpdate("Sun raha hoon (${sec}s)... bolte rahiye") }
+                            }
+                        }
+                        // Adaptive silence window: allow natural breaths in long Hindi/Hinglish multi-step sentences.
                         val dynamicStopMs = if (speechDuration < SHORT_SPEECH_BOUNDARY_MS) {
-                            max(effectiveSilenceStopMs, SHORT_SPEECH_SILENCE_MS)
+                            max(effectiveSilenceStopMs, shortSpeechSilenceMs)
                         } else {
                             effectiveSilenceStopMs
                         }
@@ -467,18 +479,19 @@ class DirectAudioRecorder(
     }
 
     companion object {
-        const val DEFAULT_NO_SPEECH_TIMEOUT_MS = 6500L
-        const val FAST_SILENCE_AUTO_STOP_MS = 680L
-        const val STANDARD_SILENCE_AUTO_STOP_MS = 820L
-        private const val SHORT_SPEECH_BOUNDARY_MS = 1100L
-        private const val SHORT_SPEECH_SILENCE_MS = 880L
+        const val DEFAULT_NO_SPEECH_TIMEOUT_MS = 8500L
+        const val DEFAULT_SILENCE_AUTO_STOP_MS = 2200L
+        const val DEFAULT_SHORT_SPEECH_SILENCE_MS = 2500L
+        const val FAST_SILENCE_AUTO_STOP_MS = 1100L
+        const val STANDARD_SILENCE_AUTO_STOP_MS = 1500L
+        private const val SHORT_SPEECH_BOUNDARY_MS = 1800L
         private const val ENROLLMENT_SILENCE_AUTO_STOP_MS = 720L
         private const val CHUNK_SAMPLES = 512 // 32ms per read at 16kHz -> fast onset reaction
         private const val STARTUP_SETTLE_MS = 64L
         private const val ZERO_RETRY_MIC_MS = 450L
         private const val ZERO_AUDIO_DETECT_MS = 950L
-        private const val MIN_SPEECH_MS = 260L
-        private const val MAX_DURATION_SECONDS = 7
+        private const val MIN_SPEECH_MS = 280L
+        private const val MAX_DURATION_SECONDS = 25
         private const val ENROLLMENT_MAX_DURATION_SECONDS = 4
     }
 }

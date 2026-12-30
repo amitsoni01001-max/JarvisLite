@@ -207,6 +207,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val toggleHandsFreeSmart: (Boolean) -> Unit = { enabled ->
+                    assistantViewModel.toggleHandsFreeMode(enabled)
+                    if (enabled && !uiState.isOverlayRunning) {
+                        if (Settings.canDrawOverlays(this@MainActivity)) {
+                            startOverlayService(assistantViewModel)
+                        } else {
+                            assistantViewModel.logUiMessage(
+                                LogLevel.INFO,
+                                "Auto-Listen ON (foreground). Grant Background Orb overlay permission for cross-app Auto-Listen."
+                            )
+                        }
+                    }
+                }
+
+                val toggleWakeWordSmart: (Boolean) -> Unit = { enabled ->
+                    assistantViewModel.setWakeWordAlwaysOn(enabled)
+                    if (enabled && !uiState.isOverlayRunning) {
+                        if (Settings.canDrawOverlays(this@MainActivity)) {
+                            startOverlayService(assistantViewModel)
+                        } else {
+                            assistantViewModel.logUiMessage(
+                                LogLevel.INFO,
+                                "'Hey Jarvis' ON (foreground). Grant Background Orb overlay permission for cross-app wake word."
+                            )
+                        }
+                    }
+                }
+
                 DisposableEffect(this) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
@@ -321,6 +349,8 @@ class MainActivity : ComponentActivity() {
                                 onDeleteVoiceProfile = { assistantViewModel.deleteVoiceProfile(it) },
                                 onSetNoiseCancellationLevel = { assistantViewModel.setNoiseCancellationLevel(it) },
                                 onSetWakeWordAutoListenOnly = { assistantViewModel.setWakeWordAutoListenOnly(it) },
+                                onSetWakeWordAlwaysOn = toggleWakeWordSmart,
+                                onSetSpeechPauseMode = { assistantViewModel.setSpeechPauseMode(it) },
                                 onRequestMicPermission = {
                                     suppressNextAutoLock = true
                                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -353,7 +383,10 @@ class MainActivity : ComponentActivity() {
                                 onResetTestResult = { assistantViewModel.resetApiTestResult() },
                                 onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
                                 onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
-                                onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
+                                onToggleHandsFreeMode = toggleHandsFreeSmart,
+                                onToggleWakeWordAlwaysOn = toggleWakeWordSmart,
+                                onToggleShowCancelButton = { assistantViewModel.setShowCancelCommandButton(it) },
+                                onSpeechPauseModeSelected = { assistantViewModel.setSpeechPauseMode(it) },
                                 onToggleScreenCast = toggleScreenCast,
                                 onToggleStarkHudTheme = { assistantViewModel.toggleStarkHudTheme(it) },
                                 onToggleOverlay = requestOverlayToggle,
@@ -410,7 +443,10 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenGoogleMicPopup = launchGoogleMicPopup,
                                 onLocaleSelected = { assistantViewModel.onLocaleChange(it) },
-                                onToggleHandsFree = { assistantViewModel.toggleHandsFreeMode(it) },
+                                onToggleHandsFree = toggleHandsFreeSmart,
+                                onToggleWakeWordAlwaysOn = toggleWakeWordSmart,
+                                onToggleShowCancelButton = { assistantViewModel.setShowCancelCommandButton(it) },
+                                onSpeechPauseModeSelected = { assistantViewModel.setSpeechPauseMode(it) },
                                 onToggleListening = { assistantViewModel.toggleVoiceListening() },
                                 onToggleMute = { assistantViewModel.toggleMute() },
                                 onReplayReply = { assistantViewModel.replayLatestReply() },

@@ -536,11 +536,34 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putString(KEY_ALLOWED_PASSCODE_USERS, arr.toString()).apply()
     }
 
+    // --- v9.2 Cancel Button Toggle, Long-Speech Pause Patience & Wake-Word Standby ---
+    fun isShowCancelCommandButton(): Boolean = prefs.getBoolean(KEY_SHOW_CANCEL_CMD_BUTTON, true)
+
+    fun setShowCancelCommandButton(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_CANCEL_CMD_BUTTON, show).apply()
+    }
+
+    fun getSpeechPauseMode(): String {
+        val raw = prefs.getString(KEY_SPEECH_PAUSE_MODE, DEFAULT_SPEECH_PAUSE_MODE).orEmpty().trim()
+        return raw.ifEmpty { DEFAULT_SPEECH_PAUSE_MODE }
+    }
+
+    fun setSpeechPauseMode(modeId: String) {
+        prefs.edit().putString(KEY_SPEECH_PAUSE_MODE, modeId.trim()).apply()
+    }
+
+    fun isWakeWordAlwaysOn(): Boolean = prefs.getBoolean(KEY_WAKE_WORD_ALWAYS_ON, false)
+
+    fun setWakeWordAlwaysOn(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_WORD_ALWAYS_ON, enabled).apply()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
         const val DEFAULT_VOICE_MODE = "auto"
         const val DEFAULT_NOISE_CANCELLATION = "standard"
+        const val DEFAULT_SPEECH_PAUSE_MODE = "patient"
         private const val MAX_SAVED_NOTES = 20
 
         private val RETIRED_MODELS = setOf(
@@ -592,5 +615,8 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_FINGERPRINT_UNLOCK_ENABLED = "fingerprint_unlock_enabled"
         private const val KEY_APP_LOCK_TIMEOUT = "app_lock_timeout"
         private const val KEY_ALLOWED_PASSCODE_USERS = "allowed_passcode_users_json"
+        private const val KEY_SHOW_CANCEL_CMD_BUTTON = "show_cancel_cmd_button"
+        private const val KEY_SPEECH_PAUSE_MODE = "speech_pause_mode"
+        private const val KEY_WAKE_WORD_ALWAYS_ON = "wake_word_always_on"
     }
 }

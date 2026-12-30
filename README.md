@@ -1,8 +1,17 @@
-# JarvisLite v9.1 — Voice Screenshot & Screen Recording, Voice Lock, App Lock & Turbo Speed
+# JarvisLite v9.2 — Patient Long-Speech, Multi-Step Queue, Hey Jarvis, Tap/Type & Continuous Auto-Listen
 
 Personal voice-controlled Native Android AI Assistant built with **Kotlin** and **Jetpack Compose (Material 3)**. Understands Hindi (Devanagari), Hinglish, and English voice commands in **both foreground and background** using direct microphone capture (`AudioRecord` + hardware `NoiseSuppressor`/`AcousticEchoCanceler` + DSP high-pass/FFT spectral subtraction -> on-device Voice Lock -> Gemini multimodal WAV audio + live Screen Cast vision).
 
-## What's New in v9.1
+## What's New in v9.2
+- **Toggleable "Cancel Command" Button ON/OFF**: Flip **`Cancel Button`** in Controls or Settings (`Show "Cancel Command" Button`). When OFF, Cancel Command buttons are completely hidden across Home, Floating Orb, expanded HUD, and Notification.
+- **Patient Long-Speech Capture (Up to 25s)**: Fixed premature cutoff with configurable **`Speech Pause Patience`** (`Quick 1.1s` / `Normal 1.5s` / **`Long Speech 2.2s`** default, 2.5s start grace, live elapsed timer) so full multi-clause Hindi/Hinglish sentences are heard completely.
+- **Multi-Step Sequential Command Queue & Smart Ordering**: Splits compound sentences (`"pehle ... phir ..."`, reversed `"YouTube kholne se pehle volume kam karo"`, and app-launch-before-tap timing) via `MultiStepCommandParser` and Gemini `"steps"` JSON schema, executing step-by-step with per-step `SafetyPolicy` checks and confirmation pause/resume.
+- **`"Hey Jarvis"` Always-Ready Wake-Word**: Toggle **`Hey Jarvis`** ON to wake Jarvis automatically (in-app & over other apps) via API 31+ `OnDeviceSpeechRecognizer` standby (with Voice Lock PCM handoff and Direct Audio fallback).
+- **Continuous Auto-Listen Overhaul**: Eliminated the 5-silent-try cutoff, stopped stealing exclusive AudioFocus on quiet retries (no repeated music pausing!), added automatic error recovery, Banking/UPI shield pause/resume, and automatic Floating Orb startup when overlay permission is granted.
+- **Upgraded In-App Tap & Type System**: 900-node BFS + pure-Kotlin fuzzy & Devanagari UI synonym matcher (`ScreenTextMatcher`), clickable-ancestor priority, gesture fallback, `ACTION_FOCUS`/`ACTION_CLICK`/`ACTION_SET_TEXT` + **Clipboard `ACTION_PASTE` fallback**, auto-tap Search/Message box, Enter/Send button fallback, `type_into_label`, and Hindi verb-at-end commands (`"Subscribe dabao"`, `"Search me Arijit likho"`).
+- **Ultra-Short Final Replies & Zero Repeated Popups**: Monotonic `latestReplyId` shows each new result once (2.8s) on the Floating Orb, and `ShortReplyFormatter` delivers crisp 2–5 word outcomes (`"Torch ON."`, `"Done (2/2): Torch ON, Vol 50%."`).
+
+## Earlier Highlights (v9.1)
 - **Voice Screenshot (Zero-Popup via Accessibility)**:
   - Say `"screenshot lo"`, `"take a screenshot"`, or `"स्क्रीनशॉट लो"` (or tap **Screenshot** in Controls / Floating HUD). Captures full-resolution PNG directly to **`Pictures/JarvisLite`** in Gallery (API 30+; system screenshot fallback on API 28–29).
 - **Voice Screen Recording (Android 14 Compliant + Auto-Stop Shield)**:

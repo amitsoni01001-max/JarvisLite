@@ -2,6 +2,7 @@ package com.jarvislite.app.ai
 
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AssistantAction
+import com.jarvislite.app.model.PlannedStep
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -117,17 +118,47 @@ object ActionParser {
             )
         }
 
-        val rawAction = json.optString("action", "").trim()
+        var rawAction = json.optString("action", "").trim()
         if (rawAction.isEmpty()) {
             return Result.failure(IllegalArgumentException("Missing required 'action' field in JSON."))
         }
 
-        val target = json.optString("target", "").trim()
+        var target = json.optString("target", "").trim()
         val transcript = json.optString("transcript", "").trim()
         val confidence = json.optString("confidence", "high").trim().lowercase()
         val isLowConfidence = confidence == "low"
         val isSensitiveScreenTarget = json.optBoolean("sensitive_target", false)
-        val actionType = ActionType.fromWireName(rawAction)
+        var actionType = ActionType.fromWireName(rawAction)
+
+        val stepsArray = json.optJSONArray("steps")
+        val parsedSteps = mutableListOf<PlannedStep>()
+        if (stepsArray != null) {
+            val limit = minOf(stepsArray.length(), 6)
+            for (i in 0 until limit) {
+                val obj = stepsArray.optJSONObject(i) ?: continue
+                val sa = obj.optString("action", "").trim()
+                if (sa.isEmpty()) continue
+                val sType = ActionType.fromWireName(sa)
+                if (sType == ActionType.NONE) continue
+                parsedSteps.add(
+                    PlannedStep(
+                        action = sType,
+                        rawActionName = sa,
+                        target = obj.optString("target", "").trim(),
+                        spokenReply = obj.optString("spoken_reply", "").trim(),
+                        isSensitiveScreenTarget = obj.optBoolean("sensitive_target", false),
+                        delayAfterMs = obj.optLong("delay_ms", 700L).coerceIn(0L, 4000L)
+                    )
+                )
+            }
+        }
+        if (parsedSteps.size >= 2 && actionType == ActionType.NONE) {
+            val first = parsedSteps.first()
+            actionType = first.action
+            rawAction = first.rawActionName
+            target = first.target
+        }
+
         val rawReply = json.optString("spoken_reply", "").trim()
         val spokenReply = when {
             rawReply.isNotEmpty() -> rawReply
@@ -149,7 +180,8 @@ object ActionParser {
                 rawJson = prettyJson,
                 transcript = transcript,
                 isLowConfidence = isLowConfidence,
-                isSensitiveScreenTarget = isSensitiveScreenTarget
+                isSensitiveScreenTarget = isSensitiveScreenTarget,
+                steps = parsedSteps
             )
         )
     }
