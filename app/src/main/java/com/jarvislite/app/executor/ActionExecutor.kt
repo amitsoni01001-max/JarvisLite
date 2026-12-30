@@ -30,14 +30,17 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Local Android execution layer ("Hands") for all 17 JarvisLite v5.0 actions.
+ * Local Android execution layer ("Hands") for all 18 JarvisLite v6.0 actions.
  * Every failure returns an explicit descriptive ExecutionResult.Error — never fails silently.
  */
 class ActionExecutor(
     context: Context,
     private val onAddNote: (String) -> List<String> = { emptyList() },
     private val onReadNotes: () -> List<String> = { emptyList() },
-    private val onClearNotes: () -> Unit = {}
+    private val onClearNotes: () -> Unit = {},
+    private val onToggleScreenCast: (String) -> ExecutionResult = {
+        ExecutionResult.Error("Screen Cast controller unavailable.")
+    }
 ) {
 
     private val appContext = context.applicationContext
@@ -84,6 +87,7 @@ class ActionExecutor(
             ActionType.SEND_WHATSAPP -> sendWhatsApp(action.target)
             ActionType.OPEN_SETTINGS -> openSettings(action.target)
             ActionType.DEVICE_STATUS -> deviceStatus(action.target)
+            ActionType.SCREEN_CAST -> onToggleScreenCast(action.target)
             ActionType.SCREEN_ACTION -> MyControlAccessibilityService.performScreenAction(action.target)
             ActionType.NONE -> ExecutionResult.Success("Conversational reply only (no device action).")
         }

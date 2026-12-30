@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BubbleChart
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Shield
@@ -60,6 +62,8 @@ fun StatusBadgesRow(
     foregroundPackage: String?,
     batteryPercent: Int = -1,
     isCharging: Boolean = false,
+    screenCastEnabled: Boolean = false,
+    onScreenCastClick: () -> Unit = {},
     onMicClick: () -> Unit,
     onAccessibilityClick: () -> Unit,
     onOverlayClick: () -> Unit,
@@ -115,6 +119,12 @@ fun StatusBadgesRow(
                 }
             }
 
+            CompactStatusPill(
+                label = if (screenCastEnabled) "Cast LIVE" else "Cast Off",
+                active = screenCastEnabled,
+                icon = if (screenCastEnabled) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                onClick = onScreenCastClick
+            )
             CompactStatusPill(
                 label = if (micGranted) "Mic On" else "Mic Off",
                 active = micGranted,

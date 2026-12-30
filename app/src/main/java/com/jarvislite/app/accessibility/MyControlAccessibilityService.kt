@@ -4,38 +4,49 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.jarvislite.app.model.ExecutionResult
+import com.jarvislite.app.model.ScreenElementInfo
+import com.jarvislite.app.model.ScreenSnapshot
+import com.jarvislite.app.model.TapVisualEvent
 import com.jarvislite.app.safety.SensitiveAppBlocklist
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.ByteArrayOutputStream
 import java.util.ArrayDeque
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
- * AccessibilityService providing guarded screen actions:
- * - click_text:<label>
- * - scroll_down
- * - scroll_up
- * - go_back
- * - go_home
+ * AccessibilityService providing guarded Live Screen Cast vision & full screen control:
+ * - Captures normalized UI element map + API 30+ downscaled JPEG screenshot (`canTakeScreenshot`)
+ * - Executes tap_id, tap_xy, long_press_xy, click_text (with gesture fallback), type_text,
+ *   type_into, scroll_down/up, swipe_left/right, go_back, go_home, open_recents,
+ *   open_notifications, open_quick_settings
+ * - Emits TapVisualEvent so JarvisOverlayService flashes the cyan Stark targeting reticle
  *
- * v2.0 IMPROVEMENT:
- * - Targets the active non-JarvisLite application window via `windows` so actions from
- *   the Floating Jarvis Orb affect the real underlying app (YouTube, Chrome, etc.).
- * - Still ignores com.jarvislite.app overlay events when tracking foreground package.
- *
- * SAFETY: Immediately ignores all screen reading and click actions whenever the active
- * foreground package matches SensitiveAppBlocklist (PhonePe, GPay, Paytm, BHIM, banking apps).
+ * SAFETY: Immediately aborts ALL screenshots, UI reading, typing, and gestures whenever
+ * the active foreground package matches SensitiveAppBlocklist (PhonePe, GPay, Paytm, BHIM, banking apps).
  */
 class MyControlAccessibilityService : AccessibilityService() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val screenshotExecutor = Executors.newSingleThreadExecutor()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -55,6 +66,7 @@ class MyControlAccessibilityService : AccessibilityService() {
             _isSensitiveAppActive.value = blocked
             // Mandatory guardrail: immediately return without reading window content.
             if (blocked) {
+                lastCapturedElements = emptyList()
                 return
             }
         }
@@ -68,6 +80,7 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
         _isConnected.value = false
         _isSensitiveAppActive.value = false
+        lastCapturedElements = emptyList()
         return super.onUnbind(intent)
     }
 
@@ -77,7 +90,145 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
         _isConnected.value = false
         _isSensitiveAppActive.value = false
+        lastCapturedElements = emptyList()
+        runCatching { screenshotExecutor.shutdownNow() }
         super.onDestroy()
+    }
+
+    fun captureScreenSnapshot(
+        includeScreenshot: Boolean,
+        onResult: (ScreenSnapshot?) -> Unit
+    ) {
+        if (emergencyStopped.get()) {
+            onResult(null)
+            return
+        }
+        if (SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) {
+            lastCapturedElements = emptyList()
+            onResult(null)
+            return
+        }
+
+        val root = getTargetAppRootNode()
+        if (root == null) {
+            onResult(null)
+            return
+        }
+
+        val rootPkg: String
+        val elements: List<ScreenElementInfo>
+        val screenW: Int
+        val screenH: Int
+        try {
+            rootPkg = root.packageName?.toString().orEmpty()
+            if (rootPkg.isBlank() || rootPkg == packageName) {
+                onResult(null)
+                return
+            }
+            if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) {
+                _foregroundPackage.value = rootPkg
+                _isSensitiveAppActive.value = true
+                lastCapturedElements = emptyList()
+                onResult(null)
+                return
+            }
+            val size = getFullScreenSize()
+            screenW = size.first
+            screenH = size.second
+            elements = extractScreenElements(root, screenW, screenH)
+            lastCapturedElements = elements
+        } finally {
+            recycleSafely(root)
+        }
+
+        val capturedAt = System.currentTimeMillis()
+        if (!includeScreenshot || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onResult(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
+            return
+        }
+
+        val delivered = AtomicBoolean(false)
+        fun finishOnce(snapshot: ScreenSnapshot?) {
+            if (delivered.compareAndSet(false, true)) {
+                mainHandler.post { onResult(snapshot) }
+            }
+        }
+
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                screenshotExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hwBitmap: Bitmap? = null
+                        var softBitmap: Bitmap? = null
+                        var scaledBitmap: Bitmap? = null
+                        val hwBuffer = screenshot.hardwareBuffer
+                        val jpegBytes: ByteArray? = try {
+                            hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                            if (hwBitmap == null) {
+                                null
+                            } else {
+                                softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                val src = softBitmap
+                                if (src == null) {
+                                    null
+                                } else {
+                                    val maxWidth = 540
+                                    val target = if (src.width > maxWidth) {
+                                        val ratio = maxWidth.toFloat() / src.width.toFloat()
+                                        val newH = (src.height * ratio).toInt().coerceAtLeast(1)
+                                        scaledBitmap = Bitmap.createScaledBitmap(src, maxWidth, newH, true)
+                                        scaledBitmap!!
+                                    } else {
+                                        src
+                                    }
+                                    ByteArrayOutputStream().use { bos ->
+                                        target.compress(Bitmap.CompressFormat.JPEG, 62, bos)
+                                        bos.toByteArray()
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            null
+                        } finally {
+                            runCatching { hwBuffer.close() }
+                            if (scaledBitmap != null && scaledBitmap !== softBitmap) {
+                                runCatching { scaledBitmap?.recycle() }
+                            }
+                            runCatching { softBitmap?.recycle() }
+                            runCatching { hwBitmap?.recycle() }
+                        }
+                        finishOnce(
+                            ScreenSnapshot(
+                                packageName = rootPkg,
+                                screenWidth = screenW,
+                                screenHeight = screenH,
+                                elements = elements,
+                                screenshotJpeg = jpegBytes,
+                                capturedAtMs = capturedAt
+                            )
+                        )
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        // Gracefully continue with UI element map if screenshot is denied or unavailable.
+                        finishOnce(
+                            ScreenSnapshot(
+                                packageName = rootPkg,
+                                screenWidth = screenW,
+                                screenHeight = screenH,
+                                elements = elements,
+                                screenshotJpeg = null,
+                                capturedAtMs = capturedAt
+                            )
+                        )
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            finishOnce(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
+        }
     }
 
     fun executeScreenAction(target: String): ExecutionResult {
@@ -94,34 +245,29 @@ class MyControlAccessibilityService : AccessibilityService() {
             )
         }
 
-        val normalized = target.trim()
-        if (normalized.isEmpty()) {
-            return ExecutionResult.Error("screen_action target is empty.")
+        val parsed = ScreenActionTargetParser.parse(target)
+        if (parsed is ParsedScreenTarget.Unsupported) {
+            val msg = if (target.trim().isEmpty()) {
+                "screen_action target is empty."
+            } else {
+                "Unsupported screen_action target '$target'."
+            }
+            return ExecutionResult.Error(msg)
         }
 
-        // Global navigation actions do not inspect window content.
-        when (normalized.lowercase()) {
-            "go_back", "back" -> {
-                val ok = performGlobalAction(GLOBAL_ACTION_BACK)
-                return if (ok) {
-                    ExecutionResult.Success("Performed global action: go_back")
-                } else {
-                    ExecutionResult.Error("Android declined GLOBAL_ACTION_BACK.")
-                }
-            }
-            "go_home", "home" -> {
-                val ok = performGlobalAction(GLOBAL_ACTION_HOME)
-                return if (ok) {
-                    ExecutionResult.Success("Performed global action: go_home")
-                } else {
-                    ExecutionResult.Error("Android declined GLOBAL_ACTION_HOME.")
-                }
-            }
+        // Global system actions do not inspect window content.
+        when (parsed) {
+            ParsedScreenTarget.GoBack -> return runGlobalAction(GLOBAL_ACTION_BACK, "go_back")
+            ParsedScreenTarget.GoHome -> return runGlobalAction(GLOBAL_ACTION_HOME, "go_home")
+            ParsedScreenTarget.OpenRecents -> return runGlobalAction(GLOBAL_ACTION_RECENTS, "open_recents")
+            ParsedScreenTarget.OpenNotifications -> return runGlobalAction(GLOBAL_ACTION_NOTIFICATIONS, "open_notifications")
+            ParsedScreenTarget.OpenQuickSettings -> return runGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS, "open_quick_settings")
+            else -> Unit
         }
 
         val root = getTargetAppRootNode()
             ?: return ExecutionResult.Error(
-                "No target app window available. Open the app you want to control (or use the Floating Jarvis Orb)."
+                "No target app window available. Open the app you want to control (with Floating Jarvis Orb active)."
             )
 
         return try {
@@ -132,6 +278,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                 _isSensitiveAppActive.value = blocked
                 if (blocked) {
                     val label = SensitiveAppBlocklist.describeBlockedPackage(rootPkg)
+                    lastCapturedElements = emptyList()
                     return ExecutionResult.Blocked(
                         "Ignored: $label is protected by the Sensitive App Blocklist."
                     )
@@ -140,29 +287,124 @@ class MyControlAccessibilityService : AccessibilityService() {
 
             if (rootPkg == packageName) {
                 return ExecutionResult.Error(
-                    "Open another app (YouTube, Chrome, etc.) or turn on the Floating Jarvis Orb to run screen_action on that app."
+                    "Open another app (YouTube, Chrome, Instagram, etc.) and use the Floating Orb to control that screen."
                 )
             }
 
-            when {
-                normalized.equals("scroll_down", ignoreCase = true) -> performScroll(root, forward = true)
-                normalized.equals("scroll_up", ignoreCase = true) -> performScroll(root, forward = false)
-                normalized.lowercase().startsWith("click_text:") -> {
-                    val query = normalized.substringAfter(':').trim()
-                    performClickText(root, query)
-                }
-                normalized.lowercase().startsWith("click_text ") -> {
-                    val query = normalized.substringAfter(' ').trim()
-                    performClickText(root, query)
-                }
-                else -> ExecutionResult.Error(
-                    "Unsupported screen_action target '$target'. " +
-                        "Supported: click_text:<label>, scroll_down, scroll_up, go_back, go_home."
-                )
+            when (parsed) {
+                ParsedScreenTarget.ScrollDown -> performScroll(root, forward = true)
+                ParsedScreenTarget.ScrollUp -> performScroll(root, forward = false)
+                ParsedScreenTarget.SwipeLeft -> performSwipeHorizontal(swipeLeft = true)
+                ParsedScreenTarget.SwipeRight -> performSwipeHorizontal(swipeLeft = false)
+                is ParsedScreenTarget.ClickText -> performClickText(root, parsed.query)
+                is ParsedScreenTarget.TapId -> performTapId(root, parsed.id)
+                is ParsedScreenTarget.TapXY -> performTapNormalized(parsed.xNorm, parsed.yNorm, "Tap", longPress = false)
+                is ParsedScreenTarget.LongPressXY -> performTapNormalized(parsed.xNorm, parsed.yNorm, "Hold", longPress = true)
+                is ParsedScreenTarget.TypeText -> performTypeText(root, parsed.text, parsed.pressEnter)
+                is ParsedScreenTarget.TypeInto -> performTypeInto(parsed.xNorm, parsed.yNorm, parsed.text, parsed.pressEnter)
+                else -> ExecutionResult.Error("Unsupported screen_action target '$target'.")
             }
         } finally {
             recycleSafely(root)
         }
+    }
+
+    private fun runGlobalAction(actionId: Int, label: String): ExecutionResult {
+        val ok = performGlobalAction(actionId)
+        return if (ok) {
+            ExecutionResult.Success("Performed global action: $label")
+        } else {
+            ExecutionResult.Error("Android declined $label.")
+        }
+    }
+
+    private fun getFullScreenSize(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            val bounds = wm?.currentWindowMetrics?.bounds
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                bounds.width() to bounds.height()
+            } else {
+                resources.displayMetrics.widthPixels.coerceAtLeast(1) to
+                    resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            }
+        } else {
+            resources.displayMetrics.widthPixels.coerceAtLeast(1) to
+                resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        }
+    }
+
+    private fun extractScreenElements(
+        root: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int
+    ): List<ScreenElementInfo> {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        val collected = mutableListOf<ScreenElementInfo>()
+        val rect = Rect()
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < MAX_SNAPSHOT_NODES && collected.size < MAX_SNAPSHOT_ELEMENTS) {
+            val node = queue.removeFirst()
+            visited++
+
+            val count = node.childCount
+            for (i in 0 until count) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+
+            if (!node.isVisibleToUser) continue
+            node.getBoundsInScreen(rect)
+            if (rect.isEmpty || rect.right <= 0 || rect.bottom <= 0 || rect.left >= screenW || rect.top >= screenH) {
+                continue
+            }
+
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString()?.trim().orEmpty()
+            } else {
+                ""
+            }
+            val label = when {
+                text.isNotEmpty() -> text
+                desc.isNotEmpty() -> desc
+                hint.isNotEmpty() -> hint
+                else -> ""
+            }
+
+            val clickable = node.isClickable
+            val editable = node.isEditable
+            val scrollable = node.isScrollable
+
+            if (label.isEmpty() && !clickable && !editable) continue
+
+            val cxNorm = ((rect.centerX() * 1000f) / screenW).toInt().coerceIn(0, 1000)
+            val cyNorm = ((rect.centerY() * 1000f) / screenH).toInt().coerceIn(0, 1000)
+
+            val duplicate = collected.any { existing ->
+                abs(existing.centerXNorm - cxNorm) < 18 &&
+                    abs(existing.centerYNorm - cyNorm) < 18 &&
+                    existing.label.equals(label, ignoreCase = true)
+            }
+            if (duplicate) continue
+
+            val clsShort = node.className?.toString()?.substringAfterLast('.') ?: "View"
+            collected.add(
+                ScreenElementInfo(
+                    id = collected.size + 1,
+                    label = label.ifEmpty { clsShort },
+                    classNameShort = clsShort,
+                    centerXNorm = cxNorm,
+                    centerYNorm = cyNorm,
+                    clickable = clickable,
+                    editable = editable,
+                    scrollable = scrollable
+                )
+            )
+        }
+        return collected
     }
 
     /**
@@ -187,24 +429,174 @@ class MyControlAccessibilityService : AccessibilityService() {
         return rootInActiveWindow
     }
 
+    private fun performTapId(root: AccessibilityNodeInfo, id: Int): ExecutionResult {
+        val elem = lastCapturedElements.firstOrNull { it.id == id }
+            ?: return ExecutionResult.Error("Element #$id is not in the latest screen map. Scan screen again.")
+        if (elem.label.isNotBlank() && elem.label != elem.classNameShort) {
+            val semantic = performClickText(root, elem.label)
+            if (semantic is ExecutionResult.Success) {
+                return ExecutionResult.Success("Tapped #$id '${elem.label}'.")
+            }
+        }
+        return performTapNormalized(elem.centerXNorm, elem.centerYNorm, elem.label, longPress = false)
+    }
+
+    private fun performTapNormalized(
+        xNorm: Int,
+        yNorm: Int,
+        label: String,
+        longPress: Boolean
+    ): ExecutionResult {
+        val (screenW, screenH) = getFullScreenSize()
+        val px = ((xNorm.coerceIn(0, 1000) / 1000f) * screenW).coerceIn(1f, (screenW - 1).toFloat())
+        val py = ((yNorm.coerceIn(0, 1000) / 1000f) * screenH).coerceIn(1f, (screenH - 1).toFloat())
+        return dispatchPointGesture(px, py, label, longPress)
+    }
+
+    private fun dispatchPointGesture(
+        px: Float,
+        py: Float,
+        label: String,
+        longPress: Boolean
+    ): ExecutionResult {
+        _tapVisualEvent.value = TapVisualEvent(
+            xPx = px,
+            yPx = py,
+            label = label.take(24),
+            timestampMs = System.currentTimeMillis()
+        )
+        val path = Path().apply { moveTo(px, py) }
+        val durationMs = if (longPress) 650L else 65L
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val dispatched = dispatchGesture(gesture, null, null)
+        return if (dispatched) {
+            val verb = if (longPress) "Long-pressed" else "Tapped"
+            ExecutionResult.Success("$verb '$label' at (${px.toInt()}, ${py.toInt()}).")
+        } else {
+            ExecutionResult.Error("Android declined gesture tap at (${px.toInt()}, ${py.toInt()}).")
+        }
+    }
+
     private fun performClickText(root: AccessibilityNodeInfo, query: String): ExecutionResult {
         if (query.isEmpty()) {
             return ExecutionResult.Error("click_text requires non-empty text after 'click_text:'.")
         }
 
+        val rect = Rect()
         val matches = root.findAccessibilityNodeInfosByText(query).orEmpty()
         for (node in matches) {
             if (tryClickNodeOrAncestor(node)) {
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty) {
+                    _tapVisualEvent.value = TapVisualEvent(
+                        rect.centerX().toFloat(),
+                        rect.centerY().toFloat(),
+                        query.take(24),
+                        System.currentTimeMillis()
+                    )
+                }
                 return ExecutionResult.Success("Clicked element matching '$query'.")
             }
         }
 
         val matchNode = findNodeByTextOrDescription(root, query.lowercase())
-        if (matchNode != null && tryClickNodeOrAncestor(matchNode)) {
-            return ExecutionResult.Success("Clicked element matching '$query'.")
+        if (matchNode != null) {
+            matchNode.getBoundsInScreen(rect)
+            if (tryClickNodeOrAncestor(matchNode)) {
+                if (!rect.isEmpty) {
+                    _tapVisualEvent.value = TapVisualEvent(
+                        rect.centerX().toFloat(),
+                        rect.centerY().toFloat(),
+                        query.take(24),
+                        System.currentTimeMillis()
+                    )
+                }
+                return ExecutionResult.Success("Clicked element matching '$query'.")
+            }
+            // Coordinate gesture fallback for custom-drawn views (YouTube/Instagram cards, compose icons).
+            if (!rect.isEmpty) {
+                return dispatchPointGesture(
+                    rect.centerX().toFloat(),
+                    rect.centerY().toFloat(),
+                    query,
+                    longPress = false
+                )
+            }
         }
 
         return ExecutionResult.Error("Could not find a clickable element matching '$query' on screen.")
+    }
+
+    private fun performTypeText(
+        root: AccessibilityNodeInfo,
+        text: String,
+        pressEnter: Boolean
+    ): ExecutionResult {
+        val targetNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable }
+            ?: findFirstEditableNode(root)
+            ?: return ExecutionResult.Error("No active text box found on screen. Tap a search/input box first.")
+
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val typed = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!typed) {
+            return ExecutionResult.Error("Could not type into the active input field.")
+        }
+        if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+        }
+        val suffix = if (pressEnter) " + Enter" else ""
+        return ExecutionResult.Success("Typed '$text'$suffix.")
+    }
+
+    private fun performTypeInto(
+        xNorm: Int,
+        yNorm: Int,
+        text: String,
+        pressEnter: Boolean
+    ): ExecutionResult {
+        val tapOutcome = performTapNormalized(xNorm, yNorm, "Input", longPress = false)
+        if (tapOutcome !is ExecutionResult.Success) {
+            return tapOutcome
+        }
+        mainHandler.postDelayed({
+            if (emergencyStopped.get()) return@postDelayed
+            if (SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) return@postDelayed
+            val freshRoot = getTargetAppRootNode() ?: return@postDelayed
+            try {
+                val freshPkg = freshRoot.packageName?.toString()
+                if (freshPkg == packageName || SensitiveAppBlocklist.isBlockedPackage(freshPkg)) {
+                    return@postDelayed
+                }
+                performTypeText(freshRoot, text, pressEnter)
+            } finally {
+                recycleSafely(freshRoot)
+            }
+        }, 420L)
+        return ExecutionResult.Success("Tapped input field and typing '$text'${if (pressEnter) " + Enter" else ""}.")
+    }
+
+    private fun findFirstEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_NODE_VISITS) {
+            val current = queue.removeFirst()
+            visited++
+            if (current.isEditable && current.isVisibleToUser) {
+                return current
+            }
+            val count = current.childCount
+            for (i in 0 until count) {
+                current.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
     }
 
     private fun findNodeByTextOrDescription(
@@ -262,10 +654,10 @@ class MyControlAccessibilityService : AccessibilityService() {
             return ExecutionResult.Success("Performed $label via scrollable container.")
         }
 
-        val metrics = resources.displayMetrics
-        val x = metrics.widthPixels * 0.5f
-        val startY = if (forward) metrics.heightPixels * 0.72f else metrics.heightPixels * 0.28f
-        val endY = if (forward) metrics.heightPixels * 0.28f else metrics.heightPixels * 0.72f
+        val (screenW, screenH) = getFullScreenSize()
+        val x = screenW * 0.5f
+        val startY = if (forward) screenH * 0.72f else screenH * 0.28f
+        val endY = if (forward) screenH * 0.28f else screenH * 0.72f
 
         val path = Path().apply {
             moveTo(x, startY)
@@ -278,6 +670,25 @@ class MyControlAccessibilityService : AccessibilityService() {
             ExecutionResult.Success("Performed $label via swipe gesture.")
         } else {
             ExecutionResult.Error("Failed to perform $label (no scrollable node and gesture rejected).")
+        }
+    }
+
+    private fun performSwipeHorizontal(swipeLeft: Boolean): ExecutionResult {
+        val (screenW, screenH) = getFullScreenSize()
+        val y = screenH * 0.5f
+        val startX = if (swipeLeft) screenW * 0.82f else screenW * 0.18f
+        val endX = if (swipeLeft) screenW * 0.18f else screenW * 0.82f
+        val label = if (swipeLeft) "swipe_left" else "swipe_right"
+        val path = Path().apply {
+            moveTo(startX, y)
+            lineTo(endX, y)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 280L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return if (dispatchGesture(gesture, null, null)) {
+            ExecutionResult.Success("Performed $label gesture.")
+        } else {
+            ExecutionResult.Error("Android declined $label gesture.")
         }
     }
 
@@ -309,10 +720,15 @@ class MyControlAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_NODE_VISITS = 300
+        private const val MAX_SNAPSHOT_NODES = 360
+        private const val MAX_SNAPSHOT_ELEMENTS = 45
         private const val MAX_ANCESTOR_HOPS = 6
 
         @Volatile
         var instance: MyControlAccessibilityService? = null
+
+        @Volatile
+        private var lastCapturedElements: List<ScreenElementInfo> = emptyList()
 
         val emergencyStopped = AtomicBoolean(false)
 
@@ -324,6 +740,23 @@ class MyControlAccessibilityService : AccessibilityService() {
 
         private val _isSensitiveAppActive = MutableStateFlow(false)
         val isSensitiveAppActive: StateFlow<Boolean> = _isSensitiveAppActive.asStateFlow()
+
+        private val _tapVisualEvent = MutableStateFlow<TapVisualEvent?>(null)
+        val tapVisualEvent: StateFlow<TapVisualEvent?> = _tapVisualEvent.asStateFlow()
+
+        fun getLastCapturedElements(): List<ScreenElementInfo> = lastCapturedElements
+
+        fun captureLiveSnapshot(
+            includeScreenshot: Boolean,
+            onResult: (ScreenSnapshot?) -> Unit
+        ) {
+            val service = instance
+            if (service == null) {
+                onResult(null)
+                return
+            }
+            service.captureScreenSnapshot(includeScreenshot, onResult)
+        }
 
         fun isServiceEnabledInSettings(context: Context): Boolean {
             val enabledServices = Settings.Secure.getString(

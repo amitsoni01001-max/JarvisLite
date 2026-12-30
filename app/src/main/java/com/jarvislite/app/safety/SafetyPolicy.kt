@@ -1,5 +1,6 @@
 package com.jarvislite.app.safety
 
+import com.jarvislite.app.accessibility.ScreenActionTargetParser
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AssistantAction
 
@@ -12,6 +13,12 @@ sealed class SafetyDecision {
 /**
  * Evaluates whether a parsed AssistantAction can run immediately, requires
  * visible on-screen confirmation, or must be hard-blocked for safety.
+ *
+ * v6.0 Live Screen Cast rules:
+ * - Banking/UPI apps remain HARD-BLOCKED for all screen reading, screenshots, taps, and gestures.
+ * - Sensitive target labels (pay, buy now, checkout, delete, otp, etc.) and Gemini's
+ *   `sensitive_target: true` flag ALWAYS require explicit confirmation even in Screen Cast mode.
+ * - Non-sensitive taps/typing run immediately when Screen Cast is ON; when OFF, they ask confirmation.
  */
 object SafetyPolicy {
 
@@ -27,43 +34,35 @@ object SafetyPolicy {
         "reset",
         "send money",
         "bhejo paise",
-        "paisa"
-    )
-
-    private val SAFE_NAVIGATION_TARGETS = setOf(
-        "scroll_down",
-        "scroll_up",
-        "go_back",
-        "go_home"
+        "paisa",
+        "buy now",
+        "place order",
+        "checkout",
+        "purchase",
+        "confirm payment",
+        "factory reset",
+        "format"
     )
 
     fun evaluate(
         action: AssistantAction,
         foregroundPackage: String?,
-        confirmAllActions: Boolean
+        confirmAllActions: Boolean,
+        screenCastEnabled: Boolean = false,
+        targetElementLabel: String? = null
     ): SafetyDecision {
-        // Hard block: never inspect or automate screen actions inside sensitive financial apps.
+        // 1. Hard block: never inspect, screenshot, tap, or gesture inside sensitive financial apps.
         if (action.action == ActionType.SCREEN_ACTION &&
             SensitiveAppBlocklist.isBlockedPackage(foregroundPackage)
         ) {
             val label = SensitiveAppBlocklist.describeBlockedPackage(foregroundPackage)
             return SafetyDecision.HardBlock(
                 "Blocked for your safety: $label is on the Sensitive App Blocklist. " +
-                    "All screen reading and click actions are disabled."
+                    "All screen reading, screenshots, and tap actions are disabled."
             )
         }
 
-        // Outside blocked apps, confirm direct clicks while allowing harmless scroll/back/home gestures.
-        if (action.action == ActionType.SCREEN_ACTION) {
-            val normalizedTarget = action.target.trim().lowercase()
-            if (normalizedTarget !in SAFE_NAVIGATION_TARGETS) {
-                return SafetyDecision.RequireConfirmation(
-                    "Screen click interacts directly with the active app's UI."
-                )
-            }
-        }
-
-        // Always confirm phone calls and WhatsApp messages before leaving the assistant.
+        // 2. Always confirm phone calls, WhatsApp messages, and opening sensitive apps.
         if (action.action == ActionType.MAKE_CALL) {
             return SafetyDecision.RequireConfirmation(
                 "Calling '${action.target}' requires your confirmation."
@@ -76,7 +75,6 @@ object SafetyPolicy {
             )
         }
 
-        // Confirm opening payment, banking, or sensitive system apps.
         if (action.action == ActionType.OPEN_APP &&
             SensitiveAppBlocklist.isSensitiveAppName(action.target)
         ) {
@@ -85,18 +83,36 @@ object SafetyPolicy {
             )
         }
 
-        // Confirm commands mentioning sensitive intents anywhere in target/rawAction.
-        val haystack = "${action.rawActionName} ${action.target}".lowercase()
+        // 3. Always confirm sensitive UI target flag or sensitive intent keywords (even in Screen Cast mode).
+        if (action.isSensitiveScreenTarget && action.action != ActionType.NONE) {
+            val preview = targetElementLabel?.takeIf { it.isNotBlank() } ?: action.target
+            return SafetyDecision.RequireConfirmation(
+                "Sensitive screen action ('$preview') requires your confirmation."
+            )
+        }
+
+        val haystack = "${action.rawActionName} ${action.target} ${targetElementLabel.orEmpty()}".lowercase()
         val matchedKeyword = SENSITIVE_INTENT_KEYWORDS.firstOrNull { keyword ->
             containsKeyword(haystack, keyword)
         }
         if (matchedKeyword != null && action.action != ActionType.NONE) {
             return SafetyDecision.RequireConfirmation(
-                "Sensitive intent keyword ('$matchedKeyword') detected in command target."
+                "Sensitive intent keyword ('$matchedKeyword') detected in target."
             )
         }
 
-        // Ask confirmation when Gemini reports the spoken command was unclear/low-confidence.
+        // 4. Outside blocked apps, safe navigation gestures run directly; taps/typing require
+        //    either active Live Screen Cast mode or explicit confirmation.
+        if (action.action == ActionType.SCREEN_ACTION) {
+            val parsed = ScreenActionTargetParser.parse(action.target)
+            if (!ScreenActionTargetParser.isSafeNavigation(parsed) && !screenCastEnabled) {
+                return SafetyDecision.RequireConfirmation(
+                    "Screen tap/click interacts directly with the active app's UI."
+                )
+            }
+        }
+
+        // 5. Ask confirmation when Gemini reports the spoken command was unclear/low-confidence.
         if (action.isLowConfidence && action.action != ActionType.NONE) {
             val preview = action.target.ifBlank { action.transcript.ifBlank { action.rawActionName } }
             return SafetyDecision.RequireConfirmation(
@@ -104,7 +120,7 @@ object SafetyPolicy {
             )
         }
 
-        // Optional strict mode from Settings screen.
+        // 6. Optional strict mode from Settings screen.
         if (confirmAllActions && action.action != ActionType.NONE) {
             return SafetyDecision.RequireConfirmation(
                 "Confirm-all-actions safety mode is enabled in Settings."

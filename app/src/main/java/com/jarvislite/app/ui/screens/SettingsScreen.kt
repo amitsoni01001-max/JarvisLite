@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BubbleChart
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -95,6 +96,7 @@ fun SettingsScreen(
     onVoiceModeSelected: (VoiceCaptureMode) -> Unit,
     onToggleFastLocalMode: (Boolean) -> Unit,
     onToggleHandsFreeMode: (Boolean) -> Unit,
+    onToggleScreenCast: () -> Unit,
     onToggleStarkHudTheme: (Boolean) -> Unit,
     onToggleOverlay: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
@@ -145,7 +147,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v5.0",
+                        text = "Settings · v6.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -173,7 +175,7 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Appearance & Notes Vault Card (v5.0 Mark-85)
+            // Appearance, Live Screen Cast & Notes Vault Card (v6.0 Mark-85)
             Surface(
                 color = colors.surface,
                 shape = RoundedCornerShape(16.dp),
@@ -186,18 +188,45 @@ fun SettingsScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.DarkMode,
+                            imageVector = Icons.Rounded.CastConnected,
                             contentDescription = null,
                             tint = colors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "HUD Appearance & Notes",
+                            text = "Screen Cast, HUD & Notes",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.onSurface
                         )
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Live Screen Cast (Vision + Direct Tap)",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Captures UI map + Android 11+ screenshot so J.A.R.V.I.S can see & tap any app on voice command. Banking/UPI apps remain hard-blocked; sensitive buttons always confirm.",
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.screenCastEnabled,
+                            onCheckedChange = { onToggleScreenCast() }
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

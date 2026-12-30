@@ -79,6 +79,27 @@ class LocalCommandParserTest {
     }
 
     @Test
+    fun parsesV6ScreenCastGesturesAndDelegatesVisualTargets() {
+        val castOn = LocalCommandParser.parse("screen cast on karo")
+        assertEquals(ActionType.SCREEN_CAST, castOn?.action)
+        assertEquals("on", castOn?.target)
+
+        val castOff = LocalCommandParser.parse("screen cast band karo")
+        assertEquals(ActionType.SCREEN_CAST, castOff?.action)
+        assertEquals("off", castOff?.target)
+
+        assertEquals("swipe_left", LocalCommandParser.parse("left swipe karo")?.target)
+        assertEquals("swipe_right", LocalCommandParser.parse("right swipe karo")?.target)
+        assertEquals("open_recents", LocalCommandParser.parse("recents kholo")?.target)
+        assertEquals("open_notifications", LocalCommandParser.parse("notification panel kholo")?.target)
+        assertEquals("type_text:hello world", LocalCommandParser.parse("type hello world")?.target)
+
+        // Vague screen-visual targets must defer to Gemini Vision instead of naive local fast-path.
+        assertNull(LocalCommandParser.parse("play first video"))
+        assertNull(LocalCommandParser.parse("tap the first video"))
+    }
+
+    @Test
     fun leavesGeneralConversationForGemini() {
         assertNull(LocalCommandParser.parse("Tell me a funny joke about developers"))
         assertNull(LocalCommandParser.parse("Aaj ka weather kaisa lag raha hai?"))

@@ -13,6 +13,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
+import com.jarvislite.app.accessibility.ScreenActionTargetParser
 import com.jarvislite.app.ai.GeminiApiClient
 import com.jarvislite.app.ai.GeminiCallResult
 import com.jarvislite.app.ai.LocalCommandParser
@@ -28,10 +29,12 @@ import com.jarvislite.app.model.LogLevel
 import com.jarvislite.app.model.PendingConfirmation
 import com.jarvislite.app.model.PipelineStageStatus
 import com.jarvislite.app.model.PipelineStatus
+import com.jarvislite.app.model.ScreenSnapshot
 import com.jarvislite.app.model.SpeechLocaleOption
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.safety.SafetyDecision
 import com.jarvislite.app.safety.SafetyPolicy
+import com.jarvislite.app.safety.SensitiveAppBlocklist
 import com.jarvislite.app.voice.DirectAudioRecorder
 import com.jarvislite.app.voice.SpeechRecognizerManager
 import com.jarvislite.app.voice.TextToSpeechManager
@@ -45,10 +48,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 data class AssistantUiState(
     val isListening: Boolean = false,
@@ -69,6 +75,9 @@ data class AssistantUiState(
     val overlayMicFgsActive: Boolean = false,
     val accessibilityEnabledInSettings: Boolean = false,
     val accessibilityServiceConnected: Boolean = false,
+    val screenCastEnabled: Boolean = false,
+    val screenCastVisionReady: Boolean = false,
+    val lastScreenElementCount: Int = 0,
     val foregroundPackage: String? = null,
     val sensitiveAppActive: Boolean = false,
     val apiKeyConfigured: Boolean = false,
@@ -101,10 +110,10 @@ data class AssistantUiState(
  * App-scoped singleton engine shared by AssistantViewModel (in-app UI) and
  * JarvisOverlayService (floating Jarvis HUD over other apps).
  *
- * v5.0 (Mark-85 HUD):
- * - Iron Man Stark HUD dark/light theme preference + live battery telemetry + quick notes vault.
- * - Smart voice-confidence confirmation (only prompts when unclear or genuinely sensitive).
- * - Preserves v4.x Direct Audio, AudioFocus, WakeLock, and multi-model 404/503/429 failover.
+ * v6.0 (Mark-85 Live Screen Cast):
+ * - Captures live Accessibility UI maps + API 30+ downscaled JPEG screenshots for Gemini Vision.
+ * - Executes tap_id, tap_xy, long_press_xy, click_text, type_text, type_into, swipes, and global actions.
+ * - Keeps banking/UPI apps hard-blocked and sensitive taps confirmed.
  */
 class JarvisEngine private constructor(context: Context) {
 
@@ -123,6 +132,29 @@ class JarvisEngine private constructor(context: Context) {
         onClearNotes = {
             prefs.clearNotes()
             _state.update { it.copy(savedNotesCount = 0) }
+        },
+        onToggleScreenCast = { rawTarget ->
+            val target = rawTarget.trim().lowercase()
+            val desired = when (target) {
+                "on", "enable", "start" -> true
+                "off", "disable", "stop" -> false
+                else -> !_state.value.screenCastEnabled
+            }
+            val ok = setScreenCastEnabled(desired)
+            if (ok) {
+                ExecutionResult.Success(
+                    message = "Live Screen Cast turned ${if (desired) "ON" else "OFF"}.",
+                    spokenOverride = if (desired) {
+                        "Live Screen Cast active, sir. Ab aap kisi bhi app par tap karke command dein."
+                    } else {
+                        "Live Screen Cast band kar diya, sir."
+                    }
+                )
+            } else {
+                ExecutionResult.Error(
+                    "Enable JarvisLite Accessibility Service first to start Live Screen Cast."
+                )
+            }
         }
     )
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -156,6 +188,9 @@ class JarvisEngine private constructor(context: Context) {
     @Volatile
     private var sessionHealthyModel: String? = null
 
+    @Volatile
+    private var latestScreenSnapshot: ScreenSnapshot? = null
+
     private val _state = MutableStateFlow(
         AssistantUiState(
             selectedLocale = SpeechLocaleOption.fromTag(prefs.getSpeechLocale()),
@@ -168,6 +203,7 @@ class JarvisEngine private constructor(context: Context) {
             handsFreeMode = prefs.isHandsFreeModeEnabled(),
             isMuted = prefs.isMuted(),
             starkHudTheme = prefs.isStarkHudThemeEnabled(),
+            screenCastEnabled = prefs.isScreenCastEnabled(),
             savedNotesCount = prefs.getSavedNotes().size,
             storageModeLabel = prefs.storageModeLabel,
             storageEncrypted = prefs.isEncrypted
@@ -314,7 +350,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v5.0 (Mark-85 HUD) ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
+            "JarvisLite v6.0 (Mark-85 Screen Cast) ready | Model=${prefs.getModelName()} | VoiceMode=${prefs.getVoiceCaptureMode()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         refreshSystemStatuses()
@@ -323,7 +359,12 @@ class JarvisEngine private constructor(context: Context) {
     private fun observeAccessibilityState() {
         scope.launch {
             MyControlAccessibilityService.isConnected.collect { connected ->
-                _state.update { it.copy(accessibilityServiceConnected = connected) }
+                _state.update { s ->
+                    s.copy(
+                        accessibilityServiceConnected = connected,
+                        screenCastVisionReady = s.screenCastEnabled && connected && !s.sensitiveAppActive
+                    )
+                }
             }
         }
         scope.launch {
@@ -333,9 +374,79 @@ class JarvisEngine private constructor(context: Context) {
         }
         scope.launch {
             MyControlAccessibilityService.isSensitiveAppActive.collect { active ->
-                _state.update { it.copy(sensitiveAppActive = active) }
+                _state.update { s ->
+                    s.copy(
+                        sensitiveAppActive = active,
+                        screenCastVisionReady = s.screenCastEnabled && s.accessibilityServiceConnected && !active
+                    )
+                }
             }
         }
+    }
+
+    fun setScreenCastEnabled(enabled: Boolean): Boolean {
+        if (enabled && !MyControlAccessibilityService.isConnected.value) {
+            val msg = "Enable JarvisLite Accessibility Service first to use Live Screen Cast."
+            appendLog(LogLevel.ERROR, msg)
+            _state.update {
+                it.copy(
+                    screenCastEnabled = false,
+                    screenCastVisionReady = false,
+                    lastOverlayError = msg
+                )
+            }
+            return false
+        }
+        prefs.setScreenCastEnabled(enabled)
+        if (!enabled) {
+            latestScreenSnapshot = null
+        }
+        val a11yConnected = MyControlAccessibilityService.isConnected.value
+        val sensitive = MyControlAccessibilityService.isSensitiveAppActive.value
+        _state.update {
+            it.copy(
+                screenCastEnabled = enabled,
+                screenCastVisionReady = enabled && a11yConnected && !sensitive,
+                lastScreenElementCount = if (!enabled) 0 else it.lastScreenElementCount,
+                lastOverlayError = if (enabled) "" else it.lastOverlayError
+            )
+        }
+        appendLog(
+            LogLevel.INFO,
+            "Live Screen Cast: ${if (enabled) "ON (Vision + Direct Tap)" else "OFF"}."
+        )
+        return true
+    }
+
+    private suspend fun captureLiveScreenSnapshotIfActive(
+        includeScreenshot: Boolean = true
+    ): ScreenSnapshot? {
+        if (!_state.value.screenCastEnabled) return null
+        if (!MyControlAccessibilityService.isConnected.value) return null
+        if (isUiInForeground) return null
+        if (SensitiveAppBlocklist.isBlockedPackage(MyControlAccessibilityService.foregroundPackage.value)) {
+            latestScreenSnapshot = null
+            return null
+        }
+        val snapshot = withTimeoutOrNull(1800L) {
+            suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
+                MyControlAccessibilityService.captureLiveSnapshot(includeScreenshot) { result ->
+                    if (cont.isActive) {
+                        cont.resume(result)
+                    }
+                }
+            }
+        }
+        latestScreenSnapshot = snapshot
+        _state.update { it.copy(lastScreenElementCount = snapshot?.elements?.size ?: 0) }
+        if (snapshot != null) {
+            val imgInfo = snapshot.screenshotJpeg?.let { " + ${it.size / 1024}KB screenshot" } ?: " (UI map only)"
+            appendLog(
+                LogLevel.INFO,
+                "Screen Cast captured ${snapshot.elements.size} UI elements on ${snapshot.packageName}$imgInfo"
+            )
+        }
+        return snapshot
     }
 
     fun setUiInForeground(inForeground: Boolean) {
@@ -386,6 +497,9 @@ class JarvisEngine private constructor(context: Context) {
         val a11yEnabled = runCatching {
             MyControlAccessibilityService.isServiceEnabledInSettings(appContext)
         }.getOrDefault(false)
+        val a11yConnected = MyControlAccessibilityService.isConnected.value
+        val castEnabled = prefs.isScreenCastEnabled()
+        val sensitive = MyControlAccessibilityService.isSensitiveAppActive.value
         val mode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode())
         val hasKey = prefs.getApiKey().isNotEmpty()
 
@@ -401,7 +515,9 @@ class JarvisEngine private constructor(context: Context) {
                 starkHudTheme = prefs.isStarkHudThemeEnabled(),
                 savedNotesCount = prefs.getSavedNotes().size,
                 accessibilityEnabledInSettings = a11yEnabled,
-                accessibilityServiceConnected = MyControlAccessibilityService.isConnected.value,
+                accessibilityServiceConnected = a11yConnected,
+                screenCastEnabled = castEnabled,
+                screenCastVisionReady = castEnabled && a11yConnected && !sensitive,
                 apiKeyConfigured = hasKey,
                 savedApiKey = prefs.getApiKey(),
                 modelName = prefs.getModelName(),
@@ -738,6 +854,7 @@ class JarvisEngine private constructor(context: Context) {
         }
 
         activeCommandJob = scope.launch {
+            val screenSnapshot = captureLiveScreenSnapshotIfActive(includeScreenshot = true)
             when (
                 val result = geminiClient.interpretAudioCommand(
                     apiKey = apiKey,
@@ -745,7 +862,8 @@ class JarvisEngine private constructor(context: Context) {
                     wavBytes = wavBytes,
                     localeTag = localeTag,
                     foregroundPackage = fgPkg,
-                    recentHistory = history
+                    recentHistory = history,
+                    screenSnapshot = screenSnapshot
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -814,8 +932,10 @@ class JarvisEngine private constructor(context: Context) {
 
                     val heardText = action.transcript.ifBlank { "(Voice command)" }
 
-                    // Smart local backup if Gemini returned NONE for a clear on-device command.
-                    if (action.action == ActionType.NONE &&
+                    // Smart local backup if Gemini returned NONE for a clear on-device command
+                    // (skipped when Live Screen Cast snapshot is attached so visual Q&A replies stay intact).
+                    if (screenSnapshot == null &&
+                        action.action == ActionType.NONE &&
                         _state.value.fastLocalMode &&
                         action.transcript.isNotBlank()
                     ) {
@@ -939,11 +1059,11 @@ class JarvisEngine private constructor(context: Context) {
         processUserCommand(transcript)
     }
 
-    private fun processUserCommand(command: String) {
+    private fun processUserCommand(command: String, allowLocalFastPath: Boolean = true) {
         activeCommandJob?.cancel()
 
         // 1. Instant on-device fast-path (<20ms, works with or without API key!)
-        if (_state.value.fastLocalMode) {
+        if (allowLocalFastPath && _state.value.fastLocalMode) {
             val localAction = LocalCommandParser.parse(command)
             if (localAction != null) {
                 appendLog(LogLevel.LOCAL, "Instant local match -> ${localAction.rawActionName} ('${localAction.target}')")
@@ -959,12 +1079,12 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
-                evaluateAndDispatch(command, localAction)
+                evaluateAndDispatch(command, localAction, allowVisionRetry = true)
                 return
             }
         }
 
-        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + recent chat history)
+        // 2. Online Gemini REST API (with 404/503/429 multi-model failover + Live Screen Cast Vision + recent chat history)
         val apiKey = prefs.getApiKey()
         val model = resolveActiveModelForRequest()
         val localeTag = _state.value.selectedLocale.tag
@@ -991,7 +1111,7 @@ class JarvisEngine private constructor(context: Context) {
                 return
             }
 
-            val msg = "No Gemini API key saved. Add it in Settings for general AI chat & Direct Audio."
+            val msg = "No Gemini API key saved. Add it in Settings for general AI chat & Live Screen Cast."
             appendLog(LogLevel.ERROR, msg)
             _state.update { s ->
                 s.copy(
@@ -1021,6 +1141,7 @@ class JarvisEngine private constructor(context: Context) {
         appendLog(LogLevel.API, "POST generateContent -> model=$model (locale=$localeTag)")
 
         activeCommandJob = scope.launch {
+            val screenSnapshot = captureLiveScreenSnapshotIfActive(includeScreenshot = true)
             when (
                 val result = geminiClient.interpretCommand(
                     apiKey = apiKey,
@@ -1028,7 +1149,8 @@ class JarvisEngine private constructor(context: Context) {
                     userCommand = command,
                     localeTag = localeTag,
                     foregroundPackage = fgPkg,
-                    recentHistory = history
+                    recentHistory = history,
+                    screenSnapshot = screenSnapshot
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -1128,7 +1250,11 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
-    private fun evaluateAndDispatch(userCommand: String, action: AssistantAction) {
+    private fun evaluateAndDispatch(
+        userCommand: String,
+        action: AssistantAction,
+        allowVisionRetry: Boolean = false
+    ) {
         if (MyControlAccessibilityService.emergencyStopped.get()) {
             releaseWakeLock()
             val msg = "Aborted: Emergency Stop / Kill Switch is active."
@@ -1146,11 +1272,23 @@ class JarvisEngine private constructor(context: Context) {
         }
 
         val currentFg = MyControlAccessibilityService.foregroundPackage.value
+        val targetElementLabel = if (action.action == ActionType.SCREEN_ACTION) {
+            val elements = latestScreenSnapshot?.elements
+                ?: MyControlAccessibilityService.getLastCapturedElements()
+            ScreenActionTargetParser.findNearestElementLabel(
+                elements = elements,
+                parsed = ScreenActionTargetParser.parse(action.target)
+            )
+        } else {
+            null
+        }
         when (
             val decision = SafetyPolicy.evaluate(
                 action = action,
                 foregroundPackage = currentFg,
-                confirmAllActions = prefs.isConfirmAllActionsEnabled()
+                confirmAllActions = prefs.isConfirmAllActionsEnabled(),
+                screenCastEnabled = _state.value.screenCastEnabled,
+                targetElementLabel = targetElementLabel
             )
         ) {
             is SafetyDecision.HardBlock -> {
@@ -1199,7 +1337,7 @@ class JarvisEngine private constructor(context: Context) {
                 }
             }
 
-            is SafetyDecision.Allow -> executeActionNow(userCommand, action)
+            is SafetyDecision.Allow -> executeActionNow(userCommand, action, allowVisionRetry = allowVisionRetry)
         }
     }
 
@@ -1207,7 +1345,7 @@ class JarvisEngine private constructor(context: Context) {
         val pending = _state.value.pendingConfirmation ?: return
         _state.update { it.copy(pendingConfirmation = null) }
         appendLog(LogLevel.SAFETY, "User confirmed '${pending.action.rawActionName}' -> '${pending.action.target}'")
-        executeActionNow(_state.value.latestUserText, pending.action)
+        executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
     }
 
     fun disableConfirmAllAndExecutePending() {
@@ -1223,7 +1361,7 @@ class JarvisEngine private constructor(context: Context) {
             LogLevel.SAFETY,
             "Disabled strict Confirm-All mode; executing '${pending.action.rawActionName}'."
         )
-        executeActionNow(_state.value.latestUserText, pending.action)
+        executeActionNow(_state.value.latestUserText, pending.action, allowVisionRetry = false)
     }
 
     fun dismissPendingAction() {
@@ -1241,7 +1379,11 @@ class JarvisEngine private constructor(context: Context) {
         appendLog(LogLevel.SAFETY, "User canceled '${pending.action.rawActionName}'.")
     }
 
-    private fun executeActionNow(userCommand: String, action: AssistantAction) {
+    private fun executeActionNow(
+        userCommand: String,
+        action: AssistantAction,
+        allowVisionRetry: Boolean = false
+    ) {
         if (MyControlAccessibilityService.emergencyStopped.get()) {
             releaseWakeLock()
             val msg = "Aborted: Emergency Stop / Kill Switch is active."
@@ -1303,6 +1445,19 @@ class JarvisEngine private constructor(context: Context) {
             }
 
             is ExecutionResult.Error -> {
+                if (allowVisionRetry &&
+                    action.action == ActionType.SCREEN_ACTION &&
+                    action.target.startsWith("click_text:", ignoreCase = true) &&
+                    _state.value.screenCastEnabled &&
+                    prefs.getApiKey().isNotEmpty()
+                ) {
+                    appendLog(
+                        LogLevel.INFO,
+                        "Local click_text missed — escalating to Gemini Live Screen Vision..."
+                    )
+                    processUserCommand(userCommand, allowLocalFastPath = false)
+                    return
+                }
                 releaseWakeLock()
                 appendLog(LogLevel.ERROR, "Execution failed: ${outcome.message}")
                 _state.update {
@@ -1539,6 +1694,8 @@ class JarvisEngine private constructor(context: Context) {
         pendingAutoListenUtteranceId = null
         consecutiveEmptyAutoListenCount = 0
         prefs.setHandsFreeModeEnabled(false)
+        prefs.setScreenCastEnabled(false)
+        latestScreenSnapshot = null
         activeCommandJob?.cancel()
         activeCommandJob = null
         activeTestJob?.cancel()
@@ -1552,7 +1709,7 @@ class JarvisEngine private constructor(context: Context) {
         val torchOff = actionExecutor.turnFlashlightOffIfActive()
 
         val summary = buildString {
-            append("EMERGENCY STOP triggered: canceled voice, Auto-Listen, AI requests, TTS, pending actions")
+            append("EMERGENCY STOP triggered: canceled voice, Screen Cast, Auto-Listen, AI requests, TTS, pending actions")
             if (torchOff) append(", and turned flashlight OFF")
             append(".")
         }
@@ -1564,6 +1721,9 @@ class JarvisEngine private constructor(context: Context) {
                 isHearingSpeech = false,
                 isProcessing = false,
                 handsFreeMode = false,
+                screenCastEnabled = false,
+                screenCastVisionReady = false,
+                lastScreenElementCount = 0,
                 voiceRmsLevel = 0f,
                 partialTranscript = "",
                 pendingConfirmation = null,

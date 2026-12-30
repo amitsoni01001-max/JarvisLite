@@ -35,6 +35,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Info
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -135,6 +138,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onToggleOverlay: () -> Unit,
+    onToggleScreenCast: () -> Unit,
     onToggleTheme: () -> Unit,
     onMicBadgeClick: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -243,13 +247,13 @@ fun HomeScreen(
                                     color = barTitleColor
                                 )
                                 Text(
-                                    text = "MARK-85 · AI HUD",
+                                    text = if (uiState.screenCastEnabled) "MARK-85 · VISION HUD" else "MARK-85 · AI HUD",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 0.9.sp,
                                     maxLines = 1,
-                                    color = barSubColor
+                                    color = if (uiState.screenCastEnabled && isStark) StarkNeonCyan else barSubColor
                                 )
                             }
                         }
@@ -387,12 +391,103 @@ fun HomeScreen(
                         foregroundPackage = uiState.foregroundPackage,
                         batteryPercent = uiState.batteryPercent,
                         isCharging = uiState.isCharging,
+                        screenCastEnabled = uiState.screenCastEnabled,
+                        onScreenCastClick = onToggleScreenCast,
                         onMicClick = onMicBadgeClick,
                         onAccessibilityClick = onOpenAccessibilitySettings,
                         onOverlayClick = onToggleOverlay,
                         onBatteryClick = onRequestBatteryOptimization,
                         onContactsClick = onRequestContactsPermission
                     )
+
+                    // Sleek 1-row Stark Live Screen Cast · Vision toggle card
+                    val castActive = uiState.screenCastEnabled
+                    val castAccent = when {
+                        castActive && uiState.sensitiveAppActive -> if (isStark) StarkMarkGold else StatusWarningAmber
+                        castActive -> if (isStark) StarkNeonCyan else PrimaryCobalt
+                        else -> if (isStark) StarkTextSecondary else TextSecondary
+                    }
+                    val castBg = when {
+                        castActive && isStark -> Color(0xFF042133)
+                        castActive -> PrimaryCobaltContainer.copy(alpha = 0.65f)
+                        isStark -> StarkSurface
+                        else -> SurfaceLight
+                    }
+                    Surface(
+                        color = castBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (castActive) castAccent.copy(alpha = if (isStark) 0.78f else 0.45f)
+                            else if (isStark) StarkBorderCyan
+                            else OutlineLight
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleScreenCast() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = castAccent.copy(alpha = 0.16f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (castActive) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                        contentDescription = null,
+                                        tint = castAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "LIVE SCREEN CAST · VISION",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp,
+                                    color = if (castActive) castAccent else if (isStark) StarkTextPrimary else TextPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        castActive && uiState.sensitiveAppActive -> "Paused on banking/UPI app for safety"
+                                        castActive && uiState.lastScreenElementCount > 0 ->
+                                            "Active · ${uiState.lastScreenElementCount} targets mapped · Tap Orb over any app"
+                                        castActive -> "Active — open any app & tap Floating Orb to see and tap"
+                                        !uiState.accessibilityServiceConnected -> "Tap to enable Accessibility for full screen control"
+                                        else -> "Let J.A.R.V.I.S see, tap, type & swipe your whole screen"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (isStark) StarkTextSecondary else TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = if (castActive) castAccent else if (isStark) StarkSurfaceElevated else SurfaceVariantLight,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (castActive) castAccent else if (isStark) StarkBorderCyan else OutlineLight
+                                )
+                            ) {
+                                Text(
+                                    text = if (castActive) "ON" else "OFF",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (castActive) (if (isStark) StarkBgDeep else Color.White) else castAccent,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
 
                     if (!uiState.apiKeyConfigured) {
                         val warnBg = if (isStark) Color(0xFF2D1E06) else StatusWarningAmberBg
@@ -495,6 +590,11 @@ fun HomeScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        QuickChip(
+                            if (uiState.screenCastEnabled) "Cast ON" else "Cast OFF",
+                            if (uiState.screenCastEnabled) Icons.Rounded.CastConnected else Icons.Rounded.Cast
+                        ) { onToggleScreenCast() }
+                        QuickChip("Scan Screen", Icons.Rounded.TouchApp) { onRunQuickCommand("screen par kya dikh raha hai") }
                         QuickChip("Guide", Icons.Rounded.Info) { onOpenGuide() }
                         QuickChip("Selfie", Icons.Rounded.CameraAlt) { onRunQuickCommand("selfie lo") }
                         QuickChip("Torch", Icons.Rounded.FlashlightOn) { onRunQuickCommand("torch toggle") }

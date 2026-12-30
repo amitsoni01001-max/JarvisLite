@@ -36,6 +36,9 @@ object LocalCommandParser {
         // 3. Device status (Battery / Time / Date / System Report)
         parseDeviceStatus(lower)?.let { return it }
 
+        // 3b. Live Screen Cast toggle
+        parseScreenCast(lower)?.let { return it }
+
         // 4. Quick Voice Notes Vault
         parseQuickNote(input, lower)?.let { return it }
 
@@ -244,6 +247,27 @@ object LocalCommandParser {
         return null
     }
 
+    private fun parseScreenCast(lower: String): AssistantAction? {
+        val mentionsCast = containsAny(
+            lower,
+            "screen cast",
+            "screencast",
+            "screen share",
+            "screenshare",
+            "screen vision",
+            "स्क्रीन कास्ट",
+            "स्क्रीन शेयर"
+        )
+        if (!mentionsCast) return null
+        val isOff = containsAny(lower, "off", "band", "stop", "disable", "ऑफ", "बंद")
+        val isOn = containsAny(lower, "on", "chalu", "start", "enable", "ऑन", "चालू")
+        return when {
+            isOff -> buildAction(ActionType.SCREEN_CAST, "off", "Live Screen Cast band kar diya, sir.")
+            isOn -> buildAction(ActionType.SCREEN_CAST, "on", "Live Screen Cast chalu kar raha hoon, sir.")
+            else -> buildAction(ActionType.SCREEN_CAST, "toggle", "Live Screen Cast toggle kar raha hoon, sir.")
+        }
+    }
+
     private fun parseScreenAction(raw: String, lower: String): AssistantAction? {
         if (containsAny(lower, "scroll down", "neeche scroll", "niche scroll", "नीचे स्क्रॉल")) {
             return buildAction(ActionType.SCREEN_ACTION, "scroll_down", "Neeche scroll kar raha hoon.")
@@ -251,17 +275,50 @@ object LocalCommandParser {
         if (containsAny(lower, "scroll up", "upar scroll", "ऊपर स्क्रॉल")) {
             return buildAction(ActionType.SCREEN_ACTION, "scroll_up", "Upar scroll kar raha hoon.")
         }
+        if (containsAny(lower, "swipe left", "left swipe", "baayein swipe", "बाएं स्वाइप")) {
+            return buildAction(ActionType.SCREEN_ACTION, "swipe_left", "Left swipe kar raha hoon, sir.")
+        }
+        if (containsAny(lower, "swipe right", "right swipe", "daayein swipe", "दाएं स्वाइप")) {
+            return buildAction(ActionType.SCREEN_ACTION, "swipe_right", "Right swipe kar raha hoon, sir.")
+        }
         if (lower in setOf("go back", "back", "back jao", "piche jao", "पीछे जाओ", "वापस जाओ")) {
             return buildAction(ActionType.SCREEN_ACTION, "go_back", "Back ja raha hoon.")
         }
         if (lower in setOf("go home", "home", "home jao", "home screen", "होम जाओ", "होम स्क्रीन")) {
             return buildAction(ActionType.SCREEN_ACTION, "go_home", "Home screen par ja raha hoon.")
         }
+        if (lower in setOf("recents", "recent apps", "recents kholo", "recent apps kholo", "रीसेंट ऐप्स")) {
+            return buildAction(ActionType.SCREEN_ACTION, "open_recents", "Recent apps khol raha hoon, sir.")
+        }
+        if (lower in setOf(
+                "open notifications",
+                "open notification panel",
+                "notification panel",
+                "notification panel kholo",
+                "notification kholo",
+                "notifications kholo",
+                "notification dikhao",
+                "नोटिफिकेशन खोलो"
+            )
+        ) {
+            return buildAction(ActionType.SCREEN_ACTION, "open_notifications", "Notifications khol raha hoon, sir.")
+        }
+        if (lower in setOf("quick settings", "quick settings kholo", "control center", "control center kholo", "क्विक सेटिंग्स")) {
+            return buildAction(ActionType.SCREEN_ACTION, "open_quick_settings", "Quick settings khol raha hoon, sir.")
+        }
+        val typePrefix = Regex("^(?:type|likho|enter text)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (typePrefix != null) {
+            val text = typePrefix.groupValues[1].trim()
+            if (text.isNotEmpty() && !lower.startsWith("note likho")) {
+                return buildAction(ActionType.SCREEN_ACTION, "type_text:$text", "Type kar raha hoon, sir.")
+            }
+        }
         val clickPrefix = Regex("^(?:click|tap|press)\\s+(?:on\\s+)?(.+)$", RegexOption.IGNORE_CASE)
             .find(raw.trim())
         if (clickPrefix != null) {
             val label = clickPrefix.groupValues[1].trim()
-            if (label.isNotEmpty()) {
+            if (label.isNotEmpty() && !isVagueVisualTarget(label.lowercase())) {
                 return buildAction(ActionType.SCREEN_ACTION, "click_text:$label", "$label par click kar raha hoon.")
             }
         }
@@ -269,11 +326,22 @@ object LocalCommandParser {
             .find(raw.trim())
         if (hindiClick != null) {
             val label = hindiClick.groupValues[1].trim()
-            if (label.isNotEmpty()) {
+            if (label.isNotEmpty() && !isVagueVisualTarget(label.lowercase())) {
                 return buildAction(ActionType.SCREEN_ACTION, "click_text:$label", "$label par click kar raha hoon.")
             }
         }
         return null
+    }
+
+    private fun isVagueVisualTarget(targetLower: String): Boolean {
+        return containsAny(
+            targetLower,
+            "first", "second", "third", "pehla", "doosra", "dusra", "teesra",
+            "video", "photo", "image", "icon", "button",
+            "red", "blue", "green", "yellow", "black", "white",
+            "top", "bottom", "left", "right", "upar", "neeche", "niche",
+            "three dots", "ye wala", "yeh wala", "is par", "waha", "screen par"
+        )
     }
 
     private fun parseSettings(lower: String): AssistantAction? {
@@ -297,6 +365,9 @@ object LocalCommandParser {
     }
 
     private fun parseYouTubePlay(raw: String, lower: String): AssistantAction? {
+        if (containsAny(lower, "first video", "second video", "third video", "this video", "pehla video", "ye video", "yeh video", "next video")) {
+            return null
+        }
         val playEn = Regex("^play\\s+(.+?)\\s+on\\s+youtube$", RegexOption.IGNORE_CASE).find(lower)
         if (playEn != null) {
             val q = playEn.groupValues[1].trim()

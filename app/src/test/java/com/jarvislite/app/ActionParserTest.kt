@@ -178,4 +178,19 @@ class ActionParserTest {
         assertEquals(ActionType.NAVIGATE_MAPS, ActionType.fromWireName("navigate_maps"))
         assertEquals(ActionType.QUICK_NOTE, ActionType.fromWireName("quick_note"))
     }
+
+    @Test
+    fun parsesV6ScreenCastAndSensitiveTargetFlag() {
+        assertEquals(ActionType.SCREEN_CAST, ActionType.fromWireName("screen_cast"))
+
+        val sensitive = ActionParser.parseActionJson(
+            """{"action":"screen_action","target":"tap_xy:500,880","spoken_reply":"Confirm buy now.","sensitive_target":true}"""
+        ).getOrThrow()
+        assertTrue(sensitive.isSensitiveScreenTarget)
+
+        val normal = ActionParser.parseActionJson(
+            """{"action":"screen_action","target":"tap_xy:200,300","spoken_reply":"Tapping video.","sensitive_target":false}"""
+        ).getOrThrow()
+        assertTrue(!normal.isSensitiveScreenTarget)
+    }
 }

@@ -135,6 +135,32 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val toggleScreenCast: () -> Unit = {
+                    if (uiState.screenCastEnabled) {
+                        assistantViewModel.setScreenCastEnabled(false)
+                    } else if (!uiState.accessibilityServiceConnected) {
+                        assistantViewModel.logUiMessage(
+                            LogLevel.INFO,
+                            "Enable 'JarvisLite Screen Control' in Accessibility Settings first to activate Live Screen Cast."
+                        )
+                        openAccessibilitySettings()
+                    } else {
+                        assistantViewModel.setScreenCastEnabled(true)
+                        if (!uiState.isOverlayRunning) {
+                            if (Settings.canDrawOverlays(this@MainActivity)) {
+                                startOverlayService(assistantViewModel)
+                            } else {
+                                pendingAutoStartOverlay = true
+                                assistantViewModel.logUiMessage(
+                                    LogLevel.INFO,
+                                    "Grant 'Display over other apps' so the Floating Orb can cast and tap over other apps."
+                                )
+                                openOverlayPermissionSettings()
+                            }
+                        }
+                    }
+                }
+
                 val launchGoogleMicPopup: () -> Unit = {
                     val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(
@@ -198,6 +224,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                             onToggleOverlay = requestOverlayToggle,
+                            onToggleScreenCast = toggleScreenCast,
                             onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
                             onOpenOemBgPermissions = { openOemBackgroundPermissions() },
                             onOpenAccessibilitySettings = { openAccessibilitySettings() },
@@ -224,6 +251,7 @@ class MainActivity : ComponentActivity() {
                             onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
                             onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
                             onToggleHandsFreeMode = { assistantViewModel.toggleHandsFreeMode(it) },
+                            onToggleScreenCast = toggleScreenCast,
                             onToggleStarkHudTheme = { assistantViewModel.toggleStarkHudTheme(it) },
                             onToggleOverlay = requestOverlayToggle,
                             onRequestBatteryExemption = { requestIgnoreBatteryOptimizations(assistantViewModel) },
@@ -239,6 +267,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                             onOpenGuide = { currentRoute = AppRoute.GUIDE },
                             onToggleOverlay = requestOverlayToggle,
+                            onToggleScreenCast = toggleScreenCast,
                             onToggleTheme = { assistantViewModel.toggleStarkHudTheme(!uiState.starkHudTheme) },
                             onMicBadgeClick = {
                                 if (uiState.micPermissionGranted) openAppSettings()

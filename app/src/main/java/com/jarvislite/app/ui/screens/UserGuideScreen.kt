@@ -71,6 +71,7 @@ fun UserGuideScreen(
     onRequestMicPermission: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleOverlay: () -> Unit,
+    onToggleScreenCast: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onOpenOemBgPermissions: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -102,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = if (isHinglish) "User Guide · v5.0" else "User Guide · v5.0",
+                        text = "User Guide · v6.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -228,7 +229,20 @@ fun UserGuideScreen(
                 }
             ) {
                 CommandGroup(
-                    heading = "New in v5.0 (Mark-85)",
+                    heading = "New in v6.0 (Live Screen Cast · Vision)",
+                    commands = listOf(
+                        "screen cast on karo",
+                        "screen par kya dikh raha hai",
+                        "left swipe karo",
+                        "right swipe karo",
+                        "recents kholo",
+                        "notification panel kholo",
+                        "type hello world"
+                    ),
+                    onTryCommand = onTryCommand
+                )
+                CommandGroup(
+                    heading = "v5.0 Mark-85 Actions",
                     commands = listOf(
                         "selfie lo",
                         "next song",
@@ -311,18 +325,43 @@ fun UserGuideScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "3. Voice, Smart Confirm & BG Fixes",
+                            text = "3. Live Screen Cast, Voice & BG Fixes",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.onSurface
                         )
                     }
 
                     TipBlock(
-                        title = if (isHinglish) "Bar-bar Allow / Confirm popup kyun band kiya?" else "How Smart Confirmation works in v5.0",
+                        title = if (isHinglish) "Live Screen Cast kaise use karein? (Gemini jaisa Vision)" else "How to use Live Screen Cast (Gemini-style Vision)",
                         body = if (isHinglish) {
-                            "v5.0 me Camera, YouTube, Torch, Music, Notes, Scroll aur Back bina popup ke seedha chalte hain. Confirmation SIRF tab maanga jayega jab voice unclear ho (low confidence) ya action sensitive ho (calls, WhatsApp, screen clicks, banking/UPI apps)."
+                            "1) Home par 'LIVE SCREEN CAST · VISION' card ON karein (Floating Orb apne aap start hoga).\n2) YouTube, Instagram, Chrome ya WhatsApp kholein aur Floating Orb dabayein (ya HUD se 'Scan').\n3) Bolein: 'pehla video chalao', 'search box me Arijit likho', 'like dabao' ya 'screen par kya dikh raha hai?' — J.A.R.V.I.S neon cyan targeting reticle dikha kar exact jagah tap karega!\nTip: v6.0 upgrade ke baad agar screenshot capture na ho, to Accessibility me JarvisLite ek baar OFF karke ON karein."
                         } else {
-                            "In v5.0, safe apps (Camera, YouTube, Torch, Media, Notes, Scroll/Back) run instantly without popups. Confirmation appears ONLY when your voice was unclear (low confidence) or the action is genuinely sensitive (calls, WhatsApp, screen clicks, banking/UPI apps)."
+                            "1) Toggle 'LIVE SCREEN CAST · VISION' ON from Home (auto-starts the Floating Orb).\n2) Open YouTube, Instagram, Chrome, or WhatsApp and tap the Orb (or 'Scan' in HUD).\n3) Say 'play the first video', 'type Arijit in search', 'tap like', or 'what is on my screen?' — J.A.R.V.I.S flashes a cyan reticle and taps precisely!\nTip: After upgrading to v6.0, toggle JarvisLite Accessibility OFF/ON once if Android restricts screenshot capture."
+                        }
+                    )
+
+                    Button(
+                        onClick = onToggleScreenCast,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (uiState.screenCastEnabled) "Turn OFF Live Screen Cast" else "Turn ON Live Screen Cast",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    TipBlock(
+                        title = if (isHinglish) "Bar-bar Allow / Confirm popup kyun band kiya?" else "How Smart Confirmation works",
+                        body = if (isHinglish) {
+                            "Safe apps (Camera, YouTube, Torch, Music, Notes, Scroll/Back) aur Live Screen Cast me normal taps bina popup ke chalte hain. Confirmation SIRF unclear voice, sensitive buttons (Pay/Buy Now/Checkout/Delete/OTP), calls aur WhatsApp par aata hai."
+                        } else {
+                            "Safe apps and normal taps in Live Screen Cast run immediately. Confirmation appears ONLY for unclear voice, sensitive actions (Pay/Buy Now/Checkout/Delete/OTP), calls, and WhatsApp."
                         }
                     )
 

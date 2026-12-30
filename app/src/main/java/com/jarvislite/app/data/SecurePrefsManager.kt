@@ -186,6 +186,12 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().remove(KEY_SAVED_NOTES).apply()
     }
 
+    fun isScreenCastEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_CAST_ENABLED, false)
+
+    fun setScreenCastEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SCREEN_CAST_ENABLED, enabled).apply()
+    }
+
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
@@ -225,5 +231,6 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_OVERLAY_DOCKED_RIGHT = "overlay_docked_right"
         private const val KEY_STARK_HUD_THEME = "stark_hud_theme"
         private const val KEY_SAVED_NOTES = "stark_saved_notes"
+        private const val KEY_SCREEN_CAST_ENABLED = "screen_cast_enabled"
     }
 }

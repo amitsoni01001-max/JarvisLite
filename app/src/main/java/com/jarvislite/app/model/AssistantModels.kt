@@ -1,7 +1,7 @@
 package com.jarvislite.app.model
 
 /**
- * Actions supported by the JarvisLite v5.0 execution layer.
+ * Actions supported by the JarvisLite v6.0 execution layer.
  */
 enum class ActionType(val wireName: String) {
     OPEN_APP("open_app"),
@@ -19,6 +19,7 @@ enum class ActionType(val wireName: String) {
     SEND_WHATSAPP("send_whatsapp"),
     OPEN_SETTINGS("open_settings"),
     DEVICE_STATUS("device_status"),
+    SCREEN_CAST("screen_cast"),
     SCREEN_ACTION("screen_action"),
     NONE("none");
 
@@ -56,7 +57,8 @@ data class AssistantAction(
     val spokenReply: String,
     val rawJson: String,
     val transcript: String = "",
-    val isLowConfidence: Boolean = false
+    val isLowConfidence: Boolean = false,
+    val isSensitiveScreenTarget: Boolean = false
 )
 
 /**
@@ -149,3 +151,79 @@ sealed class ApiTestResult {
 
     data class Failure(val errorMessage: String) : ApiTestResult()
 }
+
+/**
+ * Compact UI element extracted from the active app's Accessibility tree for Gemini Vision grounding.
+ * Coordinates are normalized to 0..1000 relative to full screen dimensions.
+ */
+data class ScreenElementInfo(
+    val id: Int,
+    val label: String,
+    val classNameShort: String,
+    val centerXNorm: Int,
+    val centerYNorm: Int,
+    val clickable: Boolean,
+    val editable: Boolean,
+    val scrollable: Boolean
+)
+
+/**
+ * Live Screen Cast snapshot combining structured UI nodes and an optional downscaled JPEG screenshot.
+ */
+data class ScreenSnapshot(
+    val packageName: String,
+    val screenWidth: Int,
+    val screenHeight: Int,
+    val elements: List<ScreenElementInfo>,
+    val screenshotJpeg: ByteArray? = null,
+    val capturedAtMs: Long = 0L
+) {
+    fun toPromptContext(): String = buildString {
+        append(
+            "LIVE SCREEN CAST ACTIVE (app=$packageName, screen=${screenWidth}x${screenHeight}, " +
+                "coords normalized 0..1000, screenshot=${if (screenshotJpeg != null) "attached" else "unavailable"}):\n"
+        )
+        elements.take(45).forEach { e ->
+            val flags = buildString {
+                if (e.clickable) append(",click")
+                if (e.editable) append(",edit")
+                if (e.scrollable) append(",scroll")
+            }
+            val cleanLabel = e.label.replace("\n", " ").replace("\"", "'").take(64)
+            append("[#${e.id}] \"$cleanLabel\" (${e.classNameShort}$flags) @(${e.centerXNorm},${e.centerYNorm})\n")
+        }
+    }.trimEnd()
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ScreenSnapshot) return false
+        return packageName == other.packageName &&
+            screenWidth == other.screenWidth &&
+            screenHeight == other.screenHeight &&
+            elements == other.elements &&
+            capturedAtMs == other.capturedAtMs &&
+            ((screenshotJpeg == null && other.screenshotJpeg == null) ||
+                (screenshotJpeg != null && other.screenshotJpeg != null && screenshotJpeg.contentEquals(other.screenshotJpeg)))
+    }
+
+    override fun hashCode(): Int {
+        var result = packageName.hashCode()
+        result = 31 * result + screenWidth
+        result = 31 * result + screenHeight
+        result = 31 * result + elements.hashCode()
+        result = 31 * result + (screenshotJpeg?.contentHashCode() ?: 0)
+        result = 31 * result + capturedAtMs.hashCode()
+        return result
+    }
+}
+
+/**
+ * Emitted whenever Accessibility executes a screen tap/click so the overlay can flash the Stark targeting reticle.
+ */
+data class TapVisualEvent(
+    val xPx: Float,
+    val yPx: Float,
+    val label: String,
+    val timestampMs: Long
+)
+

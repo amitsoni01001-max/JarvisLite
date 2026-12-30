@@ -126,6 +126,7 @@ object ActionParser {
         val transcript = json.optString("transcript", "").trim()
         val confidence = json.optString("confidence", "high").trim().lowercase()
         val isLowConfidence = confidence == "low"
+        val isSensitiveScreenTarget = json.optBoolean("sensitive_target", false)
         val actionType = ActionType.fromWireName(rawAction)
         val rawReply = json.optString("spoken_reply", "").trim()
         val spokenReply = when {
@@ -147,7 +148,8 @@ object ActionParser {
                 spokenReply = spokenReply,
                 rawJson = prettyJson,
                 transcript = transcript,
-                isLowConfidence = isLowConfidence
+                isLowConfidence = isLowConfidence,
+                isSensitiveScreenTarget = isSensitiveScreenTarget
             )
         )
     }

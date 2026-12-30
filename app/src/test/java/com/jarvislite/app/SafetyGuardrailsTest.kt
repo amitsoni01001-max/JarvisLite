@@ -116,4 +116,63 @@ class SafetyGuardrailsTest {
         assertTrue(SafetyPolicy.evaluate(torch, "com.jarvislite.app", false) is SafetyDecision.Allow)
         assertTrue(SafetyPolicy.evaluate(battery, "com.jarvislite.app", false) is SafetyDecision.Allow)
     }
+
+    @Test
+    fun screenCastRespectsHardBlockAndSensitiveTargetsWhileAllowingSafeTaps() {
+        val tap = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "tap_xy:500,500", "Tapping", "{}")
+        val sensitiveFlagTap = tap.copy(isSensitiveScreenTarget = true)
+
+        // Banking/UPI remains hard-blocked even when Live Screen Cast is ON.
+        assertTrue(
+            SafetyPolicy.evaluate(
+                action = tap,
+                foregroundPackage = "com.phonepe.app",
+                confirmAllActions = false,
+                screenCastEnabled = true,
+                targetElementLabel = "Send"
+            ) is SafetyDecision.HardBlock
+        )
+
+        // Non-sensitive tap on safe app runs directly when Live Screen Cast is ON.
+        assertTrue(
+            SafetyPolicy.evaluate(
+                action = tap,
+                foregroundPackage = "com.google.android.youtube",
+                confirmAllActions = false,
+                screenCastEnabled = true,
+                targetElementLabel = "Like"
+            ) is SafetyDecision.Allow
+        )
+
+        // Sensitive element label or Gemini sensitive_target flag ALWAYS asks confirmation.
+        assertTrue(
+            SafetyPolicy.evaluate(
+                action = tap,
+                foregroundPackage = "com.amazon.mShop.android.shopping",
+                confirmAllActions = false,
+                screenCastEnabled = true,
+                targetElementLabel = "Buy Now"
+            ) is SafetyDecision.RequireConfirmation
+        )
+        assertTrue(
+            SafetyPolicy.evaluate(
+                action = sensitiveFlagTap,
+                foregroundPackage = "com.google.android.youtube",
+                confirmAllActions = false,
+                screenCastEnabled = true,
+                targetElementLabel = "Confirm"
+            ) is SafetyDecision.RequireConfirmation
+        )
+
+        // When Live Screen Cast is OFF, UI clicks/taps still require confirmation.
+        val click = AssistantAction(ActionType.SCREEN_ACTION, "screen_action", "click_text:Subscribe", "Clicking", "{}")
+        assertTrue(
+            SafetyPolicy.evaluate(
+                action = click,
+                foregroundPackage = "com.google.android.youtube",
+                confirmAllActions = false,
+                screenCastEnabled = false
+            ) is SafetyDecision.RequireConfirmation
+        )
+    }
 }

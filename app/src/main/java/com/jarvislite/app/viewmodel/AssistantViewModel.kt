@@ -36,6 +36,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleStarkHudTheme(enabled: Boolean) = engine.toggleStarkHudTheme(enabled)
 
+    fun setScreenCastEnabled(enabled: Boolean): Boolean = engine.setScreenCastEnabled(enabled)
+
     fun replayLatestReply() = engine.replayLatestReply()
 
     fun toggleVoiceListening() = engine.toggleVoiceListening()
