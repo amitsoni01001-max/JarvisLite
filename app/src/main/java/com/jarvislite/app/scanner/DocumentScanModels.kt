@@ -9,6 +9,7 @@ enum class ScanMode(
     val defaultUseSearch: Boolean
 ) {
     DOCUMENT("document", "Document", "Apple-style clean scan & PDF", false),
+    LIDAR_3D("lidar", "3D LiDAR", "Apple 3D Depth Mesh & Spatial Scan", true),
     LENS_SEARCH("lens", "Scan & Search", "Identify anything + Google Search", true),
     OCR_TEXT("ocr", "Extract Text", "Read & copy printed/handwritten text", false),
     SMART_SOLVE("solve", "Smart Solve", "Solve math, study & questions", true);
@@ -17,6 +18,7 @@ enum class ScanMode(
         fun fromId(id: String?): ScanMode {
             val clean = id?.trim()?.lowercase(Locale.US).orEmpty()
             return entries.firstOrNull { it.id == clean } ?: when {
+                clean.contains("lidar") || clean.contains("3d") || clean.contains("depth") || clean.contains("spatial") -> LIDAR_3D
                 clean.contains("ocr") || clean.contains("text") -> OCR_TEXT
                 clean.contains("solve") || clean.contains("math") -> SMART_SOLVE
                 clean.contains("lens") || clean.contains("search") || clean.contains("identify") -> LENS_SEARCH
@@ -54,7 +56,8 @@ data class ScreenInsightResult(
     val appLabel: String,
     val sources: List<GroundingSource> = emptyList(),
     val usedWebGrounding: Boolean = false,
-    val timestampMs: Long = 0L
+    val timestampMs: Long = 0L,
+    val isCameraScan: Boolean = false
 )
 
 object VisualPromptBuilder {
@@ -79,6 +82,12 @@ object VisualPromptBuilder {
                     "Analyze this scanned document carefully and answer the user's question: $cleanQuestion"
                 } else {
                     "Summarize this scanned document clearly: document type, key points, important dates/numbers (never repeat sensitive card numbers, CVVs, passwords, or OTPs), and actionable takeaways."
+                }
+            ScanMode.LIDAR_3D ->
+                if (cleanQuestion.isNotEmpty()) {
+                    "Perform an Apple 3D LiDAR-style spatial scan analysis of this photo and answer: $cleanQuestion. Include object identification, approximate estimated proportions/materials (clearly labeled as visual estimates), spatial depth layout (foreground/midground/background), and helpful web-grounded facts."
+                } else {
+                    "Perform an Apple 3D LiDAR-style spatial scan of this object or scene:\n1. Object / Scene Identity (brand/model/type if visible).\n2. Visual Spatial Estimate: approximate relative proportions, shape/geometry, and visible surface materials (clearly note these are camera-based visual estimates, not hardware depth sensor measurements).\n3. 3D Scene Layout: Foreground, Midground, and Background elements.\n4. Key specs, usage, or helpful Google-grounded details."
                 }
             ScanMode.LENS_SEARCH ->
                 if (cleanQuestion.isNotEmpty()) {

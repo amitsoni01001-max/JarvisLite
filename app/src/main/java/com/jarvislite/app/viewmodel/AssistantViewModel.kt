@@ -287,4 +287,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun speakScreenInsightNow() = engine.speakScreenInsightNow()
 
     fun setPermanentHumorEnabled(enabled: Boolean) = engine.setPermanentHumorEnabled(enabled)
+
+    // --- v10.0 Apple Notes, Voice Dictation & 3D LiDAR Quick Scan ---
+    fun addOrUpdateAppleNote(item: com.jarvislite.app.model.AppleNoteItem): com.jarvislite.app.model.AppleNoteItem =
+        engine.addOrUpdateAppleNote(item)
+
+    fun deleteAppleNote(id: String) = engine.deleteAppleNote(id)
+
+    fun togglePinAppleNote(id: String) = engine.togglePinAppleNote(id)
+
+    fun startVoiceDictationForNote(noteId: String?) = engine.startVoiceDictationForNote(noteId)
+
+    fun saveTextAsAppleNote(
+        title: String,
+        body: String,
+        folder: com.jarvislite.app.model.NoteFolder = com.jarvislite.app.model.NoteFolder.SCANS
+    ): com.jarvislite.app.model.AppleNoteItem = engine.saveTextAsAppleNote(title, body, folder)
 }
+

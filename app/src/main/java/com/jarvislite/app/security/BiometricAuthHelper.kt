@@ -27,37 +27,39 @@ enum class BiometricHardwareStatus {
 object BiometricAuthHelper {
 
     fun checkStatus(context: Context): BiometricHardwareStatus {
-        return when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                val bm = context.getSystemService(BiometricManager::class.java)
-                    ?: return BiometricHardwareStatus.UNAVAILABLE
-                val auth = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK
-                when (bm.canAuthenticate(auth)) {
-                    BiometricManager.BIOMETRIC_SUCCESS -> BiometricHardwareStatus.READY
-                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricHardwareStatus.NOT_ENROLLED
-                    else -> BiometricHardwareStatus.UNAVAILABLE
+        return runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    val bm = context.getSystemService(BiometricManager::class.java)
+                        ?: return@runCatching BiometricHardwareStatus.UNAVAILABLE
+                    val auth = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                    when (bm.canAuthenticate(auth)) {
+                        BiometricManager.BIOMETRIC_SUCCESS -> BiometricHardwareStatus.READY
+                        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricHardwareStatus.NOT_ENROLLED
+                        else -> BiometricHardwareStatus.UNAVAILABLE
+                    }
                 }
-            }
-            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> {
-                val bm = context.getSystemService(BiometricManager::class.java)
-                    ?: return BiometricHardwareStatus.UNAVAILABLE
-                @Suppress("DEPRECATION")
-                when (bm.canAuthenticate()) {
-                    BiometricManager.BIOMETRIC_SUCCESS -> BiometricHardwareStatus.READY
-                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricHardwareStatus.NOT_ENROLLED
-                    else -> BiometricHardwareStatus.UNAVAILABLE
+                Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> {
+                    val bm = context.getSystemService(BiometricManager::class.java)
+                        ?: return@runCatching BiometricHardwareStatus.UNAVAILABLE
+                    @Suppress("DEPRECATION")
+                    when (bm.canAuthenticate()) {
+                        BiometricManager.BIOMETRIC_SUCCESS -> BiometricHardwareStatus.READY
+                        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricHardwareStatus.NOT_ENROLLED
+                        else -> BiometricHardwareStatus.UNAVAILABLE
+                    }
                 }
-            }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
-                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)) {
-                    BiometricHardwareStatus.READY
-                } else {
-                    BiometricHardwareStatus.UNAVAILABLE
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)) {
+                        BiometricHardwareStatus.READY
+                    } else {
+                        BiometricHardwareStatus.UNAVAILABLE
+                    }
                 }
+                else -> BiometricHardwareStatus.UNAVAILABLE
             }
-            else -> BiometricHardwareStatus.UNAVAILABLE
-        }
+        }.getOrDefault(BiometricHardwareStatus.UNAVAILABLE)
     }
 
     fun authenticate(

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Forum
@@ -123,6 +124,11 @@ import com.jarvislite.app.ui.components.GeminiTaskProgressCard
 import com.jarvislite.app.ui.components.SensitiveActionDialog
 import com.jarvislite.app.ui.components.StarkGiantArcReactor
 import com.jarvislite.app.ui.components.StatusBadgesRow
+import com.jarvislite.app.ui.theme.AppleColors
+import com.jarvislite.app.ui.theme.AppleGroupedCard
+import com.jarvislite.app.ui.theme.AppleGroupedRow
+import com.jarvislite.app.ui.theme.AppleInsetDivider
+import com.jarvislite.app.ui.theme.AppleSectionHeader
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkCrimson
 import com.jarvislite.app.ui.theme.StarkEmerald
@@ -130,6 +136,7 @@ import com.jarvislite.app.ui.theme.StarkMarkGold
 import com.jarvislite.app.ui.theme.StarkNeonCyan
 import com.jarvislite.app.ui.theme.StarkTextPrimary
 import com.jarvislite.app.ui.theme.StarkTextSecondary
+import com.jarvislite.app.ui.theme.rememberApplePalette
 
 private val GlassSurface = Color(0xCC0D1829)
 private val GlassCardBg = Color(0xFF101B2D)
@@ -142,14 +149,15 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * Electric Arc Plasma + Gold Stark HUD Core (v9.5).
- * All controls, Custom Instructions, Operating Manual, permissions, chat, and logs
- * live inside the frosted-glass slide-up Control Center sheet (minimized by default).
+ * Electric Arc Plasma + Gold Stark HUD Core (v10.0).
+ * All controls, Apple Notes, Reminders, 3D LiDAR Scanner, Custom Instructions, Operating Manual,
+ * permissions, chat, and logs live inside the categorized Apple Control Center sheet.
  */
 @Composable
 fun HomeScreen(
     uiState: AssistantUiState,
     onOpenChat: () -> Unit = {},
+    onOpenNotes: () -> Unit = {},
     onOpenReminders: () -> Unit = {},
     onOpenScanner: () -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -527,7 +535,7 @@ fun HomeScreen(
                 }
             }
 
-            // Bottom — "Chat" Pill + "✦ Task" Pill + Apple-Style "⌃ Controls" Pill + Home Indicator
+            // Bottom — "Chat" + "Notes" + "Scan" + Apple-Style "⌃ Controls" Pills
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -537,9 +545,9 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = Color(0xDD0A1B2E),
+                        color = Color(0xE01C1C1E),
                         shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.5f)),
+                        border = BorderStroke(0.8.dp, AppleColors.Blue.copy(alpha = 0.60f)),
                         shadowElevation = 6.dp,
                         modifier = Modifier.clickable { onOpenChat() }
                     ) {
@@ -551,21 +559,47 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Forum,
                                 contentDescription = "Open Chat",
-                                tint = StarkNeonCyan,
+                                tint = AppleColors.Blue,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Chat",
-                                fontSize = 12.5.sp,
+                                fontSize = 12.2.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary
+                                color = Color.White
                             )
                         }
                     }
                     Surface(
-                        color = Color(0xDD091E36),
+                        color = Color(0xE01C1C1E),
                         shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, Color(0xFF0A84FF).copy(alpha = 0.65f)),
+                        border = BorderStroke(0.8.dp, AppleColors.Yellow.copy(alpha = 0.65f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.clickable { onOpenNotes() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EditNote,
+                                contentDescription = "Open Apple Notes",
+                                tint = AppleColors.Yellow,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "Notes",
+                                fontSize = 12.2.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Surface(
+                        color = Color(0xE01C1C1E),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.8.dp, AppleColors.Teal.copy(alpha = 0.65f)),
                         shadowElevation = 6.dp,
                         modifier = Modifier.clickable { onOpenScanner() }
                     ) {
@@ -576,49 +610,22 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DocumentScanner,
-                                contentDescription = "Open Apple Scanner & Lens",
-                                tint = Color(0xFF4CA8FF),
+                                contentDescription = "Open Apple 3D LiDAR Scanner",
+                                tint = AppleColors.Teal,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Scan",
-                                fontSize = 12.5.sp,
+                                fontSize = 12.2.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary
+                                color = Color.White
                             )
                         }
                     }
                     Surface(
-                        color = Color(0xDD0B1528),
+                        color = Color(0xE01C1C1E),
                         shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.48f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.clickable { taskDialogOpen = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            GeminiSparkleGlyph(
-                                isAnimating = uiState.activeTaskPlan?.isActive == true,
-                                status = uiState.activeTaskPlan?.status ?: TaskRunStatus.RUNNING,
-                                phaseColor = phaseColor,
-                                accentColor = accentColor,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Task",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary
-                            )
-                        }
-                    }
-                    Surface(
-                        color = GlassSurface,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, GlassBorder),
+                        border = BorderStroke(0.8.dp, Color(0xFF38383A)),
                         shadowElevation = 6.dp,
                         modifier = Modifier.clickable { controlCenterOpen = true }
                     ) {
@@ -714,6 +721,14 @@ fun HomeScreen(
                     controlCenterOpen = false
                     onOpenChat()
                 },
+                onOpenNotes = {
+                    controlCenterOpen = false
+                    onOpenNotes()
+                },
+                onOpenTaskDialog = {
+                    controlCenterOpen = false
+                    taskDialogOpen = true
+                },
                 onOpenReminders = {
                     controlCenterOpen = false
                     onOpenReminders()
@@ -796,6 +811,8 @@ private fun ControlCenterSheet(
     onCancelCommand: () -> Unit,
     onMinimize: () -> Unit,
     onOpenChat: () -> Unit,
+    onOpenNotes: () -> Unit,
+    onOpenTaskDialog: () -> Unit,
     onOpenReminders: () -> Unit,
     onOpenScanner: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -877,29 +894,59 @@ private fun ControlCenterSheet(
                     letterSpacing = 0.4.sp,
                     color = StarkTextPrimary
                 )
-                Surface(
-                    color = GlassCardBg,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier.clickable { onMinimize() }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        color = AppleColors.Orange.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.8.dp, AppleColors.Orange.copy(alpha = 0.55f)),
+                        modifier = Modifier.clickable { onOpenTaskDialog() }
                     ) {
-                        Text(
-                            text = "Minimize",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = StarkTextPrimary
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Minimize Controls",
-                            tint = StarkTextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Start Step Task",
+                                tint = AppleColors.Orange,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "✦ Task",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppleColors.Orange
+                            )
+                        }
+                    }
+                    Surface(
+                        color = GlassCardBg,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.clickable { onMinimize() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Minimize",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Minimize Controls",
+                                tint = StarkTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1310,246 +1357,320 @@ private fun ControlCenterSheet(
                     }
                 }
 
-                // Apple-Style Grouped Menu Card
-                Surface(
-                    color = GlassCardBg,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Forum,
-                            iconTint = StarkNeonCyan,
-                            title = "Gemini Chat (Long + Tasks)",
-                            subtitle = "${uiState.chatHistory.size} turns · ${uiState.chatReplyMode.label} · ${uiState.modelName}",
-                            onClick = onOpenChat
-                        )
-                        MenuHairline()
-                        val upcomingReminders = uiState.reminders.count { it.enabled && !it.completed }
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Alarm,
-                            iconTint = StarkMarkGold,
-                            title = "Reminders (Custom Alerts)",
-                            subtitle = if (upcomingReminders > 0) "$upcomingReminders active · Voice + Repeat + Snooze" else "Set timed & repeating reminders by voice",
-                            onClick = onOpenReminders
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.DocumentScanner,
-                            iconTint = Color(0xFF4CA8FF),
-                            title = "Apple Scanner & Visual Lens",
-                            subtitle = "Scan documents to PDF · Scan anything & Google Search",
-                            onClick = onOpenScanner
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            iconTint = StarkMarkGold,
-                            title = "Custom Instructions",
-                            subtitle = if (!uiState.customInstructionsEnabled) {
-                                "Paused globally · Tap to manage"
-                            } else if (activeRulesCount > 0) {
-                                "$activeRulesCount rules active · Like Gemini Saved Info"
-                            } else {
-                                "Add personal rules like Gemini"
-                            },
-                            onClick = onOpenInstructions
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Apps,
-                            iconTint = StarkEmerald,
-                            title = "Personal Linked Apps",
-                            subtitle = "${uiState.linkedApps.count { it.enabled }} linked · Read Info & Control",
-                            onClick = onOpenLinkedApps
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Tune,
-                            iconTint = StarkNeonCyan,
-                            title = "Orb HUD Customizer",
-                            subtitle = "${uiState.orbHudConfig.opacityPercent}% glass · ${uiState.orbHudConfig.enabledBuiltIns.size} buttons",
-                            onClick = onOpenOrbCustomizer
-                        )
-                        MenuHairline()
-                        val lockChip = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"
-                        val voiceChip = if (uiState.voiceLockEnabled) {
-                            "Voice Lock (${uiState.voiceProfiles.count { it.enabled }})"
+                val applePalette = rememberApplePalette(isDark = true)
+                val upcomingReminders = uiState.reminders.count { it.enabled && !it.completed }
+
+                // Category 1: PRODUCTIVITY & AI
+                AppleSectionHeader(title = "Productivity & AI", palette = applePalette)
+                AppleGroupedCard(palette = applePalette) {
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Forum,
+                        badgeColor = AppleColors.Blue,
+                        title = "Gemini Chat (Long + Tasks)",
+                        subtitle = "${uiState.chatHistory.size} turns · ${uiState.chatReplyMode.label} · ${uiState.modelName}",
+                        palette = applePalette,
+                        onClick = onOpenChat
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.EditNote,
+                        badgeColor = AppleColors.Yellow,
+                        iconTint = Color(0xFF1C1C1E),
+                        title = "Apple Notes (Voice + Text)",
+                        subtitle = if (uiState.appleNotes.isNotEmpty()) "${uiState.appleNotes.size} saved · Voice write & Q&A" else "Write or dictate notes by voice",
+                        palette = applePalette,
+                        onClick = onOpenNotes
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Alarm,
+                        badgeColor = AppleColors.Orange,
+                        title = "Reminders (Custom Alerts)",
+                        subtitle = if (upcomingReminders > 0) "$upcomingReminders active · Voice set/delete" else "Set or delete reminders by voice",
+                        palette = applePalette,
+                        onClick = onOpenReminders
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        badgeColor = AppleColors.Green,
+                        title = "Step-by-Step Task",
+                        subtitle = "Run multi-step Gemini guided tasks",
+                        palette = applePalette,
+                        onClick = onOpenTaskDialog
+                    )
+                }
+
+                // Category 2: CAMERA, 3D LIDAR & OVERLAY
+                AppleSectionHeader(title = "Camera, 3D LiDAR & Overlay", palette = applePalette)
+                AppleGroupedCard(palette = applePalette) {
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.DocumentScanner,
+                        badgeColor = AppleColors.Teal,
+                        iconTint = Color(0xFF001C24),
+                        title = "Apple 3D LiDAR & Scanner",
+                        subtitle = "3D Depth Mesh · PDF · Scan & Google Search",
+                        palette = applePalette,
+                        onClick = onOpenScanner
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.BubbleChart,
+                        badgeColor = AppleColors.Blue,
+                        title = if (uiState.isOverlayRunning) "Floating Orb (Active)" else "Floating Orb (OFF)",
+                        subtitle = "Direct 3D scan & cross-app voice control",
+                        palette = applePalette,
+                        trailingText = if (uiState.isOverlayRunning) "ON" else "OFF",
+                        onClick = onToggleOverlay
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = if (uiState.screenCastEnabled) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                        badgeColor = AppleColors.Indigo,
+                        title = "Live Screen Cast Q&A",
+                        subtitle = if (uiState.screenCastEnabled) "ON · Gemini Vision reading live screen" else "Tap to turn ON screen analysis",
+                        palette = applePalette,
+                        trailingText = if (uiState.screenCastEnabled) "ON" else "OFF",
+                        onClick = onToggleScreenCast
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Tune,
+                        badgeColor = AppleColors.Purple,
+                        title = "Orb HUD Customizer",
+                        subtitle = "${uiState.orbHudConfig.opacityPercent}% glass · ${uiState.orbHudConfig.enabledBuiltIns.size} buttons",
+                        palette = applePalette,
+                        onClick = onOpenOrbCustomizer
+                    )
+                }
+
+                // Category 3: INTELLIGENCE & RULES
+                AppleSectionHeader(title = "Intelligence & Rules", palette = applePalette)
+                AppleGroupedCard(palette = applePalette) {
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        badgeColor = AppleColors.Pink,
+                        title = "Instructions & Hansi-Majak",
+                        subtitle = if (!uiState.customInstructionsEnabled) {
+                            "Paused · Humor ${if (uiState.permanentHumorEnabled) "ON" else "OFF"}"
                         } else {
-                            "Voice Lock OFF"
-                        }
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Fingerprint,
-                            iconTint = if (uiState.appLockEnabled || uiState.voiceLockEnabled) PhaseGreen else StarkNeonCyan,
-                            title = "Voice Lock, App Lock & Patterns",
-                            subtitle = "$lockChip · $voiceChip · ${uiState.learnedPatterns.size} patterns",
-                            onClick = onOpenVoiceSecurity
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Security,
-                            iconTint = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) {
-                                StarkMarkGold
-                            } else {
-                                PhaseGreen
-                            },
-                            title = "Permissions & System Status",
-                            subtitle = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) {
-                                "Action needed · Tap to expand"
-                            } else {
-                                "All core systems ready"
-                            },
-                            trailingIcon = if (permissionsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
-                            onClick = { permissionsExpanded = !permissionsExpanded }
-                        )
-                        if (permissionsExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (!uiState.apiKeyConfigured) {
-                                    Surface(
-                                        color = Color(0xFF281D07),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onOpenSettings() }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Key,
-                                                contentDescription = null,
-                                                tint = StarkMarkGold,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "Add Gemini API Key in Settings",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = StarkMarkGold
-                                            )
-                                        }
-                                    }
-                                }
-                                StatusBadgesRow(
-                                    micGranted = uiState.micPermissionGranted,
-                                    accessibilityActive = uiState.accessibilityServiceConnected,
-                                    accessibilityEnabledWaitingBind = uiState.accessibilityEnabledInSettings && !uiState.accessibilityServiceConnected,
-                                    overlayRunning = uiState.isOverlayRunning,
-                                    overlayGranted = uiState.overlayPermissionGranted,
-                                    batteryOptimizationIgnored = uiState.batteryOptimizationIgnored,
-                                    contactsGranted = uiState.contactsPermissionGranted,
-                                    sensitiveAppActive = uiState.sensitiveAppActive,
-                                    foregroundPackage = uiState.foregroundPackage,
-                                    batteryPercent = uiState.batteryPercent,
-                                    isCharging = uiState.isCharging,
-                                    screenCastEnabled = uiState.screenCastEnabled,
-                                    onScreenCastClick = onToggleScreenCast,
-                                    onMicClick = onMicBadgeClick,
-                                    onAccessibilityClick = onOpenAccessibilitySettings,
-                                    onOverlayClick = onToggleOverlay,
-                                    onBatteryClick = onRequestBatteryOptimization,
-                                    onContactsClick = onRequestContactsPermission
-                                )
-                            }
-                        }
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Terminal,
-                            iconTint = StarkNeonCyan,
-                            title = "Chat & Live Telemetry",
-                            subtitle = "${uiState.chatHistory.size} turns · ${uiState.logs.size} logs",
-                            trailingIcon = if (telemetryExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
-                            onClick = { telemetryExpanded = !telemetryExpanded }
-                        )
-                        if (telemetryExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ConversationSummaryCard(
-                                    userText = uiState.latestUserText,
-                                    replyText = uiState.latestAssistantReply,
-                                    actionSummary = uiState.latestActionSummary,
-                                    chatHistory = uiState.chatHistory,
-                                    isMuted = uiState.isMuted,
-                                    onToggleMute = onToggleMute,
-                                    onReplay = onReplayReply
-                                )
-                                Row(
+                            "$activeRulesCount rules active · Humor ${if (uiState.permanentHumorEnabled) "ON" else "OFF"}"
+                        },
+                        palette = applePalette,
+                        onClick = onOpenInstructions
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.MenuBook,
+                        badgeColor = AppleColors.Green,
+                        title = "Jarvis Operating Manual",
+                        subtitle = if (uiState.operatingManualEnabled) "ON · Active user guide rules" else "OFF · Tap to view or enable",
+                        palette = applePalette,
+                        trailingText = if (uiState.operatingManualEnabled) "ON" else "OFF",
+                        onClick = onOpenOperatingManual
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Apps,
+                        badgeColor = AppleColors.Teal,
+                        iconTint = Color(0xFF001C24),
+                        title = "Personal Linked Apps",
+                        subtitle = "${uiState.linkedApps.count { it.enabled }} linked · Read Info & Control",
+                        palette = applePalette,
+                        onClick = onOpenLinkedApps
+                    )
+                }
+
+                // Category 4: SECURITY & SYSTEM
+                AppleSectionHeader(title = "Security & System", palette = applePalette)
+                AppleGroupedCard(palette = applePalette, modifier = Modifier.animateContentSize()) {
+                    val lockChip = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"
+                    val voiceChip = if (uiState.voiceLockEnabled) {
+                        "Voice Lock (${uiState.voiceProfiles.count { it.enabled }})"
+                    } else {
+                        "Voice Lock OFF"
+                    }
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Fingerprint,
+                        badgeColor = if (uiState.appLockEnabled || uiState.voiceLockEnabled) AppleColors.Green else AppleColors.Red,
+                        title = "Voice Lock, App Lock & Patterns",
+                        subtitle = "$lockChip · $voiceChip · ${uiState.learnedPatterns.size} patterns",
+                        palette = applePalette,
+                        onClick = onOpenVoiceSecurity
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Security,
+                        badgeColor = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) AppleColors.Orange else AppleColors.Green,
+                        title = "Permissions & System Status",
+                        subtitle = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) "Action needed · Tap to expand" else "All core systems ready",
+                        palette = applePalette,
+                        showChevron = false,
+                        trailingContent = {
+                            Icon(
+                                imageVector = if (permissionsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = applePalette.labelTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = { permissionsExpanded = !permissionsExpanded }
+                    )
+                    if (permissionsExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!uiState.apiKeyConfigured) {
+                                Surface(
+                                    color = Color(0xFF281D07),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, AppleColors.Orange.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        .clickable { onOpenSettings() }
                                 ) {
-                                    QuickActionChip("Screenshot", Icons.Rounded.CameraAlt) {
-                                        onMinimize()
-                                        onTakeScreenshot()
-                                    }
-                                    QuickActionChip(
-                                        if (uiState.isScreenRecording) "Stop REC" else "Screen Rec",
-                                        Icons.Rounded.Videocam
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        onMinimize()
-                                        onToggleScreenRecord()
+                                        Icon(
+                                            imageVector = Icons.Rounded.Key,
+                                            contentDescription = null,
+                                            tint = AppleColors.Orange,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Add Gemini API Key in Settings",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AppleColors.Orange
+                                        )
                                     }
-                                    QuickActionChip("Selfie", Icons.Rounded.CameraAlt) { onRunQuickCommand("selfie lo") }
-                                    QuickActionChip("Torch", Icons.Rounded.FlashlightOn) { onRunQuickCommand("torch toggle") }
-                                    QuickActionChip("Next Song", Icons.Rounded.SkipNext) { onRunQuickCommand("next song") }
-                                    QuickActionChip("YouTube", Icons.Rounded.PlayCircle) { onRunQuickCommand("open youtube") }
-                                    QuickActionChip("5m Timer", Icons.Rounded.Timer) { onRunQuickCommand("5 minute timer") }
-                                    QuickActionChip("Notes", Icons.Rounded.NoteAdd) { onRunQuickCommand("mere notes dikhao") }
-                                    QuickActionChip("Status", Icons.Rounded.Memory) { onRunQuickCommand("system status") }
-                                    QuickActionChip("Maps", Icons.Rounded.Map) { onRunQuickCommand("directions to nearest petrol pump") }
                                 }
-                                DebugConsolePanel(
-                                    pipeline = uiState.pipeline,
-                                    logs = uiState.logs,
-                                    expanded = false,
-                                    onToggleExpanded = {},
-                                    onClearLogs = onClearLogs
-                                )
                             }
+                            StatusBadgesRow(
+                                micGranted = uiState.micPermissionGranted,
+                                accessibilityActive = uiState.accessibilityServiceConnected,
+                                accessibilityEnabledWaitingBind = uiState.accessibilityEnabledInSettings && !uiState.accessibilityServiceConnected,
+                                overlayRunning = uiState.isOverlayRunning,
+                                overlayGranted = uiState.overlayPermissionGranted,
+                                batteryOptimizationIgnored = uiState.batteryOptimizationIgnored,
+                                contactsGranted = uiState.contactsPermissionGranted,
+                                sensitiveAppActive = uiState.sensitiveAppActive,
+                                foregroundPackage = uiState.foregroundPackage,
+                                batteryPercent = uiState.batteryPercent,
+                                isCharging = uiState.isCharging,
+                                screenCastEnabled = uiState.screenCastEnabled,
+                                onScreenCastClick = onToggleScreenCast,
+                                onMicClick = onMicBadgeClick,
+                                onAccessibilityClick = onOpenAccessibilitySettings,
+                                onOverlayClick = onToggleOverlay,
+                                onBatteryClick = onRequestBatteryOptimization,
+                                onContactsClick = onRequestContactsPermission
+                            )
                         }
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Settings,
-                            iconTint = StarkTextPrimary,
-                            title = "Settings",
-                            subtitle = "API key, Gemini model & preferences",
-                            onClick = onOpenSettings
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.Info,
-                            iconTint = StarkNeonCyan,
-                            title = "User Guide",
-                            subtitle = "Setup steps & Hindi/English commands",
-                            onClick = onOpenGuide
-                        )
-                        MenuHairline()
-                        AppleMenuRow(
-                            icon = Icons.Rounded.StopCircle,
-                            iconTint = PhaseRed,
-                            title = "Emergency Stop (Kill Switch)",
-                            subtitle = "Full stop: Screen Cast, Auto-Listen, Torch & Voice",
-                            titleColor = Color(0xFFFCA5A5),
-                            trailingIcon = null,
-                            onClick = onKillSwitchClick
-                        )
                     }
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Terminal,
+                        badgeColor = AppleColors.Indigo,
+                        title = "Chat & Live Telemetry",
+                        subtitle = "${uiState.chatHistory.size} turns · ${uiState.logs.size} logs",
+                        palette = applePalette,
+                        showChevron = false,
+                        trailingContent = {
+                            Icon(
+                                imageVector = if (telemetryExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = applePalette.labelTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = { telemetryExpanded = !telemetryExpanded }
+                    )
+                    if (telemetryExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ConversationSummaryCard(
+                                userText = uiState.latestUserText,
+                                replyText = uiState.latestAssistantReply,
+                                actionSummary = uiState.latestActionSummary,
+                                chatHistory = uiState.chatHistory,
+                                isMuted = uiState.isMuted,
+                                onToggleMute = onToggleMute,
+                                onReplay = onReplayReply
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                QuickActionChip("Screenshot", Icons.Rounded.CameraAlt) {
+                                    onMinimize()
+                                    onTakeScreenshot()
+                                }
+                                QuickActionChip(
+                                    if (uiState.isScreenRecording) "Stop REC" else "Screen Rec",
+                                    Icons.Rounded.Videocam
+                                ) {
+                                    onMinimize()
+                                    onToggleScreenRecord()
+                                }
+                                QuickActionChip("Selfie", Icons.Rounded.CameraAlt) { onRunQuickCommand("selfie lo") }
+                                QuickActionChip("Torch", Icons.Rounded.FlashlightOn) { onRunQuickCommand("torch toggle") }
+                                QuickActionChip("Next Song", Icons.Rounded.SkipNext) { onRunQuickCommand("next song") }
+                                QuickActionChip("YouTube", Icons.Rounded.PlayCircle) { onRunQuickCommand("open youtube") }
+                                QuickActionChip("5m Timer", Icons.Rounded.Timer) { onRunQuickCommand("5 minute timer") }
+                                QuickActionChip("Notes", Icons.Rounded.NoteAdd) { onOpenNotes() }
+                                QuickActionChip("Status", Icons.Rounded.Memory) { onRunQuickCommand("system status") }
+                                QuickActionChip("Maps", Icons.Rounded.Map) { onRunQuickCommand("directions to nearest petrol pump") }
+                            }
+                            DebugConsolePanel(
+                                pipeline = uiState.pipeline,
+                                logs = uiState.logs,
+                                expanded = false,
+                                onToggleExpanded = {},
+                                onClearLogs = onClearLogs
+                            )
+                        }
+                    }
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Settings,
+                        badgeColor = AppleColors.Gray,
+                        title = "Settings",
+                        subtitle = "API key, Gemini model & v10.0.0 preferences",
+                        palette = applePalette,
+                        onClick = onOpenSettings
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Info,
+                        badgeColor = AppleColors.Blue,
+                        title = "User Guide",
+                        subtitle = "Setup steps & Hindi/English commands",
+                        palette = applePalette,
+                        onClick = onOpenGuide
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.StopCircle,
+                        badgeColor = AppleColors.Red,
+                        title = "Emergency Stop (Kill Switch)",
+                        subtitle = "Full stop: Screen Cast, Auto-Listen, Torch & Voice",
+                        palette = applePalette,
+                        showChevron = false,
+                        onClick = onKillSwitchClick
+                    )
                 }
 
                 // Compact 5-Color Background Orb Legend Pill

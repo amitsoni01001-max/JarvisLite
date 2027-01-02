@@ -1,76 +1,175 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer champagne-gold armor bezel ring (inside 66dp safe zone) -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,26.5A27.5,27.5 0 1,1 53.99,26.5Z"
-        android:strokeAlpha="0.32"
-        android:strokeColor="#D6A856"
-        android:strokeWidth="4.6" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,26.5A27.5,27.5 0 1,1 53.99,26.5Z"
-        android:strokeColor="#F3CE7A"
-        android:strokeWidth="2.0" />
-    <!-- 6 raised champagne-gold bezel lugs (0, 45, 135, 180, 225, 315 deg) -->
-    <path
-        android:pathData="M79.5,54L84.0,54M28.5,54L24.0,54M72.0,72.0L75.2,75.2M36.0,72.0L32.8,75.2M36.0,36.0L32.8,32.8M72.0,36.0L75.2,32.8"
-        android:strokeColor="#F3CE7A"
-        android:strokeLineCap="round"
-        android:strokeWidth="3.6" />
 
-    <!-- Electric ice-cyan outer energy halo & ring -->
+    <!-- Subtle outer J.A.R.V.I.S. gold/cyan partial HUD arc brackets (inside 66dp safe zone 21..87) -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,32.5A21.5,21.5 0 1,1 53.99,32.5Z"
-        android:strokeAlpha="0.35"
-        android:strokeColor="#18B5E8"
-        android:strokeWidth="7.4" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,32.5A21.5,21.5 0 1,1 53.99,32.5Z"
+        android:pathData="M24,42 A32,32 0 0,1 42,24"
+        android:strokeAlpha="0.72"
         android:strokeColor="#4CEEFF"
-        android:strokeWidth="3.6" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,32.5A21.5,21.5 0 1,1 53.99,32.5Z"
-        android:strokeAlpha="0.80"
-        android:strokeColor="#F2FEFF"
-        android:strokeWidth="1.0" />
-
-    <!-- 8 dark segmentation cuts forming glowing cyan coils -->
-    <path
-        android:pathData="M54,29.5L54,35.8M54,72.2L54,78.5M29.5,54L35.8,54M72.2,54L78.5,54M36.7,36.7L41.1,41.1M66.9,66.9L71.3,71.3M71.3,36.7L66.9,41.1M41.1,66.9L36.7,71.3"
-        android:strokeColor="#020711"
-        android:strokeWidth="2.4" />
-
-    <!-- 8 radial brushed-gold filigree spokes connecting to inner containment ring -->
-    <path
-        android:pathData="M54,35.5L54,42.5M54,65.5L54,72.5M35.5,54L42.5,54M65.5,54L72.5,54M40.9,40.9L45.9,45.9M62.1,62.1L67.1,67.1M67.1,40.9L62.1,45.9M45.9,62.1L40.9,67.1"
-        android:strokeColor="#D6A856"
         android:strokeLineCap="round"
-        android:strokeWidth="1.4" />
-
-    <!-- Bright cyan inner containment ring -->
+        android:strokeWidth="1.2" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,41.0A13.0,13.0 0 1,1 53.99,41.0Z"
-        android:strokeColor="#7DF6FF"
-        android:strokeWidth="1.5" />
+        android:pathData="M66,24 A32,32 0 0,1 84,42"
+        android:strokeAlpha="0.72"
+        android:strokeColor="#4CEEFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M84,66 A32,32 0 0,1 66,84"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#F3CE7A"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.15" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42,84 A32,32 0 0,1 24,66"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#F3CE7A"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.15" />
 
-    <!-- Pure white-cyan plasma core -->
+    <!-- Soft helmet drop shadow -->
+    <path
+        android:fillAlpha="0.45"
+        android:fillColor="#000000"
+        android:pathData="M54,24 C67,24 75,34 75,48 L74,62 C73,72 64,84 54,86 C44,84 35,72 34,62 L33,48 C33,34 41,24 54,24 Z" />
+
+    <!-- Mark-85 Crimson Helmet Outer Dome & Cheek Armor -->
+    <path android:pathData="M54,23 C66.8,23 74.8,32.4 74.8,46.8 L74.0,60.2 C72.9,70.8 64.4,81.4 54,84.4 C43.6,81.4 35.1,70.8 34.0,60.2 L33.2,46.8 C33.2,32.4 41.2,23 54,23 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="84.4"
+                android:startX="54"
+                android:startY="23"
+                android:type="linear">
+                <item android:color="#DF1F32" android:offset="0.0" />
+                <item android:color="#B01222" android:offset="0.42" />
+                <item android:color="#7C0A15" android:offset="0.78" />
+                <item android:color="#4E040C" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Helmet top center crown specular ridge -->
     <path
         android:fillAlpha="0.32"
-        android:fillColor="#4CEEFF"
-        android:pathData="M54,42.5A11.5,11.5 0 1,1 53.99,42.5Z" />
+        android:fillColor="#FF6B78"
+        android:pathData="M48.5,24.2 C51.5,23.2 56.5,23.2 59.5,24.2 L57.5,35.6 L50.5,35.6 Z" />
+
+    <!-- Crimson ear/temple side plates for sculpted 3D depth -->
     <path
-        android:fillColor="#4CEEFF"
-        android:pathData="M54,46.0A8.0,8.0 0 1,1 53.99,46.0Z" />
+        android:fillColor="#5B050F"
+        android:pathData="M34.2,46.5 L37.8,44.5 L38.6,61.0 L34.8,59.5 Z" />
     <path
-        android:fillColor="#F2FEFF"
-        android:pathData="M54,49.2A4.8,4.8 0 1,1 53.99,49.2Z" />
+        android:fillColor="#5B050F"
+        android:pathData="M73.8,46.5 L70.2,44.5 L69.4,61.0 L73.2,59.5 Z" />
+
+    <!-- Outer helmet crimson highlight stroke -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23 C66.8,23 74.8,32.4 74.8,46.8 L74.0,60.2 C72.9,70.8 64.4,81.4 54,84.4 C43.6,81.4 35.1,70.8 34.0,60.2 L33.2,46.8 C33.2,32.4 41.2,23 54,23 Z"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#FF5263"
+        android:strokeWidth="0.9" />
+
+    <!-- Iconic Iron Man Brushed Titanium-Gold Faceplate (angular crown, temples, cheek bevels & jaw) -->
+    <path android:pathData="M46.5,26.8 L61.5,26.8 L60.0,35.5 L66.8,38.8 L69.2,46.2 L67.2,61.5 L63.2,71.2 L61.2,76.8 L46.8,76.8 L44.8,71.2 L40.8,61.5 L38.8,46.2 L41.2,38.8 L48.0,35.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="77"
+                android:startX="54"
+                android:startY="26.5"
+                android:type="linear">
+                <item android:color="#FFF0A8" android:offset="0.0" />
+                <item android:color="#F1C55D" android:offset="0.28" />
+                <item android:color="#CE9732" android:offset="0.65" />
+                <item android:color="#9C6B19" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Forehead armor seam & brow shadow for crisp Mark-85 movie realism -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M47.6,27.5 L48.6,35.4 L41.5,39.2 L39.2,46.2 M60.4,27.5 L59.4,35.4 L66.5,39.2 L68.8,46.2"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#6E490D"
+        android:strokeWidth="0.85" />
+
+    <!-- Sharp central brow bevel & nose bridge shading -->
+    <path
+        android:fillAlpha="0.26"
+        android:fillColor="#734808"
+        android:pathData="M40.2,46.8 L54,51.2 L67.8,46.8 L66.4,54.6 L54,56.8 L41.6,54.6 Z" />
+
+    <!-- Subtle gold cheek contour highlights -->
+    <path
+        android:fillAlpha="0.28"
+        android:fillColor="#FFF8CC"
+        android:pathData="M41.8,56.4 L49.6,58.8 L48.2,69.2 L42.8,63.2 Z" />
+    <path
+        android:fillAlpha="0.28"
+        android:fillColor="#FFF8CC"
+        android:pathData="M66.2,56.4 L58.4,58.8 L59.8,69.2 L65.2,63.2 Z" />
+
+    <!-- Sculpted lower jaw / chin panel seam -->
+    <path
+        android:fillColor="#7A510F"
+        android:pathData="M45.6,68.8 L62.4,68.8 L60.8,71.2 L47.2,71.2 Z" />
+    <path
+        android:fillColor="#E9BA51"
+        android:pathData="M47.4,71.2 L60.6,71.2 L59.8,76.0 L48.2,76.0 Z" />
+
+    <!-- Dark eye visor sockets -->
+    <path
+        android:fillColor="#08131A"
+        android:pathData="M41.0,47.8 L51.4,50.8 L50.4,53.8 L41.8,51.6 Z" />
+    <path
+        android:fillColor="#08131A"
+        android:pathData="M67.0,47.8 L56.6,50.8 L57.6,53.8 L66.2,51.6 Z" />
+
+    <!-- Glowing electric cyan outer eye glow -->
+    <path
+        android:fillAlpha="0.55"
+        android:fillColor="#00E5FF"
+        android:pathData="M41.3,48.1 L51.0,50.9 L50.2,53.4 L42.0,51.3 Z" />
+    <path
+        android:fillAlpha="0.55"
+        android:fillColor="#00E5FF"
+        android:pathData="M66.7,48.1 L57.0,50.9 L57.8,53.4 L66.0,51.3 Z" />
+
+    <!-- Razor-sharp ice-white electric cyan eye cores -->
+    <path
+        android:fillColor="#F2FFFF"
+        android:pathData="M42.3,48.9 L50.2,51.1 L49.6,52.6 L42.7,50.9 Z" />
+    <path
+        android:fillColor="#F2FFFF"
+        android:pathData="M65.7,48.9 L57.8,51.1 L58.4,52.6 L65.3,50.9 Z" />
+
+    <!-- Crisp dark-gold faceplate perimeter rim -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M46.5,26.8 L61.5,26.8 L60.0,35.5 L66.8,38.8 L69.2,46.2 L67.2,61.5 L63.2,71.2 L61.2,76.8 L46.8,76.8 L44.8,71.2 L40.8,61.5 L38.8,46.2 L41.2,38.8 L48.0,35.5 Z"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#5A3908"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.9" />
+
+    <!-- Crisp jawline center highlight line -->
+    <path
+        android:pathData="M48.8,73.8 L59.2,73.8"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#FFF6C2"
+        android:strokeLineCap="round"
+        android:strokeWidth="0.7" />
 </vector>

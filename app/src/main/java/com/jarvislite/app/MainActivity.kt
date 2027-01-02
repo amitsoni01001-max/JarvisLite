@@ -40,6 +40,7 @@ import com.jarvislite.app.ui.screens.HomeScreen
 import com.jarvislite.app.ui.screens.InstructionsScreen
 import com.jarvislite.app.ui.screens.LinkedAppsScreen
 import com.jarvislite.app.ui.screens.ChatScreen
+import com.jarvislite.app.ui.screens.NotesScreen
 import com.jarvislite.app.ui.screens.OrbCustomizerScreen
 import com.jarvislite.app.ui.screens.RemindersScreen
 import com.jarvislite.app.ui.screens.ScannerLensScreen
@@ -52,6 +53,7 @@ import com.jarvislite.app.viewmodel.AssistantViewModel
 private enum class AppRoute {
     HOME,
     CHAT,
+    NOTES,
     REMINDERS,
     SCANNER,
     SETTINGS,
@@ -84,16 +86,18 @@ class MainActivity : ComponentActivity() {
             val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
 
             SideEffect {
-                val barColor = if (uiState.starkHudTheme) {
-                    android.graphics.Color.parseColor("#000000")
-                } else {
-                    android.graphics.Color.parseColor("#F8FAFC")
+                runCatching {
+                    val barColor = if (uiState.starkHudTheme) {
+                        android.graphics.Color.parseColor("#000000")
+                    } else {
+                        android.graphics.Color.parseColor("#F2F2F7")
+                    }
+                    window.statusBarColor = barColor
+                    window.navigationBarColor = barColor
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = !uiState.starkHudTheme
+                    controller.isAppearanceLightNavigationBars = !uiState.starkHudTheme
                 }
-                window.statusBarColor = barColor
-                window.navigationBarColor = barColor
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.isAppearanceLightStatusBars = !uiState.starkHudTheme
-                controller.isAppearanceLightNavigationBars = !uiState.starkHudTheme
             }
 
             JarvisLiteTheme(starkHud = uiState.starkHudTheme) {
@@ -106,6 +110,10 @@ class MainActivity : ComponentActivity() {
                     when (pendingIntentRoute) {
                         ROUTE_CHAT -> {
                             currentRoute = AppRoute.CHAT
+                            pendingIntentRoute = null
+                        }
+                        ROUTE_NOTES -> {
+                            currentRoute = AppRoute.NOTES
                             pendingIntentRoute = null
                         }
                         ROUTE_REMINDERS -> {
@@ -131,7 +139,7 @@ class MainActivity : ComponentActivity() {
                     BiometricAuthHelper.authenticate(
                         activity = this@MainActivity,
                         title = "Unlock J.A.R.V.I.S.",
-                        subtitle = "Touch fingerprint sensor to open JarvisLite",
+                        subtitle = "Touch fingerprint sensor to open Jarvis",
                         onSuccess = { assistantViewModel.unlockWithBiometric() },
                         onFallbackToPasscode = { /* Keep passcode keypad visible */ },
                         onError = { err -> assistantViewModel.logUiMessage(LogLevel.INFO, "Biometric: $err") }
@@ -212,7 +220,7 @@ class MainActivity : ComponentActivity() {
                         ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         suppressNextAutoLock = true
-                        notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        runCatching { notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
                     } else {
                         startOverlayService(assistantViewModel)
                     }
@@ -225,7 +233,7 @@ class MainActivity : ComponentActivity() {
                         suppressNextAutoLock = true
                         assistantViewModel.logUiMessage(
                             LogLevel.INFO,
-                            "Enable 'JarvisLite Screen Control' in Accessibility Settings first to activate Live Screen Cast."
+                            "Enable 'Jarvis Screen Control' in Accessibility Settings first to activate Live Screen Cast."
                         )
                         openAccessibilitySettings()
                     } else {
@@ -307,7 +315,11 @@ class MainActivity : ComponentActivity() {
                                     pendingAutoStartOverlay = false
                                     startOverlayService(assistantViewModel)
                                 } else if (liveState.isOverlayRunning && !liveState.overlayMicFgsActive && liveState.micPermissionGranted) {
-                                    refreshOverlayServiceFgs()
+                                    window.decorView.postDelayed({
+                                        if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                            refreshOverlayServiceFgs()
+                                        }
+                                    }, 400L)
                                 }
                             }
                             Lifecycle.Event.ON_PAUSE -> {
@@ -341,7 +353,7 @@ class MainActivity : ComponentActivity() {
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onRequestMicPermission = {
                                     suppressNextAutoLock = true
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                                 },
                                 onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                                 onToggleOverlay = requestOverlayToggle,
@@ -416,7 +428,7 @@ class MainActivity : ComponentActivity() {
                                 onSetSpeechPauseMode = { assistantViewModel.setSpeechPauseMode(it) },
                                 onRequestMicPermission = {
                                     suppressNextAutoLock = true
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                                 },
                                 onSetPatternLearningEnabled = { assistantViewModel.setPatternLearningEnabled(it) },
                                 onSetTurboSpeedMode = { assistantViewModel.setTurboSpeedMode(it) },
@@ -479,6 +491,22 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppRoute.NOTES -> {
+                            NotesScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onSaveNote = { assistantViewModel.addOrUpdateAppleNote(it) },
+                                onDeleteNote = { assistantViewModel.deleteAppleNote(it) },
+                                onTogglePin = { assistantViewModel.togglePinAppleNote(it) },
+                                onSpeakText = { assistantViewModel.speakTextNow(it) },
+                                onStartVoiceDictation = { noteId -> assistantViewModel.startVoiceDictationForNote(noteId) },
+                                onAskAboutNote = { prompt ->
+                                    currentRoute = AppRoute.CHAT
+                                    assistantViewModel.sendChatMessage(prompt, forceTask = false)
+                                }
+                            )
+                        }
+
                         AppRoute.REMINDERS -> {
                             RemindersScreen(
                                 uiState = uiState,
@@ -496,7 +524,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenNotificationSettings = {
                                     suppressNextAutoLock = true
                                     openAppSettings()
-                                }
+                                },
+                                onStartVoiceListening = { assistantViewModel.toggleVoiceListening() }
                             )
                         }
 
@@ -507,14 +536,21 @@ class MainActivity : ComponentActivity() {
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onRequestCameraPermission = {
                                     suppressNextAutoLock = true
-                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    runCatching { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }
                                 },
                                 onAnalyzeImage = { bytes, question, mode, useSearch ->
                                     assistantViewModel.analyzeCameraImage(bytes, question, mode, useSearch)
                                 },
                                 onClearAnalysis = { assistantViewModel.clearVisualAnalysis() },
                                 onSpeakText = { assistantViewModel.speakTextNow(it) },
-                                onOpenChat = { currentRoute = AppRoute.CHAT }
+                                onOpenChat = { currentRoute = AppRoute.CHAT },
+                                onSaveToNotes = { title, body ->
+                                    assistantViewModel.saveTextAsAppleNote(
+                                        title = title,
+                                        body = body,
+                                        folder = com.jarvislite.app.model.NoteFolder.SCANS
+                                    )
+                                }
                             )
                         }
 
@@ -523,6 +559,7 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onOpenGuide = { currentRoute = AppRoute.GUIDE },
+                                onOpenNotes = { currentRoute = AppRoute.NOTES },
                                 onOpenInstructions = {
                                     instructionsInitialTab = 0
                                     currentRoute = AppRoute.INSTRUCTIONS
@@ -536,7 +573,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenOrbCustomizer = { currentRoute = AppRoute.ORB_CUSTOMIZER },
                                 onOpenReminders = { currentRoute = AppRoute.REMINDERS },
                                 onOpenScanner = {
-                                    pendingScannerMode = "document"
+                                    pendingScannerMode = "lidar"
                                     currentRoute = AppRoute.SCANNER
                                 },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
@@ -578,9 +615,10 @@ class MainActivity : ComponentActivity() {
                             HomeScreen(
                                 uiState = uiState,
                                 onOpenChat = { currentRoute = AppRoute.CHAT },
+                                onOpenNotes = { currentRoute = AppRoute.NOTES },
                                 onOpenReminders = { currentRoute = AppRoute.REMINDERS },
                                 onOpenScanner = {
-                                    pendingScannerMode = "document"
+                                    pendingScannerMode = "lidar"
                                     currentRoute = AppRoute.SCANNER
                                 },
                                 onOpenSettings = { currentRoute = AppRoute.SETTINGS },
@@ -609,7 +647,7 @@ class MainActivity : ComponentActivity() {
                                 onMicBadgeClick = {
                                     suppressNextAutoLock = true
                                     if (uiState.micPermissionGranted) openAppSettings()
-                                    else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    else runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                                 },
                                 onOpenAccessibilitySettings = {
                                     suppressNextAutoLock = true
@@ -622,11 +660,11 @@ class MainActivity : ComponentActivity() {
                                 onRequestContactsPermission = {
                                     suppressNextAutoLock = true
                                     if (uiState.contactsPermissionGranted) openAppSettings()
-                                    else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    else runCatching { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) }
                                 },
                                 onRequestMicPermission = {
                                     suppressNextAutoLock = true
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                                 },
                                 onOpenGoogleMicPopup = launchGoogleMicPopup,
                                 onLocaleSelected = { assistantViewModel.onLocaleChange(it) },
@@ -784,6 +822,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_ROUTE = "extra_open_route"
         const val EXTRA_SCANNER_MODE = "extra_scanner_mode"
         const val ROUTE_CHAT = "chat"
+        const val ROUTE_NOTES = "notes"
         const val ROUTE_REMINDERS = "reminders"
         const val ROUTE_SCANNER = "scanner"
         const val ROUTE_LINKED_APPS = "linked_apps"

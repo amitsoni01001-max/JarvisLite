@@ -20,12 +20,14 @@ object ReminderScheduler {
     const val EXTRA_REMINDER_ID = "extra_reminder_id"
 
     fun canScheduleExactAlarms(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
-            am.canScheduleExactAlarms()
-        } else {
-            true
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return@runCatching false
+                am.canScheduleExactAlarms()
+            } else {
+                true
+            }
+        }.getOrDefault(false)
     }
 
     fun ensureReminderNotificationChannel(context: Context) {

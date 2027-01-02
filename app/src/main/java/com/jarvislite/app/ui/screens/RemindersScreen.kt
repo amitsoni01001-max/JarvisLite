@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WarningAmber
+import com.jarvislite.app.ui.theme.AppleColors
+import com.jarvislite.app.ui.theme.rememberApplePalette
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -92,9 +95,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val RemBg = Color(0xFF040914)
-private val RemCard = Color(0xFF0B1424)
-private val RemCardBorder = Color.White.copy(alpha = 0.10f)
+private val RemBg = Color(0xFF000000)
+private val RemCard = Color(0xFF1C1C1E)
+private val RemCardBorder = Color(0xFF38383A)
 
 @Composable
 fun RemindersScreen(
@@ -107,8 +110,10 @@ fun RemindersScreen(
     onDeleteReminder: (String) -> Unit,
     onSaveDefaults: (ReminderDefaults) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
-    onOpenNotificationSettings: () -> Unit
+    onOpenNotificationSettings: () -> Unit,
+    onStartVoiceListening: () -> Unit = {}
 ) {
+    val palette = rememberApplePalette()
     val isHindi = uiState.selectedLocale.tag.startsWith("hi", ignoreCase = true)
     var selectedFilter by rememberSaveable { mutableStateOf("all") }
     var editingItem by remember { mutableStateOf<ReminderItem?>(null) }
@@ -168,7 +173,7 @@ fun RemindersScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(RemBg)
+            .background(palette.canvas)
     ) {
         // Apple-style frosted top header
         Row(
@@ -181,7 +186,7 @@ fun RemindersScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
-                    tint = StarkTextPrimary
+                    tint = AppleColors.Blue
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -191,19 +196,19 @@ fun RemindersScreen(
                 ) {
                     Text(
                         text = "Reminders",
-                        fontSize = 20.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
-                        color = StarkTextPrimary
+                        color = palette.labelPrimary
                     )
                     Surface(
-                        color = StarkNeonCyan.copy(alpha = 0.16f),
+                        color = AppleColors.Orange.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
                             text = "$activeCount Active",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = StarkNeonCyan,
+                            color = AppleColors.Orange,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
@@ -211,20 +216,36 @@ fun RemindersScreen(
                 Text(
                     text = "Voice + customizable alerts & repeat schedules",
                     fontSize = 11.5.sp,
-                    color = StarkTextSecondary,
+                    color = palette.labelSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            Surface(
+                color = if (uiState.isListening) AppleColors.Red else AppleColors.Blue.copy(alpha = 0.16f),
+                shape = CircleShape,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clickable { onStartVoiceListening() }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Voice Reminder",
+                        tint = if (uiState.isListening) Color.White else AppleColors.Blue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             IconButton(onClick = { showDefaultsDialog = true }) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
                     contentDescription = "Customize Defaults",
-                    tint = StarkMarkGold
+                    tint = AppleColors.Orange
                 )
             }
             Surface(
-                color = StarkNeonCyan,
+                color = AppleColors.Blue,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.clickable {
                     editingItem = null
@@ -239,16 +260,46 @@ fun RemindersScreen(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Add Reminder",
-                        tint = StarkBgDeep,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "New",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = StarkBgDeep
+                        color = Color.White
                     )
                 }
+            }
+        }
+
+        // Apple-clean Voice Reminder helper hint
+        Surface(
+            color = palette.groupedCard,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(0.6.dp, palette.separator.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .clickable { onStartVoiceListening() }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = if (uiState.isListening) AppleColors.Red else AppleColors.Blue,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (uiState.isListening) "Listening... बोलें: 'dawai reminder lagao' ya 'hatao'" else "Tap mic & say: \"Kal 8 baje dawai ka reminder lagao\" or \"dawai reminder hatao\"",
+                    fontSize = 11.2.sp,
+                    color = palette.labelSecondary,
+                    maxLines = 2
+                )
             }
         }
 

@@ -153,14 +153,19 @@ object TaskPlanFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "$time ka alarm lagao" else "Alarm lagao"
                 }
-                ActionType.SET_REMINDER -> {
-                    if (lower == "list") "Reminders dikhao" else "Reminder set karo"
+                ActionType.SET_REMINDER -> when {
+                    lower == "list" -> "Reminders dikhao"
+                    lower.startsWith("delete:") -> "Reminder hatao"
+                    lower.startsWith("complete:") -> "Reminder complete karo"
+                    else -> "Reminder set karo"
                 }
                 ActionType.SEARCH_WEB -> if (t.isNotBlank()) "Search: ${t.take(26)}" else "Google search karo"
                 ActionType.NAVIGATE_MAPS -> if (t.isNotBlank()) "Maps: ${t.take(24)}" else "Maps kholo"
                 ActionType.QUICK_NOTE -> when {
-                    lower.startsWith("add:") -> "Note save karo"
-                    lower == "read" -> "Notes padho"
+                    lower.startsWith("add:") || lower.startsWith("append:") -> "Note save karo"
+                    lower == "read" || lower.startsWith("query:") -> "Notes padho"
+                    lower == "open" -> "Notes page kholo"
+                    lower.startsWith("delete:") -> "Note hatao"
                     lower == "clear" -> "Notes saaf karo"
                     else -> "Note update karo"
                 }
@@ -178,10 +183,11 @@ object TaskPlanFormatter {
                 ActionType.SCREEN_CAST -> if (lower == "off") "Screen Cast OFF" else "Screen Cast ON"
                 ActionType.TAKE_SCREENSHOT -> "Screenshot lo"
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "Recording save karo" else "Recording shuru karo"
-                ActionType.OPEN_SCANNER -> when (lower) {
-                    "lens" -> "Visual Scan & Search kholo"
-                    "ocr" -> "Text Scanner kholo"
-                    "solve" -> "Smart Solve kholo"
+                ActionType.OPEN_SCANNER -> when {
+                    lower.startsWith("lidar") -> "3D LiDAR Scan karo"
+                    lower.startsWith("lens") -> "Visual Scan & Search kholo"
+                    lower.startsWith("ocr") -> "Text Scanner kholo"
+                    lower.startsWith("solve") -> "Smart Solve kholo"
                     else -> "Document Scanner kholo"
                 }
                 ActionType.SCREEN_ACTION -> formatScreenActionTitle(t, isHindi = true)
@@ -222,14 +228,19 @@ object TaskPlanFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "Set alarm for $time" else "Set alarm"
                 }
-                ActionType.SET_REMINDER -> {
-                    if (lower == "list") "Show reminders" else "Set reminder"
+                ActionType.SET_REMINDER -> when {
+                    lower == "list" -> "Show reminders"
+                    lower.startsWith("delete:") -> "Remove reminder"
+                    lower.startsWith("complete:") -> "Complete reminder"
+                    else -> "Set reminder"
                 }
                 ActionType.SEARCH_WEB -> if (t.isNotBlank()) "Search ${t.take(26)}" else "Search web"
                 ActionType.NAVIGATE_MAPS -> if (t.isNotBlank()) "Navigate to ${t.take(22)}" else "Open Maps"
                 ActionType.QUICK_NOTE -> when {
-                    lower.startsWith("add:") -> "Save quick note"
-                    lower == "read" -> "Read notes"
+                    lower.startsWith("add:") || lower.startsWith("append:") -> "Save note"
+                    lower == "read" || lower.startsWith("query:") -> "Read notes"
+                    lower == "open" -> "Open Apple Notes"
+                    lower.startsWith("delete:") -> "Delete note"
                     lower == "clear" -> "Clear notes"
                     else -> "Update note"
                 }
@@ -247,10 +258,11 @@ object TaskPlanFormatter {
                 ActionType.SCREEN_CAST -> if (lower == "off") "Turn Screen Cast OFF" else "Turn Screen Cast ON"
                 ActionType.TAKE_SCREENSHOT -> "Take screenshot"
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "Stop & save recording" else "Start screen recording"
-                ActionType.OPEN_SCANNER -> when (lower) {
-                    "lens" -> "Open Visual Lens"
-                    "ocr" -> "Open OCR scanner"
-                    "solve" -> "Open Smart Solve"
+                ActionType.OPEN_SCANNER -> when {
+                    lower.startsWith("lidar") -> "Open 3D LiDAR Scanner"
+                    lower.startsWith("lens") -> "Open Visual Lens"
+                    lower.startsWith("ocr") -> "Open OCR scanner"
+                    lower.startsWith("solve") -> "Open Smart Solve"
                     else -> "Open Document Scanner"
                 }
                 ActionType.SCREEN_ACTION -> formatScreenActionTitle(t, isHindi = false)

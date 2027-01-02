@@ -62,6 +62,7 @@ import com.jarvislite.app.ai.CustomInstructionFormatter
 import com.jarvislite.app.ai.JarvisOperatingManual
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.CustomInstructionItem
+import com.jarvislite.app.ui.theme.AppleColors
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkBorderCyan
 import com.jarvislite.app.ui.theme.StarkCrimson
@@ -72,6 +73,7 @@ import com.jarvislite.app.ui.theme.StarkSurface
 import com.jarvislite.app.ui.theme.StarkSurfaceElevated
 import com.jarvislite.app.ui.theme.StarkTextPrimary
 import com.jarvislite.app.ui.theme.StarkTextSecondary
+import com.jarvislite.app.ui.theme.rememberApplePalette
 import kotlinx.coroutines.delay
 
 /**
@@ -514,21 +516,21 @@ fun InstructionsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = StarkMarkGold,
+                            tint = AppleColors.Yellow,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Permanent Built-in Rules (${lockedRules.size + 1})",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = StarkMarkGold
+                            color = AppleColors.Yellow
                         )
                     }
                     lockedRules.forEach { rule ->
                         Surface(
-                            color = Color(0xFF172030),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.65f)),
+                            color = Color(0xFF1C1C1E),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(0.9.dp, AppleColors.Yellow.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -544,7 +546,7 @@ fun InstructionsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Lock,
                                         contentDescription = "Locked",
-                                        tint = StarkMarkGold,
+                                        tint = AppleColors.Yellow,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
@@ -552,7 +554,7 @@ fun InstructionsScreen(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = StarkMarkGold
+                                        color = AppleColors.Yellow
                                     )
                                 }
                                 Text(
@@ -567,12 +569,12 @@ fun InstructionsScreen(
 
                     // Permanent Humor / Hansi-Majak Instruction with dedicated ON/OFF Switch
                     Surface(
-                        color = if (uiState.permanentHumorEnabled) Color(0xFF0E2233) else Color(0xFF121824),
-                        shape = RoundedCornerShape(14.dp),
+                        color = if (uiState.permanentHumorEnabled) Color(0xFF28131A) else Color(0xFF1C1C1E),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
-                            1.dp,
-                            if (uiState.permanentHumorEnabled) StarkNeonCyan.copy(alpha = 0.72f)
-                            else Color.White.copy(alpha = 0.16f)
+                            0.9.dp,
+                            if (uiState.permanentHumorEnabled) AppleColors.Pink.copy(alpha = 0.72f)
+                            else Color(0xFF38383A)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -595,7 +597,7 @@ fun InstructionsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = "Permanent Humor Mode",
-                                        tint = if (uiState.permanentHumorEnabled) StarkNeonCyan else StarkTextSecondary,
+                                        tint = if (uiState.permanentHumorEnabled) AppleColors.Pink else StarkTextSecondary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
@@ -603,17 +605,17 @@ fun InstructionsScreen(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (uiState.permanentHumorEnabled) StarkNeonCyan else StarkTextSecondary
+                                        color = if (uiState.permanentHumorEnabled) AppleColors.Pink else StarkTextSecondary
                                     )
                                     Surface(
-                                        color = if (uiState.permanentHumorEnabled) StarkEmerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                        color = if (uiState.permanentHumorEnabled) AppleColors.Green.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
                                         shape = RoundedCornerShape(50)
                                     ) {
                                         Text(
                                             text = if (uiState.permanentHumorEnabled) "ON · Hansi-Majak" else "OFF · Serious",
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (uiState.permanentHumorEnabled) StarkEmerald else StarkTextSecondary,
+                                            color = if (uiState.permanentHumorEnabled) AppleColors.Green else StarkTextSecondary,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }

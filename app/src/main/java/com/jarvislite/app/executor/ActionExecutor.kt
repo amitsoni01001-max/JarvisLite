@@ -57,14 +57,15 @@ class ActionExecutor(
     private val onOpenScanner: (String) -> ExecutionResult = {
         ExecutionResult.Error("Scanner unavailable.")
     },
+    private val onQuickNote: ((String) -> ExecutionResult)? = null,
     private val getLocaleTag: () -> String = { "hi-IN" },
     private val linkedAppsProvider: () -> List<LinkedAppItem> = { emptyList() }
 ) {
 
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-    private val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    private val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -84,7 +85,7 @@ class ActionExecutor(
     init {
         runCatching {
             torchCameraId = findFlashCameraId()
-            cameraManager.registerTorchCallback(torchCallback, mainHandler)
+            cameraManager?.registerTorchCallback(torchCallback, mainHandler)
         }
     }
 
@@ -102,7 +103,7 @@ class ActionExecutor(
             ActionType.TOGGLE_FLASHLIGHT -> toggleFlashlight(action.target)
             ActionType.SEARCH_WEB -> searchWeb(action.target)
             ActionType.NAVIGATE_MAPS -> navigateMaps(action.target)
-            ActionType.QUICK_NOTE -> quickNote(action.target)
+            ActionType.QUICK_NOTE -> onQuickNote?.invoke(action.target) ?: quickNote(action.target)
             ActionType.MAKE_CALL -> makeCall(action.target)
             ActionType.SEND_WHATSAPP -> sendWhatsApp(action.target)
             ActionType.SEND_SMS -> sendSms(action.target)
@@ -117,10 +118,11 @@ class ActionExecutor(
     }
 
     fun turnFlashlightOffIfActive(): Boolean {
+        val cm = cameraManager ?: return false
         val camId = torchCameraId ?: findFlashCameraId() ?: return false
         return if (torchEnabled) {
             runCatching {
-                cameraManager.setTorchMode(camId, false)
+                cm.setTorchMode(camId, false)
                 torchEnabled = false
                 true
             }.getOrDefault(false)
@@ -131,7 +133,7 @@ class ActionExecutor(
 
     fun release() {
         runCatching {
-            cameraManager.unregisterTorchCallback(torchCallback)
+            cameraManager?.unregisterTorchCallback(torchCallback)
         }
     }
 
@@ -379,53 +381,54 @@ class ActionExecutor(
     }
 
     private fun adjustVolume(rawTarget: String): ExecutionResult {
+        val am = audioManager ?: return ExecutionResult.Error("AudioManager unavailable on this device.")
         val target = rawTarget.trim().lowercase()
         val stream = AudioManager.STREAM_MUSIC
-        val maxVolume = audioManager.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val maxVolume = am.getStreamMaxVolume(stream).coerceAtLeast(1)
         val step = (maxVolume / 5).coerceAtLeast(2)
 
         return try {
             when {
                 target in setOf("up", "increase", "louder", "badhao", "badha") -> {
-                    val current = audioManager.getStreamVolume(stream)
+                    val current = am.getStreamVolume(stream)
                     val next = (current + step).coerceAtMost(maxVolume)
-                    audioManager.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
+                    am.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
                 }
                 target in setOf("down", "decrease", "lower", "quieter", "kam", "dheeme") -> {
-                    val current = audioManager.getStreamVolume(stream)
+                    val current = am.getStreamVolume(stream)
                     val next = (current - step).coerceAtLeast(0)
-                    audioManager.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
+                    am.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
                 }
                 target == "mute" || target == "silent" -> {
-                    audioManager.adjustStreamVolume(
+                    am.adjustStreamVolume(
                         stream,
                         AudioManager.ADJUST_MUTE,
                         AudioManager.FLAG_SHOW_UI
                     )
                 }
                 target == "unmute" -> {
-                    audioManager.adjustStreamVolume(
+                    am.adjustStreamVolume(
                         stream,
                         AudioManager.ADJUST_UNMUTE,
                         AudioManager.FLAG_SHOW_UI
                     )
                 }
                 target == "max" || target == "full" -> {
-                    audioManager.setStreamVolume(stream, maxVolume, AudioManager.FLAG_SHOW_UI)
+                    am.setStreamVolume(stream, maxVolume, AudioManager.FLAG_SHOW_UI)
                 }
                 target.startsWith("set:") -> {
                     val pct = target.substringAfter(':').trim().toIntOrNull()
                         ?: return ExecutionResult.Error("Invalid volume percentage in '$rawTarget'.")
                     val clampedPct = pct.coerceIn(0, 100)
                     val desiredIndex = ((clampedPct / 100f) * maxVolume).roundToInt()
-                    audioManager.setStreamVolume(stream, desiredIndex, AudioManager.FLAG_SHOW_UI)
+                    am.setStreamVolume(stream, desiredIndex, AudioManager.FLAG_SHOW_UI)
                 }
                 else -> return ExecutionResult.Error(
                     "Unsupported adjust_volume target '$rawTarget'. Use up, down, mute, unmute, max, or set:<0-100>."
                 )
             }
 
-            val current = audioManager.getStreamVolume(stream)
+            val current = am.getStreamVolume(stream)
             val pct = ((current * 100f) / maxVolume).roundToInt()
             ExecutionResult.Success("Media volume updated ($target) -> $current/$maxVolume ($pct%).")
         } catch (e: SecurityException) {
@@ -436,6 +439,7 @@ class ActionExecutor(
     }
 
     private fun toggleFlashlight(rawTarget: String): ExecutionResult {
+        val cm = cameraManager ?: return ExecutionResult.Error("CameraManager unavailable on this device.")
         val camId = torchCameraId ?: findFlashCameraId()
             ?: return ExecutionResult.Error("No camera with flashlight/torch found on this device.")
         torchCameraId = camId
@@ -450,7 +454,7 @@ class ActionExecutor(
         }
 
         return try {
-            cameraManager.setTorchMode(camId, desired)
+            cm.setTorchMode(camId, desired)
             torchEnabled = desired
             ExecutionResult.Success("Flashlight turned ${if (desired) "ON" else "OFF"}.")
         } catch (e: CameraAccessException) {
@@ -705,9 +709,10 @@ class ActionExecutor(
                 "Unsupported media_control target '$rawTarget'. Use play_pause, play, pause, next, previous, or stop."
             )
         }
+        val am = audioManager ?: return ExecutionResult.Error("AudioManager unavailable on this device.")
         return try {
-            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             ExecutionResult.Success("Media command sent: ${target.ifEmpty { "play_pause" }}.")
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to send media control: ${e.message ?: e.javaClass.simpleName}")
@@ -801,8 +806,10 @@ class ActionExecutor(
 
     private fun deviceStatus(rawTarget: String): ExecutionResult {
         val target = rawTarget.trim().lowercase()
-        val batteryPct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val charging = batteryManager.isCharging
+        val batteryPct = runCatching {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        }.getOrDefault(-1)
+        val charging = batteryManager?.isCharging == true
         val now = Date()
         val timeText = SimpleDateFormat("hh:mm a", Locale.US).format(now)
         val dateText = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.US).format(now)
@@ -895,11 +902,12 @@ class ActionExecutor(
     }
 
     private fun findFlashCameraId(): String? {
+        val cm = cameraManager ?: return null
         return try {
-            val ids = cameraManager.cameraIdList
+            val ids = cm.cameraIdList
             var fallbackId: String? = null
             for (id in ids) {
-                val chars = cameraManager.getCameraCharacteristics(id)
+                val chars = cm.getCameraCharacteristics(id)
                 val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
                 if (!hasFlash) continue
                 val facing = chars.get(CameraCharacteristics.LENS_FACING)

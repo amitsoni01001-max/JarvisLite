@@ -183,27 +183,19 @@ object LocalCommandParser {
     }
 
     private fun parseQuickNote(raw: String, lower: String): AssistantAction? {
-        if (containsAny(lower, "clear notes", "delete notes", "notes clear", "notes delete", "नोट्स क्लियर", "नोट्स डिलीट")) {
-            return buildAction(ActionType.QUICK_NOTE, "clear", "जी सर, सभी नोट्स हटा रही हूँ।")
+        val parsed = com.jarvislite.app.model.NoteVoiceHelper.parseVoiceCommand(raw) ?: return null
+        val target = parsed.toWireTarget()
+        val reply = when (parsed.kind) {
+            com.jarvislite.app.model.NoteVoiceIntentKind.CLEAR_ALL -> "जी सर, सभी नोट्स हटा रही हूँ।"
+            com.jarvislite.app.model.NoteVoiceIntentKind.DELETE_LAST -> "जी सर, आखिरी नोट हटा रही हूँ।"
+            com.jarvislite.app.model.NoteVoiceIntentKind.DELETE_MATCH -> "जी सर, '${parsed.query}' वाला नोट हटा रही हूँ।"
+            com.jarvislite.app.model.NoteVoiceIntentKind.OPEN_PAGE -> "जी सर, Apple Notes खोल रही हूँ।"
+            com.jarvislite.app.model.NoteVoiceIntentKind.READ_ALL,
+            com.jarvislite.app.model.NoteVoiceIntentKind.QUERY -> "जी सर, आपके नोट्स पढ़ रही हूँ।"
+            com.jarvislite.app.model.NoteVoiceIntentKind.APPEND,
+            com.jarvislite.app.model.NoteVoiceIntentKind.ADD -> "जी सर, नोट सेव कर रही हूँ।"
         }
-        if (containsAny(lower, "read notes", "show notes", "my notes", "mere notes", "notes dikhao", "notes sunao", "notes padho", "मेरे नोट्स", "नोट्स दिखाओ")) {
-            return buildAction(ActionType.QUICK_NOTE, "read", "जी सर, आपके नोट्स पढ़ रही हूँ।")
-        }
-        val patterns = listOf(
-            Regex("^(?:save|add|take|write|make)\\s+(?:a\\s+)?note\\s*(?:that|:)?\\s+(.+)$", RegexOption.IGNORE_CASE),
-            Regex("^(?:note\\s+likho|note\\s+karo|note\\s+save\\s+karo|नोट\\s+लिखो|नोट\\s+करो)\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE),
-            Regex("^remember\\s+(?:that\\s+)?(.+)$", RegexOption.IGNORE_CASE)
-        )
-        for (regex in patterns) {
-            val match = regex.find(raw.trim())
-            if (match != null) {
-                val note = match.groupValues[1].trim()
-                if (note.isNotEmpty()) {
-                    return buildAction(ActionType.QUICK_NOTE, "add:$note", "जी सर, नोट सेव कर रही हूँ।")
-                }
-            }
-        }
-        return null
+        return buildAction(ActionType.QUICK_NOTE, target, reply)
     }
 
     private fun parseMediaControl(lower: String): AssistantAction? {
@@ -666,49 +658,66 @@ object LocalCommandParser {
     private fun parseReminder(raw: String, lower: String): AssistantAction? {
         val triggersReminder = containsAny(
             lower,
-            "reminder", "रिमाइंडर", "remind me", "yaad dilana", "yaad dila", "याद दिला"
+            "reminder", "reminders", "रिमाइंडर", "remind me", "yaad dilana", "yaad dila", "याद दिला"
         )
         if (!triggersReminder) return null
         val parsed = ReminderParser.parseVoiceOrTarget(raw) ?: return null
-        if (parsed.isListQuery) {
-            return buildAction(
-                ActionType.SET_REMINDER,
-                "list",
-                "जी सर, आपके रिमाइंडर दिखा रही हूँ।"
-            )
+        val target = parsed.toStructuredTarget()
+        val reply = when (parsed.intentKind) {
+            ReminderIntentKind.LIST -> "जी सर, आपके रिमाइंडर दिखा रही हूँ।"
+            ReminderIntentKind.DELETE_ALL -> "जी सर, सभी रिमाइंडर हटा रही हूँ।"
+            ReminderIntentKind.DELETE_LAST -> "जी सर, आखिरी रिमाइंडर हटा रही हूँ।"
+            ReminderIntentKind.DELETE_QUERY -> "जी सर, '${parsed.matchQuery}' वाला रिमाइंडर हटा रही हूँ।"
+            ReminderIntentKind.COMPLETE_QUERY -> "जी सर, '${parsed.matchQuery}' वाला रिमाइंडर पूरा मार्क कर रही हूँ।"
+            ReminderIntentKind.SET -> "जी सर, ${parsed.title} का रिमाइंडर सेट कर रही हूँ।"
         }
-        return buildAction(
-            ActionType.SET_REMINDER,
-            parsed.toStructuredTarget(),
-            "जी सर, ${parsed.title} का रिमाइंडर सेट कर रही हूँ।"
-        )
+        return buildAction(ActionType.SET_REMINDER, target, reply)
     }
 
     private fun parseScanner(lower: String): AssistantAction? {
-        if (containsAny(lower, "screenshot", "screen shot", "स्क्रीनशॉट", "screen cast", "screencast", "स्क्रीन कास्ट")) {
+        if (containsAny(
+                lower,
+                "screenshot", "screen shot", "स्क्रीनशॉट", "screen cast", "screencast",
+                "स्क्रीन कास्ट", "screen record", "स्क्रीन रिकॉर्ड", "screen par", "screen scan",
+                "स्क्रीन पर", "स्क्रीन स्कैन", "this screen", "is screen"
+            )
+        ) {
             return null
         }
         val triggersScan = containsAny(
             lower,
             "document scan", "doc scan", "scan document", "scan doc", "scanner kholo",
             "open scanner", "apple scanner", "camera scan", "kuch scan", "scan karke search",
-            "scan and search", "ocr scan", "text scan", "photo scan", "visual search",
-            "smart solve", "math scan", "डॉक्यूमेंट स्कैन", "स्कैनर खोलो", "स्कैन करो"
+            "scan karke batao", "scan and search", "ocr scan", "text scan", "photo scan",
+            "visual search", "smart solve", "math scan", "ye scan", "yeh scan", "isko scan",
+            "ise scan", "scan karo", "product scan", "dawai scan", "bill scan", "3d scan",
+            "3d lidar", "lidar scan", "lidar", "डॉक्यूमेंट स्कैन", "स्कैनर खोलो", "स्कैन करो",
+            "इसे स्कैन", "ये स्कैन", "लीडार", "स्कैन करके बताओ"
         )
         if (!triggersScan) return null
         val mode = when {
+            containsAny(lower, "lidar", "3d", "लीडार", "spatial", "depth") -> "lidar"
             containsAny(lower, "solve", "math", "question", "सॉल्व", "गणित") -> "solve"
             containsAny(lower, "ocr", "text", "read text", "टेक्स्ट") -> "ocr"
-            containsAny(lower, "search", "lens", "kya hai", "identify", "सर्च", "लेंस", "kuch scan") -> "lens"
+            containsAny(lower, "document", "doc scan", "bill", "pdf", "डॉक्यूमेंट") -> "document"
+            containsAny(lower, "search", "lens", "kya hai", "identify", "सर्च", "लेंस", "kuch scan", "ye scan", "yeh scan", "isko scan", "ise scan", "scan karke", "product", "dawai", "scan karo") -> "lens"
             else -> "document"
         }
         val reply = when (mode) {
-            "lens" -> "जी सर, विज़ुअल स्कैन और सर्च खोल रही हूँ।"
+            "lidar" -> "जी सर, Apple 3D LiDAR स्कैन शुरू कर रही हूँ।"
+            "lens" -> "जी सर, कैमरा स्कैन और सर्च शुरू कर रही हूँ।"
             "ocr" -> "जी सर, टेक्स्ट स्कैनर खोल रही हूँ।"
             "solve" -> "जी सर, स्मार्ट सॉल्व स्कैनर खोल रही हूँ।"
             else -> "जी सर, डॉक्यूमेंट स्कैनर खोल रही हूँ।"
         }
-        return buildAction(ActionType.OPEN_SCANNER, mode, reply)
+        val isDirectOrbScan = containsAny(
+            lower,
+            "ye scan", "yeh scan", "isko scan", "ise scan", "scan karke batao",
+            "3d scan", "3d lidar", "lidar scan", "lidar",
+            "इसे स्कैन", "ये स्कैन", "लीडार", "स्कैन करके बताओ"
+        )
+        val target = if (isDirectOrbScan) "orb:$mode" else mode
+        return buildAction(ActionType.OPEN_SCANNER, target, reply)
     }
 
     private fun parseSms(raw: String, lower: String): AssistantAction? {

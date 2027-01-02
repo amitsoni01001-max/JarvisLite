@@ -274,15 +274,16 @@ object ShortReplyFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "जी सर, $time का अलार्म लगा दिया है।" else "जी सर, अलार्म सेट कर दिया है।"
                 }
-                ActionType.SET_REMINDER -> if (lower == "list") {
-                    compress(fallbackReply, maxWords = 24, maxChars = 160, maxSentences = 2)
-                } else {
-                    "जी सर, रिमाइंडर सेट कर दिया है। समय पर याद दिला दूँगी।"
+                ActionType.SET_REMINDER -> when {
+                    lower == "list" -> compress(fallbackReply, maxWords = 24, maxChars = 160, maxSentences = 2)
+                    lower.startsWith("delete:") -> compress(fallbackReply, maxWords = 18, maxChars = 130, maxSentences = 1).ifBlank { "जी सर, रिमाइंडर हटा दिया है।" }
+                    lower.startsWith("complete:") -> compress(fallbackReply, maxWords = 18, maxChars = 130, maxSentences = 1).ifBlank { "जी सर, रिमाइंडर पूरा मार्क कर दिया है।" }
+                    else -> "जी सर, रिमाइंडर सेट कर दिया है। समय पर याद दिला दूँगी।"
                 }
                 ActionType.SEARCH_WEB -> "जी सर, गूगल सर्च खोल दिया है।"
                 ActionType.NAVIGATE_MAPS -> "जी सर, मैप्स पर रास्ता शुरू कर दिया है।"
                 ActionType.OPEN_CAMERA -> "जी सर, कैमरा तैयार है।"
-                ActionType.OPEN_SCANNER -> "जी सर, स्कैनर लेंस खोल रही हूँ।"
+                ActionType.OPEN_SCANNER -> if (lower.startsWith("lidar")) "जी सर, 3D LiDAR स्कैन शुरू कर रही हूँ।" else "जी सर, स्कैनर लेंस खोल रही हूँ।"
                 ActionType.OPEN_SETTINGS -> "जी सर, सेटिंग्स खोल दी हैं।"
                 ActionType.SCREEN_CAST -> when (lower) {
                     "off" -> "जी सर, स्क्रीन कास्ट बंद कर दिया है।"
@@ -312,7 +313,7 @@ object ShortReplyFormatter {
                 ActionType.SEND_WHATSAPP -> "जी सर, व्हाट्सएप खोल दिया है।"
                 ActionType.SEND_SMS -> "जी सर, एसएमएस मैसेज तैयार है।"
                 ActionType.QUICK_NOTE,
-                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 20, maxChars = 140, maxSentences = 2)
+                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 28, maxChars = 200, maxSentences = 2)
                 ActionType.NONE -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
             }
         } else {
@@ -348,15 +349,16 @@ object ShortReplyFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "Alarm set for $time, Sir." else "Alarm is set, Sir."
                 }
-                ActionType.SET_REMINDER -> if (lower == "list") {
-                    compress(fallbackReply, maxWords = 24, maxChars = 160, maxSentences = 2)
-                } else {
-                    "Reminder scheduled, Sir. I will notify you on time."
+                ActionType.SET_REMINDER -> when {
+                    lower == "list" -> compress(fallbackReply, maxWords = 24, maxChars = 160, maxSentences = 2)
+                    lower.startsWith("delete:") -> compress(fallbackReply, maxWords = 18, maxChars = 130, maxSentences = 1).ifBlank { "Reminder removed, Sir." }
+                    lower.startsWith("complete:") -> compress(fallbackReply, maxWords = 18, maxChars = 130, maxSentences = 1).ifBlank { "Reminder marked done, Sir." }
+                    else -> "Reminder scheduled, Sir. I will notify you on time."
                 }
                 ActionType.SEARCH_WEB -> "Search results are ready, Sir."
                 ActionType.NAVIGATE_MAPS -> "Navigation engaged, Sir."
                 ActionType.OPEN_CAMERA -> "Camera is ready, Sir."
-                ActionType.OPEN_SCANNER -> "Scanner lens is ready, Sir."
+                ActionType.OPEN_SCANNER -> if (lower.startsWith("lidar")) "3D LiDAR scanner ready, Sir." else "Scanner lens is ready, Sir."
                 ActionType.OPEN_SETTINGS -> "Settings opened, Sir."
                 ActionType.SCREEN_CAST -> if (lower == "off") "Screen cast offline, Sir." else "Screen cast is now online, Sir."
                 ActionType.TAKE_SCREENSHOT -> "Screenshot captured and saved, Sir."
@@ -380,7 +382,7 @@ object ShortReplyFormatter {
                 ActionType.SEND_WHATSAPP -> "WhatsApp is ready, Sir."
                 ActionType.SEND_SMS -> "SMS composer is ready, Sir."
                 ActionType.QUICK_NOTE,
-                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 20, maxChars = 140, maxSentences = 2)
+                ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 28, maxChars = 200, maxSentences = 2)
                 ActionType.NONE -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
             }
         }
@@ -418,7 +420,7 @@ object ShortReplyFormatter {
                 ActionType.TAKE_SCREENSHOT ->
                     if (pick == 0) "बिल्कुल सर, स्क्रीनशॉट सेव कर लिया है — पक्का सबूत तैयार है!" else "हो गया सर, फोटो खींचकर लॉक कर दी है!"
                 ActionType.SET_REMINDER ->
-                    if (targetLower != "list") {
+                    if (targetLower != "list" && !targetLower.startsWith("delete:") && !targetLower.startsWith("complete:")) {
                         if (pick == 0) "जी सर, रिमाइंडर लॉक कर दिया है — आप भूल भी जाएँ, मैं नहीं भूलूँगी!" else "जी सर, रिमाइंडर सेट है — मेरी याददाश्त पर भरोसा रखिए!"
                     } else base
                 ActionType.OPEN_SCANNER ->
@@ -446,7 +448,7 @@ object ShortReplyFormatter {
                 ActionType.TAKE_SCREENSHOT ->
                     if (pick == 0) "Screenshot captured and saved, Sir — evidence secured." else "Snapped and saved, Sir — not a pixel missed."
                 ActionType.SET_REMINDER ->
-                    if (targetLower != "list") {
+                    if (targetLower != "list" && !targetLower.startsWith("delete:") && !targetLower.startsWith("complete:")) {
                         if (pick == 0) "Reminder locked in, Sir — even if you forget, I certainly won't." else "Reminder scheduled, Sir — my memory never naps."
                     } else base
                 ActionType.OPEN_SCANNER ->

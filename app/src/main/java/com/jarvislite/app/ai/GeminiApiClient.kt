@@ -69,6 +69,7 @@ class GeminiApiClient {
         operatingManualBlock: String = "",
         customInstructionsReminder: String = "",
         linkedAppsBlock: String = "",
+        savedNotesBlock: String = "",
         replyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
         isTaskPlanning: Boolean = false
     ): GeminiCallResult = withContext(Dispatchers.IO) {
@@ -108,6 +109,7 @@ class GeminiApiClient {
                 learnedPatternsBlock = learnedPatternsBlock,
                 operatingManualBlock = operatingManualBlock,
                 linkedAppsBlock = linkedAppsBlock,
+                savedNotesBlock = savedNotesBlock,
                 replyMode = replyMode,
                 isTaskPlanning = isTaskPlanning
             )
@@ -127,6 +129,7 @@ class GeminiApiClient {
         operatingManualBlock: String = "",
         customInstructionsReminder: String = "",
         linkedAppsBlock: String = "",
+        savedNotesBlock: String = "",
         replyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
         isTaskPlanning: Boolean = false
     ): GeminiCallResult = withContext(Dispatchers.IO) {
@@ -192,6 +195,7 @@ class GeminiApiClient {
                 learnedPatternsBlock = learnedPatternsBlock,
                 operatingManualBlock = operatingManualBlock,
                 linkedAppsBlock = linkedAppsBlock,
+                savedNotesBlock = savedNotesBlock,
                 replyMode = replyMode,
                 isTaskPlanning = isTaskPlanning
             )
@@ -646,6 +650,7 @@ class GeminiApiClient {
         learnedPatternsBlock: String = "",
         operatingManualBlock: String = "",
         linkedAppsBlock: String = "",
+        savedNotesBlock: String = "",
         replyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
         isTaskPlanning: Boolean = false
     ): JSONObject {
@@ -664,6 +669,10 @@ class GeminiApiClient {
             }
             if (linkedAppsBlock.isNotBlank()) {
                 append(linkedAppsBlock)
+                append("\n\n")
+            }
+            if (savedNotesBlock.isNotBlank()) {
+                append(savedNotesBlock)
                 append("\n\n")
             }
             if (operatingManualBlock.isNotBlank()) {
@@ -903,7 +912,7 @@ Supported actions (23 total) and exact target formats:
 8. toggle_flashlight -> "on", "off", or "toggle"
 9. search_web -> search query text
 10. navigate_maps -> destination place or query
-11. quick_note -> "add:<note text>", "read", or "clear"
+11. quick_note -> "add:<note text>", "append:<title>|<text>", "read", "query:<topic>", "open", "delete:<topic>", "delete:last", or "clear"
 12. make_call -> contact name or phone digits
 13. send_whatsapp -> "recipient|message" or "|message"
 14. open_settings -> "wifi", "bluetooth", "display", "sound", "battery", "location", "apps", "accessibility", "main"
@@ -912,8 +921,8 @@ Supported actions (23 total) and exact target formats:
 17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps or payment websites)
 18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps or payment websites)
 19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "type_into_label:<field>|<text>[|enter]", "read_screen:<question>", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
-20. set_reminder -> "YYYY-MM-DD HH:mm|title|repeat|category", "+15m|title|once|personal", "HH:mm|title|daily|health", or "list"
-21. open_scanner -> "document", "lens", "ocr", or "solve" (opens Apple-style camera document scanner & Visual Search lens)
+20. set_reminder -> "YYYY-MM-DD HH:mm|title|repeat|category", "+15m|title|once|personal", "HH:mm|title|daily|health", "list", "delete:<title/time>", "delete:last", "delete:all", or "complete:<title>"
+21. open_scanner -> "lidar", "document", "lens", "ocr", or "solve" (optional "|question" suffix; directly opens Apple 3D LiDAR / camera scanner over the Orb or full screen — use whenever user says scan something without needing to say camera)
 22. send_sms -> "recipient|message" or "|message" (opens safe pre-filled SMS composer; always requires user confirmation)
 23. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
 

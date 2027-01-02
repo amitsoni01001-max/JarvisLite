@@ -9,26 +9,47 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+enum class ReminderIntentKind {
+    SET,
+    LIST,
+    DELETE_QUERY,
+    DELETE_LAST,
+    DELETE_ALL,
+    COMPLETE_QUERY
+}
+
 data class ParsedReminderRequest(
     val title: String,
     val triggerAtMs: Long,
     val repeatMode: ReminderRepeatMode,
     val category: ReminderCategory,
     val customDaysOfWeek: Set<Int> = emptySet(),
-    val isListQuery: Boolean = false
+    val isListQuery: Boolean = false,
+    val intentKind: ReminderIntentKind = if (isListQuery) ReminderIntentKind.LIST else ReminderIntentKind.SET,
+    val matchQuery: String = ""
 ) {
     fun toStructuredTarget(): String {
-        if (isListQuery) return "list"
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-        val dt = fmt.format(Date(triggerAtMs))
-        val cleanTitle = title.replace("|", " ").trim().ifBlank { "Reminder" }
-        return "$dt|$cleanTitle|${repeatMode.id}|${category.id}"
+        return when (intentKind) {
+            ReminderIntentKind.LIST -> "list"
+            ReminderIntentKind.DELETE_ALL -> "delete:all"
+            ReminderIntentKind.DELETE_LAST -> "delete:last"
+            ReminderIntentKind.DELETE_QUERY -> "delete:${matchQuery.replace("|", " ").trim()}"
+            ReminderIntentKind.COMPLETE_QUERY -> "complete:${matchQuery.replace("|", " ").trim()}"
+            ReminderIntentKind.SET -> {
+                if (isListQuery) return "list"
+                val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                val dt = fmt.format(Date(triggerAtMs))
+                val cleanTitle = title.replace("|", " ").trim().ifBlank { "Reminder" }
+                "$dt|$cleanTitle|${repeatMode.id}|${category.id}"
+            }
+        }
     }
 }
 
 /**
  * Pure-Kotlin natural Hindi, Hinglish, and English reminder parser.
- * Supports list queries, structured pipe format from Gemini, relative offsets, and explicit dates/times.
+ * Supports set, list, delete specific/last/all, complete queries, structured pipe format from Gemini,
+ * relative offsets, and explicit dates/times.
  */
 object ReminderParser {
 
@@ -68,7 +89,122 @@ object ReminderParser {
         if (trimmed.isEmpty()) return null
 
         val normalized = TimerParser.normalizeDevanagariText(trimmed)
-        val lower = normalized.lowercase(Locale.US)
+        val lower = normalized.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
+
+        // 0. Structured delete/complete targets ("delete:all", "delete:last", "delete:<q>", "complete:<q>")
+        if (lower.startsWith("delete:")) {
+            val q = trimmed.substringAfter(':').trim()
+            return when {
+                q.equals("all", ignoreCase = true) -> ParsedReminderRequest(
+                    title = "", triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.DELETE_ALL
+                )
+                q.equals("last", ignoreCase = true) -> ParsedReminderRequest(
+                    title = "", triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.DELETE_LAST
+                )
+                q.isNotEmpty() -> ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.DELETE_QUERY, matchQuery = q
+                )
+                else -> null
+            }
+        }
+        if (lower.startsWith("complete:")) {
+            val q = trimmed.substringAfter(':').trim()
+            return if (q.isNotEmpty()) {
+                ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.COMPLETE_QUERY, matchQuery = q
+                )
+            } else null
+        }
+
+        // 0b. Natural delete-all reminders
+        if (containsAny(
+                lower,
+                "delete all reminder", "clear all reminder", "clear reminder", "remove all reminder",
+                "sab reminder", "saare reminder", "sare reminder", "all reminders delete", "all reminders remove",
+                "सभी रिमाइंडर हटा", "सभी रिमाइंडर डिलीट", "सारे रिमाइंडर हटा", "सारे रिमाइंडर डिलीट"
+            )
+        ) {
+            return ParsedReminderRequest(
+                title = "", triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                category = defaultCategory, intentKind = ReminderIntentKind.DELETE_ALL
+            )
+        }
+
+        // 0c. Natural delete-last reminder
+        if (containsAny(
+                lower,
+                "last reminder delete", "last reminder hata", "last reminder remove", "delete last reminder",
+                "aakhiri reminder", "akhiri reminder", "आखिरी रिमाइंडर", "अंतिम रिमाइंडर"
+            )
+        ) {
+            return ParsedReminderRequest(
+                title = "", triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                category = defaultCategory, intentKind = ReminderIntentKind.DELETE_LAST
+            )
+        }
+
+        // 0d. Natural delete specific reminder ("dawai wala reminder hata do", "delete gym reminder", "7 baje wala reminder cancel karo")
+        val hiDelete = Regex("^(.+?)\\s+(?:wala|wale|ka|ki|ke|वाला|वाले|का|की)?\\s*(?:reminder|reminders|रिमाइंडर)\\s+(?:hata|hatao|hatado|delete|cancel|remove|band|mitao|हटाओ|हटा\\s*दो|डिलीट|कैंसल|बंद).*$", RegexOption.IGNORE_CASE)
+            .find(normalized)
+        if (hiDelete != null) {
+            val q = cleanMatchQuery(hiDelete.groupValues[1])
+            if (q.isNotEmpty()) {
+                return ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.DELETE_QUERY, matchQuery = q
+                )
+            }
+        }
+        val enDelete = Regex("^(?:delete|remove|cancel|clear)\\s+(?:my\\s+)?(?:the\\s+)?(.+?)\\s+(?:reminder|reminders)$", RegexOption.IGNORE_CASE)
+            .find(normalized)
+        if (enDelete != null) {
+            val q = cleanMatchQuery(enDelete.groupValues[1])
+            if (q.isNotEmpty()) {
+                return ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.DELETE_QUERY, matchQuery = q
+                )
+            }
+        }
+        val enDeleteAfter = Regex("^(?:delete|remove|cancel)\\s+(?:my\\s+)?(?:the\\s+)?reminder\\s+(?:for|about|called|named)?\\s*(.+)$", RegexOption.IGNORE_CASE)
+            .find(normalized)
+        if (enDeleteAfter != null) {
+            val q = cleanMatchQuery(enDeleteAfter.groupValues[1])
+            if (q.isNotEmpty()) {
+                return ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.DELETE_QUERY, matchQuery = q
+                )
+            }
+        }
+
+        // 0e. Natural complete/done reminder
+        val hiDone = Regex("^(.+?)\\s+(?:wala|wale|ka|ki|वाला|का)?\\s*(?:reminder|रिमाइंडर)\\s+(?:done|complete|poora|pura|ho\\s+gaya|पूरा|डन).*$", RegexOption.IGNORE_CASE)
+            .find(normalized)
+        if (hiDone != null) {
+            val q = cleanMatchQuery(hiDone.groupValues[1])
+            if (q.isNotEmpty()) {
+                return ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.COMPLETE_QUERY, matchQuery = q
+                )
+            }
+        }
+        val enDone = Regex("^(?:mark|complete|finish)\\s+(?:my\\s+)?(?:the\\s+)?(.+?)\\s+reminder(?:\\s+(?:as\\s+)?done)?$", RegexOption.IGNORE_CASE)
+            .find(normalized)
+        if (enDone != null) {
+            val q = cleanMatchQuery(enDone.groupValues[1])
+            if (q.isNotEmpty()) {
+                return ParsedReminderRequest(
+                    title = q, triggerAtMs = nowMs, repeatMode = ReminderRepeatMode.ONCE,
+                    category = defaultCategory, intentKind = ReminderIntentKind.COMPLETE_QUERY, matchQuery = q
+                )
+            }
+        }
 
         // 1. List / show reminders query
         if (lower == "list" || lower == "show" || lower == "read" ||
@@ -80,7 +216,8 @@ object ReminderParser {
                 triggerAtMs = nowMs,
                 repeatMode = ReminderRepeatMode.ONCE,
                 category = defaultCategory,
-                isListQuery = true
+                isListQuery = true,
+                intentKind = ReminderIntentKind.LIST
             )
         }
 
@@ -355,6 +492,33 @@ object ReminderParser {
             .trim()
 
         return if (text.isBlank()) "Reminder" else text.replaceFirstChar { it.uppercaseChar() }.take(140)
+    }
+
+    private fun cleanMatchQuery(raw: String): String {
+        return raw
+            .replace(Regex("(?i)\\b(?:jarvis|hey\\s+jarvis|hai\\s+jarvis|mera|mere|meri|my|the|ye|yeh|wo|woh|wala|wale|ka|ki|ke|ko|please|plz)\\b"), " ")
+            .replace(Regex("(?:मेरा|मेरे|मेरी|यह|वह|वाला|वाले|का|की|के|को)"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun findMatchingReminder(
+        reminders: List<com.jarvislite.app.model.ReminderItem>,
+        query: String
+    ): com.jarvislite.app.model.ReminderItem? {
+        val q = query.trim().lowercase(Locale.US)
+        if (q.isEmpty() || reminders.isEmpty()) return null
+        val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val fmt24 = SimpleDateFormat("HH:mm", Locale.US)
+        val fmt12 = SimpleDateFormat("h:mm a", Locale.US)
+        val fmtHour = SimpleDateFormat("h", Locale.US)
+        return reminders.sortedWith(compareBy<com.jarvislite.app.model.ReminderItem> { it.completed }.thenBy { !it.enabled }.thenBy { it.triggerAtMs })
+            .firstOrNull { item ->
+                val d = Date(item.triggerAtMs)
+                val hay = "${item.title} ${item.notes} ${item.category.id} ${item.category.label} ${fmt24.format(d)} ${fmt12.format(d)} ${fmtHour.format(d)}"
+                    .lowercase(Locale.US)
+                hay.contains(q) || (tokens.isNotEmpty() && tokens.all { hay.contains(it) })
+            }
     }
 
     private fun containsAny(text: String, vararg words: String): Boolean {

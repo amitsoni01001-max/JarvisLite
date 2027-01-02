@@ -23,61 +23,65 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.KeyStore
 
 /**
  * Manages persisted user settings using EncryptedSharedPreferences backed by Android Keystore.
- * Falls back cleanly to MODE_PRIVATE SharedPreferences only if Keystore initialization fails
- * after clearing a corrupted encrypted store.
+ * Falls back cleanly to MODE_PRIVATE SharedPreferences if Keystore initialization or any
+ * subsequent encrypted read/write fails.
  *
  * No API key is ever hardcoded in source code.
  */
 class SecurePrefsManager(context: Context) {
 
     private val appContext = context.applicationContext
+    @Volatile
     private var prefs: SharedPreferences
     // Non-encrypted private mirror strictly for non-secret user customizations
-    // (custom instructions, linked personal apps, Orb HUD layout) so an OEM
+    // (custom instructions, linked personal apps, Orb HUD layout, reminders, notes) so an OEM
     // Android Keystore reset can NEVER wipe them. Secrets stay encrypted-only.
     private val durablePrefs: SharedPreferences =
         appContext.getSharedPreferences(DURABLE_USER_PREFS_NAME, Context.MODE_PRIVATE)
+    @Volatile
     var isEncrypted: Boolean = true
         private set
+    @Volatile
     var storageModeLabel: String = "EncryptedSharedPreferences (AES-256)"
         private set
 
     init {
         prefs = initPreferences()
         // One-time v5.0 migration: reset confirm-all strict mode so safe apps no longer prompt repeatedly.
-        if (!prefs.getBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, false)) {
-            prefs.edit()
-                .putBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
-                .putBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, true)
-                .apply()
+        if (!safeGetBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, false)) {
+            safePutBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
+            safePutBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, true)
         }
         // One-time v7.0 migration: switch upgrading users to the new Gold-Cyan J.A.R.V.I.S. HUD theme.
-        if (!prefs.getBoolean(KEY_V7_HUD_THEME_MIGRATED, false)) {
-            prefs.edit()
-                .putBoolean(KEY_STARK_HUD_THEME, true)
-                .putBoolean(KEY_V7_HUD_THEME_MIGRATED, true)
-                .apply()
+        if (!safeGetBoolean(KEY_V7_HUD_THEME_MIGRATED, false)) {
+            safePutBoolean(KEY_STARK_HUD_THEME, true)
+            safePutBoolean(KEY_V7_HUD_THEME_MIGRATED, true)
         }
     }
 
     private fun initPreferences(): SharedPreferences {
         try {
             return createEncryptedPrefs()
-        } catch (_: GeneralSecurityException) {
-            clearEncryptedPrefsFile()
-        } catch (_: IOException) {
-            clearEncryptedPrefsFile()
+        } catch (_: Throwable) {
+            clearEncryptedPrefsAndKeystoreAlias()
         }
 
         return try {
             createEncryptedPrefs()
-        } catch (e: Exception) {
-            isEncrypted = false
-            storageModeLabel = "Private SharedPreferences (Keystore fallback: ${e.javaClass.simpleName})"
-            appContext.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (t: Throwable) {
+            switchToFallback(t)
+        }
+    }
+
+    private fun switchToFallback(cause: Throwable): SharedPreferences {
+        isEncrypted = false
+        storageModeLabel = "Private SharedPreferences (Keystore fallback: ${cause.javaClass.simpleName})"
+        return appContext.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE).also {
+            prefs = it
         }
     }
 
@@ -94,120 +98,205 @@ class SecurePrefsManager(context: Context) {
         )
     }
 
-    private fun clearEncryptedPrefsFile() {
+    private fun clearEncryptedPrefsAndKeystoreAlias() {
         runCatching {
             appContext.deleteSharedPreferences(ENCRYPTED_PREFS_NAME)
         }
+        runCatching {
+            val ks = KeyStore.getInstance("AndroidKeyStore")
+            ks.load(null)
+            ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+        }
     }
 
-    fun getApiKey(): String = prefs.getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
+    private fun safeGetString(key: String, defaultValue: String = ""): String {
+        return try {
+            prefs.getString(key, defaultValue).orEmpty()
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.getString(key, defaultValue).orEmpty() }.getOrDefault(defaultValue)
+        }
+    }
+
+    private fun safeGetBoolean(key: String, defaultValue: Boolean): Boolean {
+        return try {
+            prefs.getBoolean(key, defaultValue)
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.getBoolean(key, defaultValue) }.getOrDefault(defaultValue)
+        }
+    }
+
+    private fun safeGetFloat(key: String, defaultValue: Float): Float {
+        return try {
+            prefs.getFloat(key, defaultValue)
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.getFloat(key, defaultValue) }.getOrDefault(defaultValue)
+        }
+    }
+
+    private fun safeContains(key: String): Boolean {
+        return try {
+            prefs.contains(key)
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.contains(key) }.getOrDefault(false)
+        }
+    }
+
+    private fun safePutString(key: String, value: String) {
+        try {
+            prefs.edit().putString(key, value).apply()
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.edit().putString(key, value).apply() }
+        }
+    }
+
+    private fun safePutBoolean(key: String, value: Boolean) {
+        try {
+            prefs.edit().putBoolean(key, value).apply()
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.edit().putBoolean(key, value).apply() }
+        }
+    }
+
+    private fun safePutFloat(key: String, value: Float) {
+        try {
+            prefs.edit().putFloat(key, value).apply()
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.edit().putFloat(key, value).apply() }
+        }
+    }
+
+    private fun safeRemove(key: String) {
+        try {
+            prefs.edit().remove(key).apply()
+        } catch (t: Throwable) {
+            val fb = switchToFallback(t)
+            runCatching { fb.edit().remove(key).apply() }
+        }
+    }
+
+    fun getApiKey(): String = safeGetString(KEY_GEMINI_API_KEY, "").trim()
 
     fun setApiKey(apiKey: String) {
-        prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
+        safePutString(KEY_GEMINI_API_KEY, apiKey.trim())
     }
 
     fun clearApiKey() {
-        prefs.edit().remove(KEY_GEMINI_API_KEY).apply()
+        safeRemove(KEY_GEMINI_API_KEY)
     }
 
     fun getModelName(): String {
-        val saved = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_MODEL).orEmpty().trim()
+        val saved = safeGetString(KEY_GEMINI_MODEL, DEFAULT_MODEL).trim()
         val migrated = migrateRetiredModel(saved)
-        if (!prefs.getBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, false)) {
-            prefs.edit().putBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true).apply()
+        if (!safeGetBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, false)) {
+            safePutBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true)
             if (saved.isEmpty() || saved.equals("gemini-3.5-flash-lite", ignoreCase = true)) {
-                prefs.edit().putString(KEY_GEMINI_MODEL, DEFAULT_MODEL).apply()
+                safePutString(KEY_GEMINI_MODEL, DEFAULT_MODEL)
                 return DEFAULT_MODEL
             }
         }
         if (migrated != saved) {
-            prefs.edit().putString(KEY_GEMINI_MODEL, migrated).apply()
+            safePutString(KEY_GEMINI_MODEL, migrated)
         }
         return migrated
     }
 
     fun setModelName(modelName: String) {
         val cleaned = modelName.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
-        prefs.edit()
-            .putString(KEY_GEMINI_MODEL, cleaned)
-            .putBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true)
-            .apply()
+        safePutString(KEY_GEMINI_MODEL, cleaned)
+        safePutBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true)
     }
 
     fun getSpeechLocale(): String {
-        val saved = prefs.getString(KEY_SPEECH_LOCALE, DEFAULT_SPEECH_LOCALE).orEmpty().trim()
+        val saved = safeGetString(KEY_SPEECH_LOCALE, DEFAULT_SPEECH_LOCALE).trim()
         return saved.ifEmpty { DEFAULT_SPEECH_LOCALE }
     }
 
     fun setSpeechLocale(localeTag: String) {
-        prefs.edit().putString(KEY_SPEECH_LOCALE, localeTag.trim()).apply()
+        safePutString(KEY_SPEECH_LOCALE, localeTag.trim())
     }
 
-    fun isConfirmAllActionsEnabled(): Boolean = prefs.getBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
+    fun isConfirmAllActionsEnabled(): Boolean = safeGetBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
 
     fun setConfirmAllActionsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_CONFIRM_ALL_ACTIONS, enabled).apply()
+        safePutBoolean(KEY_CONFIRM_ALL_ACTIONS, enabled)
     }
 
-    fun isFastLocalModeEnabled(): Boolean = prefs.getBoolean(KEY_FAST_LOCAL_MODE, true)
+    fun isFastLocalModeEnabled(): Boolean = safeGetBoolean(KEY_FAST_LOCAL_MODE, true)
 
     fun setFastLocalModeEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_FAST_LOCAL_MODE, enabled).apply()
+        safePutBoolean(KEY_FAST_LOCAL_MODE, enabled)
     }
 
-    fun isHandsFreeModeEnabled(): Boolean = prefs.getBoolean(KEY_HANDS_FREE_MODE, false)
+    fun isHandsFreeModeEnabled(): Boolean = safeGetBoolean(KEY_HANDS_FREE_MODE, false)
 
     fun setHandsFreeModeEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_HANDS_FREE_MODE, enabled).apply()
+        safePutBoolean(KEY_HANDS_FREE_MODE, enabled)
     }
 
-    fun isMuted(): Boolean = prefs.getBoolean(KEY_TTS_MUTED, false)
+    fun isMuted(): Boolean = safeGetBoolean(KEY_TTS_MUTED, false)
 
     fun setMuted(muted: Boolean) {
-        prefs.edit().putBoolean(KEY_TTS_MUTED, muted).apply()
+        safePutBoolean(KEY_TTS_MUTED, muted)
     }
 
     fun getPreferredTtsVoice(isHindi: Boolean): String {
         val key = if (isHindi) KEY_TTS_VOICE_HI else KEY_TTS_VOICE_EN
-        return prefs.getString(key, "").orEmpty().trim()
+        return safeGetString(key, "").trim()
     }
 
     fun setPreferredTtsVoice(isHindi: Boolean, voiceName: String) {
         val key = if (isHindi) KEY_TTS_VOICE_HI else KEY_TTS_VOICE_EN
-        prefs.edit().putString(key, voiceName.trim()).apply()
+        safePutString(key, voiceName.trim())
     }
 
     fun getVoiceCaptureMode(): String {
-        val saved = prefs.getString(KEY_VOICE_CAPTURE_MODE, DEFAULT_VOICE_MODE).orEmpty().trim()
+        val saved = safeGetString(KEY_VOICE_CAPTURE_MODE, DEFAULT_VOICE_MODE).trim()
         return saved.ifEmpty { DEFAULT_VOICE_MODE }
     }
 
     fun setVoiceCaptureMode(modeId: String) {
-        prefs.edit().putString(KEY_VOICE_CAPTURE_MODE, modeId.trim()).apply()
+        safePutString(KEY_VOICE_CAPTURE_MODE, modeId.trim())
     }
 
     fun getOverlayYRatio(): Float {
-        return prefs.getFloat(KEY_OVERLAY_Y_RATIO, 0.32f).coerceIn(0.08f, 0.85f)
+        return safeGetFloat(KEY_OVERLAY_Y_RATIO, 0.32f).coerceIn(0.08f, 0.85f)
     }
 
     fun setOverlayYRatio(ratio: Float) {
-        prefs.edit().putFloat(KEY_OVERLAY_Y_RATIO, ratio.coerceIn(0.08f, 0.85f)).apply()
+        safePutFloat(KEY_OVERLAY_Y_RATIO, ratio.coerceIn(0.08f, 0.85f))
     }
 
-    fun isOverlayDockedRight(): Boolean = prefs.getBoolean(KEY_OVERLAY_DOCKED_RIGHT, true)
+    fun isOverlayDockedRight(): Boolean = safeGetBoolean(KEY_OVERLAY_DOCKED_RIGHT, true)
 
     fun setOverlayDockedRight(right: Boolean) {
-        prefs.edit().putBoolean(KEY_OVERLAY_DOCKED_RIGHT, right).apply()
+        safePutBoolean(KEY_OVERLAY_DOCKED_RIGHT, right)
     }
 
-    fun isStarkHudThemeEnabled(): Boolean = prefs.getBoolean(KEY_STARK_HUD_THEME, true)
+    fun isStarkHudThemeEnabled(): Boolean = safeGetBoolean(KEY_STARK_HUD_THEME, true)
 
     fun setStarkHudThemeEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_STARK_HUD_THEME, enabled).apply()
+        safePutBoolean(KEY_STARK_HUD_THEME, enabled)
     }
 
     fun getSavedNotes(): List<String> {
-        val raw = prefs.getString(KEY_SAVED_NOTES, "").orEmpty()
+        val apple = getAppleNotes()
+        if (apple.isNotEmpty()) {
+            return apple.map { n ->
+                if (n.title.isNotBlank() && n.body.isNotBlank() && !n.body.startsWith(n.title)) {
+                    "${n.title}: ${n.body}"
+                } else {
+                    n.body.ifBlank { n.title }
+                }
+            }
+        }
+        val raw = safeGetString(KEY_SAVED_NOTES, "")
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val array = JSONArray(raw)
@@ -223,59 +312,162 @@ class SecurePrefsManager(context: Context) {
     fun addNote(note: String): List<String> {
         val clean = note.trim()
         if (clean.isEmpty()) return getSavedNotes()
-        val updated = (getSavedNotes() + clean).takeLast(MAX_SAVED_NOTES)
+        val now = System.currentTimeMillis()
+        val firstLine = clean.lineSequence().firstOrNull()?.trim().orEmpty().take(48)
+        val item = com.jarvislite.app.model.AppleNoteItem(
+            id = "note_${now}_${(100..999).random()}",
+            title = if (firstLine.isNotBlank()) firstLine else "Voice Note",
+            body = clean,
+            folder = com.jarvislite.app.model.NoteFolder.VOICE,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        val existing = getAppleNotes()
+        saveAppleNotes(listOf(item) + existing)
+        val updated = (readLegacyNotesOnly() + clean).takeLast(MAX_SAVED_NOTES)
         val jsonArray = JSONArray()
         updated.forEach { jsonArray.put(it) }
-        prefs.edit().putString(KEY_SAVED_NOTES, jsonArray.toString()).apply()
-        return updated
+        safePutString(KEY_SAVED_NOTES, jsonArray.toString())
+        return getSavedNotes()
+    }
+
+    private fun readLegacyNotesOnly(): List<String> {
+        val raw = safeGetString(KEY_SAVED_NOTES, "")
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun clearNotes() {
-        prefs.edit().remove(KEY_SAVED_NOTES).apply()
+        safeRemove(KEY_SAVED_NOTES)
+        writeDurableString(KEY_APPLE_NOTES_JSON, "[]")
     }
 
-    fun isScreenCastEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_CAST_ENABLED, false)
+    @Synchronized
+    fun getAppleNotes(): List<com.jarvislite.app.model.AppleNoteItem> {
+        val raw = readDurableString(KEY_APPLE_NOTES_JSON)
+        if (raw.isBlank()) {
+            // Auto-migrate legacy quick notes into Apple Notes format once.
+            val legacy = readLegacyNotesOnly()
+            if (legacy.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val migrated = legacy.mapIndexed { idx, text ->
+                    com.jarvislite.app.model.AppleNoteItem(
+                        id = "legacy_${idx}_$now",
+                        title = text.lineSequence().firstOrNull()?.trim().orEmpty().take(48).ifBlank { "Voice Note" },
+                        body = text,
+                        folder = com.jarvislite.app.model.NoteFolder.VOICE,
+                        createdAtMs = now - (legacy.size - idx) * 1000L,
+                        updatedAtMs = now - (legacy.size - idx) * 1000L
+                    )
+                }.reversed()
+                saveAppleNotes(migrated)
+                return migrated
+            }
+            return emptyList()
+        }
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    add(
+                        com.jarvislite.app.model.AppleNoteItem(
+                            id = id,
+                            title = obj.optString("title"),
+                            body = obj.optString("body"),
+                            folder = com.jarvislite.app.model.NoteFolder.fromId(obj.optString("folder")),
+                            pinned = obj.optBoolean("pinned", false),
+                            createdAtMs = obj.optLong("createdAtMs", 0L),
+                            updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                        ).sanitized()
+                    )
+                }
+            }.sortedWith(
+                compareByDescending<com.jarvislite.app.model.AppleNoteItem> { it.pinned }
+                    .thenByDescending { it.updatedAtMs }
+            ).take(com.jarvislite.app.model.NoteVoiceHelper.MAX_NOTES)
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveAppleNotes(notes: List<com.jarvislite.app.model.AppleNoteItem>): List<com.jarvislite.app.model.AppleNoteItem> {
+        val clean = notes
+            .map { it.sanitized() }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<com.jarvislite.app.model.AppleNoteItem> { it.pinned }
+                    .thenByDescending { it.updatedAtMs }
+            )
+            .take(com.jarvislite.app.model.NoteVoiceHelper.MAX_NOTES)
+        val arr = JSONArray()
+        clean.forEach { n ->
+            arr.put(
+                JSONObject()
+                    .put("id", n.id)
+                    .put("title", n.title)
+                    .put("body", n.body)
+                    .put("folder", n.folder.id)
+                    .put("pinned", n.pinned)
+                    .put("createdAtMs", n.createdAtMs)
+                    .put("updatedAtMs", n.updatedAtMs)
+            )
+        }
+        writeDurableString(KEY_APPLE_NOTES_JSON, arr.toString())
+        return clean
+    }
+
+    fun isScreenCastEnabled(): Boolean = safeGetBoolean(KEY_SCREEN_CAST_ENABLED, false)
 
     fun setScreenCastEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SCREEN_CAST_ENABLED, enabled).apply()
+        safePutBoolean(KEY_SCREEN_CAST_ENABLED, enabled)
     }
 
     @Synchronized
     private fun readDurableString(key: String): String {
-        val primary = runCatching { prefs.getString(key, "").orEmpty() }.getOrDefault("")
+        val primary = safeGetString(key, "")
         if (primary.isNotBlank()) {
             if (durablePrefs.getString(key, "").isNullOrBlank()) {
-                durablePrefs.edit().putString(key, primary).commit()
+                runCatching { durablePrefs.edit().putString(key, primary).apply() }
             }
             return primary
         }
-        val backup = durablePrefs.getString(key, "").orEmpty()
+        val backup = runCatching { durablePrefs.getString(key, "").orEmpty() }.getOrDefault("")
         if (backup.isNotBlank()) {
-            // Auto-heal encrypted store after an OEM Keystore reset.
-            runCatching { prefs.edit().putString(key, backup).commit() }
+            // Auto-heal encrypted store asynchronously after an OEM Keystore reset.
+            safePutString(key, backup)
         }
         return backup
     }
 
     @Synchronized
     private fun writeDurableString(key: String, value: String) {
-        runCatching { prefs.edit().putString(key, value).commit() }
-        durablePrefs.edit().putString(key, value).commit()
+        safePutString(key, value)
+        runCatching { durablePrefs.edit().putString(key, value).apply() }
     }
 
     @Synchronized
     private fun readDurableBoolean(key: String, defaultValue: Boolean): Boolean {
         return when {
-            prefs.contains(key) -> {
-                val primary = prefs.getBoolean(key, defaultValue)
+            safeContains(key) -> {
+                val primary = safeGetBoolean(key, defaultValue)
                 if (!durablePrefs.contains(key)) {
-                    durablePrefs.edit().putBoolean(key, primary).commit()
+                    runCatching { durablePrefs.edit().putBoolean(key, primary).apply() }
                 }
                 primary
             }
-            durablePrefs.contains(key) -> {
-                val backup = durablePrefs.getBoolean(key, defaultValue)
-                runCatching { prefs.edit().putBoolean(key, backup).commit() }
+            runCatching { durablePrefs.contains(key) }.getOrDefault(false) -> {
+                val backup = runCatching { durablePrefs.getBoolean(key, defaultValue) }.getOrDefault(defaultValue)
+                safePutBoolean(key, backup)
                 backup
             }
             else -> defaultValue
@@ -284,8 +476,8 @@ class SecurePrefsManager(context: Context) {
 
     @Synchronized
     private fun writeDurableBoolean(key: String, value: Boolean) {
-        runCatching { prefs.edit().putBoolean(key, value).commit() }
-        durablePrefs.edit().putBoolean(key, value).commit()
+        safePutBoolean(key, value)
+        runCatching { durablePrefs.edit().putBoolean(key, value).apply() }
     }
 
     fun isCustomInstructionsEnabled(): Boolean =
@@ -530,23 +722,23 @@ class SecurePrefsManager(context: Context) {
     fun resetOrbHudConfig(): OrbHudConfig = saveOrbHudConfig(OrbHudConfig())
 
     // --- v9.0 Voice Lock & Approved Speakers ---
-    fun isVoiceLockEnabled(): Boolean = prefs.getBoolean(KEY_VOICE_LOCK_ENABLED, false)
+    fun isVoiceLockEnabled(): Boolean = safeGetBoolean(KEY_VOICE_LOCK_ENABLED, false)
 
     fun setVoiceLockEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_VOICE_LOCK_ENABLED, enabled).apply()
+        safePutBoolean(KEY_VOICE_LOCK_ENABLED, enabled)
     }
 
     fun getVoiceLockSensitivity(): String {
-        val raw = prefs.getString(KEY_VOICE_LOCK_SENSITIVITY, "balanced").orEmpty().trim()
+        val raw = safeGetString(KEY_VOICE_LOCK_SENSITIVITY, "balanced").trim()
         return raw.ifEmpty { "balanced" }
     }
 
     fun setVoiceLockSensitivity(id: String) {
-        prefs.edit().putString(KEY_VOICE_LOCK_SENSITIVITY, id.trim()).apply()
+        safePutString(KEY_VOICE_LOCK_SENSITIVITY, id.trim())
     }
 
     fun getVoiceProfiles(): List<VoiceProfile> {
-        val raw = prefs.getString(KEY_VOICE_PROFILES, "").orEmpty()
+        val raw = safeGetString(KEY_VOICE_PROFILES, "")
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
@@ -596,7 +788,7 @@ class SecurePrefsManager(context: Context) {
                     .put("createdAtMs", profile.createdAtMs)
             )
         }
-        prefs.edit().putString(KEY_VOICE_PROFILES, arr.toString()).apply()
+        safePutString(KEY_VOICE_PROFILES, arr.toString())
     }
 
     fun addVoiceProfile(profile: VoiceProfile): List<VoiceProfile> {
@@ -623,35 +815,35 @@ class SecurePrefsManager(context: Context) {
 
     // --- v9.0 Noise Cancellation & Wake-Word Guard ---
     fun getNoiseCancellationLevel(): String {
-        val raw = prefs.getString(KEY_NOISE_CANCELLATION_LEVEL, DEFAULT_NOISE_CANCELLATION).orEmpty().trim()
+        val raw = safeGetString(KEY_NOISE_CANCELLATION_LEVEL, DEFAULT_NOISE_CANCELLATION).trim()
         return raw.ifEmpty { DEFAULT_NOISE_CANCELLATION }
     }
 
     fun setNoiseCancellationLevel(levelId: String) {
-        prefs.edit().putString(KEY_NOISE_CANCELLATION_LEVEL, levelId.trim()).apply()
+        safePutString(KEY_NOISE_CANCELLATION_LEVEL, levelId.trim())
     }
 
-    fun isWakeWordAutoListenOnly(): Boolean = prefs.getBoolean(KEY_WAKE_WORD_AUTO_ONLY, false)
+    fun isWakeWordAutoListenOnly(): Boolean = safeGetBoolean(KEY_WAKE_WORD_AUTO_ONLY, false)
 
     fun setWakeWordAutoListenOnly(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_WAKE_WORD_AUTO_ONLY, enabled).apply()
+        safePutBoolean(KEY_WAKE_WORD_AUTO_ONLY, enabled)
     }
 
     // --- v9.0 Command Pattern Learning & Turbo Speed ---
-    fun isPatternLearningEnabled(): Boolean = prefs.getBoolean(KEY_PATTERN_LEARNING_ENABLED, true)
+    fun isPatternLearningEnabled(): Boolean = safeGetBoolean(KEY_PATTERN_LEARNING_ENABLED, true)
 
     fun setPatternLearningEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_PATTERN_LEARNING_ENABLED, enabled).apply()
+        safePutBoolean(KEY_PATTERN_LEARNING_ENABLED, enabled)
     }
 
-    fun isTurboSpeedModeEnabled(): Boolean = prefs.getBoolean(KEY_TURBO_SPEED_MODE, true)
+    fun isTurboSpeedModeEnabled(): Boolean = safeGetBoolean(KEY_TURBO_SPEED_MODE, true)
 
     fun setTurboSpeedModeEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_TURBO_SPEED_MODE, enabled).apply()
+        safePutBoolean(KEY_TURBO_SPEED_MODE, enabled)
     }
 
     fun getLearnedPatterns(): List<LearnedCommandPattern> {
-        val raw = prefs.getString(KEY_LEARNED_PATTERNS, "").orEmpty()
+        val raw = safeGetString(KEY_LEARNED_PATTERNS, "")
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
@@ -698,33 +890,33 @@ class SecurePrefsManager(context: Context) {
                     .put("lastUsedMs", p.lastUsedMs)
             )
         }
-        prefs.edit().putString(KEY_LEARNED_PATTERNS, arr.toString()).apply()
+        safePutString(KEY_LEARNED_PATTERNS, arr.toString())
     }
 
     // --- v9.0 App Lock (Fingerprint + Multi-User Passcode) ---
-    fun isAppLockEnabled(): Boolean = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
+    fun isAppLockEnabled(): Boolean = safeGetBoolean(KEY_APP_LOCK_ENABLED, false)
 
     fun setAppLockEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).apply()
+        safePutBoolean(KEY_APP_LOCK_ENABLED, enabled)
     }
 
-    fun isFingerprintUnlockEnabled(): Boolean = prefs.getBoolean(KEY_FINGERPRINT_UNLOCK_ENABLED, true)
+    fun isFingerprintUnlockEnabled(): Boolean = safeGetBoolean(KEY_FINGERPRINT_UNLOCK_ENABLED, true)
 
     fun setFingerprintUnlockEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_FINGERPRINT_UNLOCK_ENABLED, enabled).apply()
+        safePutBoolean(KEY_FINGERPRINT_UNLOCK_ENABLED, enabled)
     }
 
     fun getAppLockTimeout(): String {
-        val raw = prefs.getString(KEY_APP_LOCK_TIMEOUT, "immediate").orEmpty().trim()
+        val raw = safeGetString(KEY_APP_LOCK_TIMEOUT, "immediate").trim()
         return raw.ifEmpty { "immediate" }
     }
 
     fun setAppLockTimeout(timeoutId: String) {
-        prefs.edit().putString(KEY_APP_LOCK_TIMEOUT, timeoutId.trim()).apply()
+        safePutString(KEY_APP_LOCK_TIMEOUT, timeoutId.trim())
     }
 
     fun getAllowedPasscodeUsers(): List<AllowedPasscodeUser> {
-        val raw = prefs.getString(KEY_ALLOWED_PASSCODE_USERS, "").orEmpty()
+        val raw = safeGetString(KEY_ALLOWED_PASSCODE_USERS, "")
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
@@ -764,44 +956,44 @@ class SecurePrefsManager(context: Context) {
                     .put("createdAtMs", user.createdAtMs)
             )
         }
-        prefs.edit().putString(KEY_ALLOWED_PASSCODE_USERS, arr.toString()).apply()
+        safePutString(KEY_ALLOWED_PASSCODE_USERS, arr.toString())
     }
 
     // --- v9.2 Cancel Button Toggle, Long-Speech Pause Patience & Wake-Word Standby ---
-    fun isShowCancelCommandButton(): Boolean = prefs.getBoolean(KEY_SHOW_CANCEL_CMD_BUTTON, true)
+    fun isShowCancelCommandButton(): Boolean = safeGetBoolean(KEY_SHOW_CANCEL_CMD_BUTTON, true)
 
     fun setShowCancelCommandButton(show: Boolean) {
-        prefs.edit().putBoolean(KEY_SHOW_CANCEL_CMD_BUTTON, show).apply()
+        safePutBoolean(KEY_SHOW_CANCEL_CMD_BUTTON, show)
     }
 
     fun getSpeechPauseMode(): String {
-        val raw = prefs.getString(KEY_SPEECH_PAUSE_MODE, DEFAULT_SPEECH_PAUSE_MODE).orEmpty().trim()
+        val raw = safeGetString(KEY_SPEECH_PAUSE_MODE, DEFAULT_SPEECH_PAUSE_MODE).trim()
         return raw.ifEmpty { DEFAULT_SPEECH_PAUSE_MODE }
     }
 
     fun setSpeechPauseMode(modeId: String) {
-        prefs.edit().putString(KEY_SPEECH_PAUSE_MODE, modeId.trim()).apply()
+        safePutString(KEY_SPEECH_PAUSE_MODE, modeId.trim())
     }
 
-    fun isWakeWordAlwaysOn(): Boolean = prefs.getBoolean(KEY_WAKE_WORD_ALWAYS_ON, false)
+    fun isWakeWordAlwaysOn(): Boolean = safeGetBoolean(KEY_WAKE_WORD_ALWAYS_ON, false)
 
     fun setWakeWordAlwaysOn(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_WAKE_WORD_ALWAYS_ON, enabled).apply()
+        safePutBoolean(KEY_WAKE_WORD_ALWAYS_ON, enabled)
     }
 
     // --- v9.3 Actionable Jarvis Operating Manual ---
-    fun isOperatingManualEnabled(): Boolean = prefs.getBoolean(KEY_OPERATING_MANUAL_ENABLED, true)
+    fun isOperatingManualEnabled(): Boolean = safeGetBoolean(KEY_OPERATING_MANUAL_ENABLED, true)
 
     fun setOperatingManualEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_OPERATING_MANUAL_ENABLED, enabled).apply()
+        safePutBoolean(KEY_OPERATING_MANUAL_ENABLED, enabled)
     }
 
     fun getOperatingManualCustomText(): String =
-        prefs.getString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, "").orEmpty().trim()
+        safeGetString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, "").trim()
 
     fun setOperatingManualCustomText(text: String) {
         val clean = JarvisOperatingManual.sanitizeCustomNotes(text)
-        prefs.edit().putString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, clean).apply()
+        safePutString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, clean)
     }
 
     // --- v9.8 Chat Reply Mode & Persistent Long Conversation History (non-secret durable mirror) ---
@@ -1041,6 +1233,7 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_STARK_HUD_THEME = "stark_hud_theme"
         private const val KEY_V7_HUD_THEME_MIGRATED = "v7_hud_theme_migrated"
         private const val KEY_SAVED_NOTES = "stark_saved_notes"
+        private const val KEY_APPLE_NOTES_JSON = "apple_notes_list_json"
         private const val KEY_SCREEN_CAST_ENABLED = "screen_cast_enabled"
         private const val KEY_CUSTOM_INSTRUCTIONS = "custom_instructions_json"
         private const val KEY_CUSTOM_INSTRUCTIONS_ENABLED = "custom_instructions_enabled"

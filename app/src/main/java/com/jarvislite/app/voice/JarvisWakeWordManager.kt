@@ -78,179 +78,176 @@ class JarvisWakeWordManager(
         destroyRecognizer()
         lastPartialWithWake = ""
 
-        val recognizer = createBestRecognizer()
-        if (recognizer == null) {
-            desiredRunning = false
-            isListeningNow = false
-            onStandbyStateChanged(false)
-            onFallbackToDirectAudioStandby("SpeechRecognizer unavailable on device — switching to Direct Audio wake-word mode.")
-            return
-        }
-
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                if (mySessionId != sessionCounter.get() || !desiredRunning) return
-                isListeningNow = true
-                resetSessionWatchdog(mySessionId)
-            }
-
-            override fun onBeginningOfSpeech() {
-                if (mySessionId != sessionCounter.get() || !desiredRunning) return
-                resetSessionWatchdog(mySessionId)
-            }
-
-            override fun onRmsChanged(rmsdB: Float) = Unit
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-            override fun onEndOfSpeech() {
-                if (mySessionId != sessionCounter.get()) return
+        try {
+            val recognizer = createBestRecognizer()
+            if (recognizer == null) {
+                desiredRunning = false
                 isListeningNow = false
+                onStandbyStateChanged(false)
+                onFallbackToDirectAudioStandby("SpeechRecognizer unavailable on device — switching to Direct Audio wake-word mode.")
+                return
             }
 
-            override fun onError(error: Int) {
-                if (mySessionId != sessionCounter.get()) return
-                cancelScheduled()
-                isListeningNow = false
-                val failedOnDevice = currentUsingOnDevice
-                destroyRecognizer()
-                if (!desiredRunning) return
-
-                when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        consecutiveHardErrors = 0
-                        scheduleRestart(QUIET_RESTART_MS)
-                    }
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                        desiredRunning = false
-                        onStandbyStateChanged(false)
-                    }
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                        consecutiveHardErrors++
-                        if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
-                            desiredRunning = false
-                            onStandbyStateChanged(false)
-                            onFallbackToDirectAudioStandby(
-                                "Wake-word SpeechRecognizer busy (error $error) — switched to Direct Audio standby."
-                            )
-                        } else {
-                            scheduleRestart(BUSY_RESTART_MS)
-                        }
-                    }
-                    else -> {
-                        // Instant fallback from on-device pack failures (e.g., error 12/13/5) to cloud service!
-                        if (failedOnDevice && !avoidOnDeviceRecognizer) {
-                            avoidOnDeviceRecognizer = true
-                            consecutiveHardErrors = 0
-                            scheduleRestart(QUIET_RESTART_MS)
-                            return
-                        }
-                        consecutiveHardErrors++
-                        if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
-                            desiredRunning = false
-                            onStandbyStateChanged(false)
-                            onFallbackToDirectAudioStandby(
-                                "Wake-word SpeechRecognizer stopped (error $error) — switched to Direct Audio standby."
-                            )
-                        } else {
-                            scheduleRestart(ERROR_RESTART_MS)
-                        }
-                    }
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (mySessionId != sessionCounter.get() || !desiredRunning) return
+                    isListeningNow = true
+                    resetSessionWatchdog(mySessionId)
                 }
-            }
 
-            override fun onResults(results: Bundle?) {
-                if (mySessionId != sessionCounter.get()) return
-                cancelScheduled()
-                isListeningNow = false
-                destroyRecognizer()
-                if (!desiredRunning) return
-
-                consecutiveHardErrors = 0
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val matched = matches.firstOrNull { VoiceprintEngine.containsWakeWord(it) }
-                if (matched != null) {
-                    val trimmed = matched.trim()
-                    val cmd = VoiceprintEngine.extractCommandAfterWakeWord(trimmed)
-                    desiredRunning = false
-                    onStandbyStateChanged(false)
-                    onWakeWordDetected(trimmed, cmd, false)
-                } else {
-                    scheduleRestart(QUIET_RESTART_MS)
+                override fun onBeginningOfSpeech() {
+                    if (mySessionId != sessionCounter.get() || !desiredRunning) return
+                    resetSessionWatchdog(mySessionId)
                 }
-            }
 
-            override fun onPartialResults(partialResults: Bundle?) {
-                if (mySessionId != sessionCounter.get() || !desiredRunning) return
-                resetSessionWatchdog(mySessionId)
-                val matches = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    .orEmpty()
-                val partial = matches.firstOrNull { VoiceprintEngine.containsWakeWord(it) }?.trim().orEmpty()
-                if (partial.isEmpty()) return
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-                lastPartialWithWake = partial
-                val remaining = VoiceprintEngine.extractCommandAfterWakeWord(partial)
-                if (forceImmediateOnWake) {
+                override fun onEndOfSpeech() {
+                    if (mySessionId != sessionCounter.get()) return
+                    isListeningNow = false
+                }
+
+                override fun onError(error: Int) {
+                    if (mySessionId != sessionCounter.get()) return
                     cancelScheduled()
                     isListeningNow = false
-                    sessionCounter.incrementAndGet()
+                    val failedOnDevice = currentUsingOnDevice
                     destroyRecognizer()
-                    desiredRunning = false
-                    onStandbyStateChanged(false)
-                    onWakeWordDetected(partial, "", true)
-                    return
-                }
+                    if (!desiredRunning) return
 
-                // If user said only "Hey Jarvis", wait 700ms to see if a full multi-step command follows immediately.
-                if (remaining.isEmpty()) {
-                    cancelPartialWake()
-                    val r = Runnable {
-                        if (mySessionId != sessionCounter.get() || !desiredRunning) return@Runnable
-                        val latestRem = VoiceprintEngine.extractCommandAfterWakeWord(lastPartialWithWake)
-                        if (latestRem.isEmpty()) {
-                            cancelScheduled()
-                            isListeningNow = false
-                            sessionCounter.incrementAndGet()
-                            destroyRecognizer()
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                            consecutiveHardErrors = 0
+                            scheduleRestart(QUIET_RESTART_MS)
+                        }
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                             desiredRunning = false
                             onStandbyStateChanged(false)
-                            onWakeWordDetected(lastPartialWithWake, "", true)
+                        }
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                            consecutiveHardErrors++
+                            if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
+                                desiredRunning = false
+                                onStandbyStateChanged(false)
+                                onFallbackToDirectAudioStandby(
+                                    "Wake-word SpeechRecognizer busy (error $error) — switched to Direct Audio standby."
+                                )
+                            } else {
+                                scheduleRestart(BUSY_RESTART_MS)
+                            }
+                        }
+                        else -> {
+                            if (failedOnDevice && !avoidOnDeviceRecognizer) {
+                                avoidOnDeviceRecognizer = true
+                                consecutiveHardErrors = 0
+                                scheduleRestart(QUIET_RESTART_MS)
+                                return
+                            }
+                            consecutiveHardErrors++
+                            if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
+                                desiredRunning = false
+                                onStandbyStateChanged(false)
+                                onFallbackToDirectAudioStandby(
+                                    "Wake-word SpeechRecognizer stopped (error $error) — switched to Direct Audio standby."
+                                )
+                            } else {
+                                scheduleRestart(ERROR_RESTART_MS)
+                            }
                         }
                     }
-                    partialWakeRunnable = r
-                    mainHandler.postDelayed(r, STANDALONE_WAKE_GRACE_MS)
-                } else {
-                    // User is speaking a full command after "Jarvis" — cancel early trigger and await onResults.
-                    cancelPartialWake()
                 }
+
+                override fun onResults(results: Bundle?) {
+                    if (mySessionId != sessionCounter.get()) return
+                    cancelScheduled()
+                    isListeningNow = false
+                    destroyRecognizer()
+                    if (!desiredRunning) return
+
+                    consecutiveHardErrors = 0
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    val matched = matches.firstOrNull { VoiceprintEngine.containsWakeWord(it) }
+                    if (matched != null) {
+                        val trimmed = matched.trim()
+                        val cmd = VoiceprintEngine.extractCommandAfterWakeWord(trimmed)
+                        desiredRunning = false
+                        onStandbyStateChanged(false)
+                        onWakeWordDetected(trimmed, cmd, false)
+                    } else {
+                        scheduleRestart(QUIET_RESTART_MS)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (mySessionId != sessionCounter.get() || !desiredRunning) return
+                    resetSessionWatchdog(mySessionId)
+                    val matches = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        .orEmpty()
+                    val partial = matches.firstOrNull { VoiceprintEngine.containsWakeWord(it) }?.trim().orEmpty()
+                    if (partial.isEmpty()) return
+
+                    lastPartialWithWake = partial
+                    val remaining = VoiceprintEngine.extractCommandAfterWakeWord(partial)
+                    if (forceImmediateOnWake) {
+                        cancelScheduled()
+                        isListeningNow = false
+                        sessionCounter.incrementAndGet()
+                        destroyRecognizer()
+                        desiredRunning = false
+                        onStandbyStateChanged(false)
+                        onWakeWordDetected(partial, "", true)
+                        return
+                    }
+
+                    if (remaining.isEmpty()) {
+                        cancelPartialWake()
+                        val r = Runnable {
+                            if (mySessionId != sessionCounter.get() || !desiredRunning) return@Runnable
+                            val latestRem = VoiceprintEngine.extractCommandAfterWakeWord(lastPartialWithWake)
+                            if (latestRem.isEmpty()) {
+                                cancelScheduled()
+                                isListeningNow = false
+                                sessionCounter.incrementAndGet()
+                                destroyRecognizer()
+                                desiredRunning = false
+                                onStandbyStateChanged(false)
+                                onWakeWordDetected(lastPartialWithWake, "", true)
+                            }
+                        }
+                        partialWakeRunnable = r
+                        mainHandler.postDelayed(r, STANDALONE_WAKE_GRACE_MS)
+                    } else {
+                        cancelPartialWake()
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+
+            speechRecognizer = recognizer
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLocaleTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLocaleTag)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
             }
 
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
+            resetSessionWatchdog(mySessionId)
 
-        speechRecognizer = recognizer
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLocaleTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLocaleTag)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-        }
-
-        resetSessionWatchdog(mySessionId)
-
-        try {
             recognizer.startListening(intent)
             isListeningNow = true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             cancelScheduled()
             isListeningNow = false
             val failedOnDevice = currentUsingOnDevice
@@ -289,7 +286,8 @@ class JarvisWakeWordManager(
         }
 
         currentUsingOnDevice = false
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+        val available = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+        if (!available) {
             return null
         }
         val preferred = selectPreferredRecognitionService()
@@ -318,6 +316,7 @@ class JarvisWakeWordManager(
         if (services.isEmpty()) return null
         val components = services.mapNotNull { info ->
             val si = info.serviceInfo ?: return@mapNotNull null
+            if (si.packageName.isNullOrBlank() || si.name.isNullOrBlank()) return@mapNotNull null
             ComponentName(si.packageName, si.name)
         }
         components.firstOrNull { it.packageName == "com.google.android.tts" }?.let { return it }

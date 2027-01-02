@@ -107,6 +107,7 @@ class JarvisOverlayService : Service() {
     private var liveCastBar: LinearLayout? = null
     private var liveCastLabelTv: TextView? = null
     private var insightCard: LinearLayout? = null
+    private var insightTitleTv: TextView? = null
     private var insightMetaTv: TextView? = null
     private var insightBodyTv: TextView? = null
     private var lastInsightRenderKey: String = ""
@@ -253,17 +254,33 @@ class JarvisOverlayService : Service() {
             try {
                 startForeground(NOTIFICATION_ID, notification, preferredType)
                 micFgsActive = hasMic
-            } catch (_: SecurityException) {
+            } catch (t: Throwable) {
                 micFgsActive = false
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
+                runCatching {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                }.onFailure { fallbackErr ->
+                    engine.logUiMessage(
+                        LogLevel.ERROR,
+                        "Overlay foreground service blocked by OS (${t.javaClass.simpleName}/${fallbackErr.javaClass.simpleName})."
+                    )
+                    stopSelf()
+                }
             }
         } else {
             micFgsActive = hasMic
-            startForeground(NOTIFICATION_ID, notification)
+            runCatching {
+                startForeground(NOTIFICATION_ID, notification)
+            }.onFailure { err ->
+                engine.logUiMessage(
+                    LogLevel.ERROR,
+                    "Overlay foreground start failed: ${err.message ?: err.javaClass.simpleName}"
+                )
+                stopSelf()
+            }
         }
     }
 
@@ -624,6 +641,11 @@ class JarvisOverlayService : Service() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(6) }
 
+        val insightCardParams = LinearLayout.LayoutParams(
+            dp(282),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
+
         val pillParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -637,6 +659,7 @@ class JarvisOverlayService : Service() {
         container.addView(confirmBox, confirmParams)
         container.addView(panel, panelParams)
         container.addView(tCard, taskCardParams)
+        container.addView(sInsightCard, insightCardParams)
         container.addView(pill, pillParams)
         container.addView(orbHolder, orbColParams)
 
@@ -1235,6 +1258,7 @@ class JarvisOverlayService : Service() {
         val utilityIds = listOf(
             OrbHudButtonId.SCAN,
             OrbHudButtonId.REMINDER,
+            OrbHudButtonId.NOTES,
             OrbHudButtonId.TORCH,
             OrbHudButtonId.VOL_UP,
             OrbHudButtonId.VOL_DOWN,
@@ -1248,13 +1272,16 @@ class JarvisOverlayService : Service() {
             OrbHudButtonId.OPEN_APP
         ).filter { config.isBuiltInEnabled(it) }
         val utilityViews = utilityIds.map { id ->
-            makeChamferedBtn(id.defaultLabel, tealFill, tealStroke, "#B5FFF0", 8.8f) {
+            val btnStroke = if (id == OrbHudButtonId.NOTES) Color.parseColor("#FFD60A") else tealStroke
+            val btnText = if (id == OrbHudButtonId.NOTES) "#FFF7CC" else "#B5FFF0"
+            makeChamferedBtn(id.defaultLabel, tealFill, btnStroke, btnText, 8.8f) {
                 when (id) {
                     OrbHudButtonId.SCAN -> {
                         if (hudExpanded) toggleHudExpanded()
                         engine.askAboutLiveScreen("Is screen par kya dikh raha hai? Short me batao.", useGoogleSearch = false, speakSummary = true)
                     }
                     OrbHudButtonId.REMINDER -> openMainAppRoute(MainActivity.ROUTE_REMINDERS)
+                    OrbHudButtonId.NOTES -> openMainAppRoute(MainActivity.ROUTE_NOTES)
                     OrbHudButtonId.TORCH -> engine.runQuickCommand("torch toggle")
                     OrbHudButtonId.VOL_UP -> engine.runQuickCommand("volume up")
                     OrbHudButtonId.VOL_DOWN -> engine.runQuickCommand("volume down")
@@ -1272,15 +1299,27 @@ class JarvisOverlayService : Service() {
         }
         utilityViews.chunked(4).forEach { chunk -> addRow(chunk, topMarginDp = 5) }
 
-        // 4. Capture Row (Scan Lens | Screenshot | Screen Rec)
+        // 4. Capture Row (3D Scan | Screenshot | Screen Rec)
         val captureViews = listOf(
             OrbHudButtonId.SCANNER,
             OrbHudButtonId.SCREENSHOT,
             OrbHudButtonId.SCREEN_REC
         ).filter { config.isBuiltInEnabled(it) }.map { id ->
             when (id) {
-                OrbHudButtonId.SCANNER -> makeChamferedBtn("Scan Lens", Color.argb(btnAlpha, 10, 42, 74), Color.parseColor("#0A84FF"), "#E4F2FF", 9.2f) {
-                    openMainAppRoute(MainActivity.ROUTE_SCANNER)
+                OrbHudButtonId.SCANNER -> makeChamferedBtn("3D Scan", Color.argb(btnAlpha, 8, 44, 62), Color.parseColor("#64D2FF"), "#E4F9FF", 9.2f) {
+                    if (hudExpanded) toggleHudExpanded()
+                    val orbScanIntent = Intent(this@JarvisOverlayService, OrbQuickScanActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(OrbQuickScanActivity.EXTRA_MODE, "lidar")
+                        putExtra(OrbQuickScanActivity.EXTRA_AUTO_CAPTURE, false)
+                    }
+                    runCatching { startActivity(orbScanIntent) }
+                }.also { scanBtn ->
+                    scanBtn.setOnLongClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        openMainAppRoute(MainActivity.ROUTE_SCANNER)
+                        true
+                    }
                 }
                 OrbHudButtonId.SCREENSHOT -> makeChamferedBtn("Screenshot", tealFill, tealStroke, "#ECFFF8", 9.2f) {
                     if (hudExpanded) toggleHudExpanded()
@@ -1878,7 +1917,7 @@ class JarvisOverlayService : Service() {
             weightParams(endMargin = 4)
         )
         footer.addView(
-            makeChamferedBtn("Copy", fill, stroke, "#E4FBFF", 9.0f) {
+            makeChamferedBtn("Copy", fill, stroke, "#E4FBFF", 8.8f) {
                 val txt = engine.state.value.activeScreenInsight?.answer.orEmpty()
                 if (txt.isNotBlank()) {
                     val cm = getSystemService(android.content.ClipboardManager::class.java)
@@ -1889,7 +1928,18 @@ class JarvisOverlayService : Service() {
             weightParams(endMargin = 4)
         )
         footer.addView(
-            makeChamferedBtn("Chat", fill, Color.parseColor("#F3CE7A"), "#FFF3CD", 9.0f) {
+            makeChamferedBtn("Save Note", fill, Color.parseColor("#FFD60A"), "#FFF7CC", 8.8f) {
+                val cur = engine.state.value.activeScreenInsight
+                if (cur != null && cur.answer.isNotBlank()) {
+                    val noteTitle = if (cur.isCameraScan) "3D Scan · ${cur.appLabel}" else "Screen · ${cur.appLabel}"
+                    engine.saveTextAsAppleNote(noteTitle, cur.answer, com.jarvislite.app.model.NoteFolder.SCANS)
+                    showTemporaryStatus("Saved to Apple Notes", isError = false, autoHide = true)
+                }
+            },
+            weightParams(endMargin = 4)
+        )
+        footer.addView(
+            makeChamferedBtn("Chat", fill, Color.parseColor("#F3CE7A"), "#FFF3CD", 8.8f) {
                 openMainAppRoute(MainActivity.ROUTE_CHAT)
             },
             weightParams(endMargin = 0)
@@ -1897,6 +1947,7 @@ class JarvisOverlayService : Service() {
         card.addView(footer)
 
         insightCard = card
+        insightTitleTv = titleTv
         insightMetaTv = metaTv
         insightBodyTv = bodyTv
         return card
@@ -1904,6 +1955,7 @@ class JarvisOverlayService : Service() {
 
     private fun renderScreenInsightCard(state: AssistantUiState) {
         val card = insightCard ?: return
+        val titleTv = insightTitleTv
         val metaTv = insightMetaTv ?: return
         val bodyTv = insightBodyTv ?: return
         val insight = state.activeScreenInsight
@@ -1915,14 +1967,16 @@ class JarvisOverlayService : Service() {
             }
             return
         }
-        val key = if (busy) "BUSY" else "${insight?.id}|${insight?.sources?.size ?: 0}"
+        val key = if (busy) "BUSY" else "${insight?.id}|${insight?.sources?.size ?: 0}|${insight?.isCameraScan}"
         if (key == lastInsightRenderKey) return
         lastInsightRenderKey = key
         card.visibility = View.VISIBLE
         if (busy) {
-            metaTv.text = "Scanning…"
-            bodyTv.text = "Analyzing live screen with Gemini Vision & Search..."
+            titleTv?.text = "✦ Scanning with Gemini..."
+            metaTv.text = "Analyzing…"
+            bodyTv.text = "Analyzing visual scan with Gemini Vision & Search..."
         } else if (insight != null) {
+            titleTv?.text = if (insight.isCameraScan) "📷 Apple 3D LiDAR · Scan" else "✦ Gemini Screen Insight"
             val srcBadge = if (insight.usedWebGrounding && insight.sources.isNotEmpty()) {
                 "🌐 ${insight.sources.size} src · ${insight.appLabel}"
             } else {

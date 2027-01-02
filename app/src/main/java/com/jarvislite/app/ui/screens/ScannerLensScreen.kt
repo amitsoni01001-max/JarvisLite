@@ -132,7 +132,8 @@ fun ScannerLensScreen(
     onAnalyzeImage: (ByteArray, String, ScanMode, Boolean) -> Unit,
     onClearAnalysis: () -> Unit,
     onSpeakText: (String) -> Unit,
-    onOpenChat: () -> Unit
+    onOpenChat: () -> Unit,
+    onSaveToNotes: (title: String, body: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -142,6 +143,7 @@ fun ScannerLensScreen(
     var flashMode by rememberSaveable { mutableStateOf("auto") }
     var useFrontCamera by rememberSaveable { mutableStateOf(false) }
     var useGoogleSearch by rememberSaveable(scanMode) { mutableStateOf(scanMode.defaultUseSearch) }
+    var lidarThermalStyle by rememberSaveable { mutableStateOf(false) }
     var showReviewSheet by rememberSaveable { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf("") }
     var statusBanner by remember { mutableStateOf("") }
@@ -294,9 +296,13 @@ fun ScannerLensScreen(
                 }
             }
 
-            // Authentic Apple VisionKit / iOS Notes Framing Overlay
+            // Authentic Apple VisionKit / iOS Notes Framing & 3D LiDAR Mesh Overlay
             if (uiState.cameraPermissionGranted && cameraError.isBlank()) {
-                AppleScannerOverlay(mode = scanMode, modifier = Modifier.fillMaxSize())
+                if (scanMode == ScanMode.LIDAR_3D) {
+                    AppleLidar3DOverlay(thermalStyle = lidarThermalStyle, modifier = Modifier.fillMaxSize())
+                } else {
+                    AppleScannerOverlay(mode = scanMode, modifier = Modifier.fillMaxSize())
+                }
             }
 
             // Top translucent Apple Pill Bar
@@ -323,7 +329,13 @@ fun ScannerLensScreen(
                 Surface(
                     color = Color(0xAA0A0E18),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f))
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (scanMode == ScanMode.LIDAR_3D) Color(0xFF64D2FF).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier.clickable(enabled = scanMode == ScanMode.LIDAR_3D) {
+                        lidarThermalStyle = !lidarThermalStyle
+                    }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -333,11 +345,19 @@ fun ScannerLensScreen(
                         Icon(
                             imageVector = if (scanMode == ScanMode.DOCUMENT) Icons.Rounded.DocumentScanner else Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = if (scanMode == ScanMode.DOCUMENT) AppleBlue else StarkMarkGold,
+                            tint = when (scanMode) {
+                                ScanMode.DOCUMENT -> AppleBlue
+                                ScanMode.LIDAR_3D -> if (lidarThermalStyle) Color(0xFFFF9F0A) else Color(0xFF64D2FF)
+                                else -> StarkMarkGold
+                            },
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = scanMode.subtitle,
+                            text = if (scanMode == ScanMode.LIDAR_3D) {
+                                if (lidarThermalStyle) "LiDAR 3D · Thermal (tap)" else "LiDAR 3D · Mesh (tap)"
+                            } else {
+                                scanMode.subtitle
+                            },
                             fontSize = 11.sp,
                             color = Color.White,
                             fontWeight = FontWeight.Medium,
@@ -1053,6 +1073,23 @@ fun ScannerLensScreen(
                                             Surface(
                                                 color = Color.White.copy(alpha = 0.08f),
                                                 shape = RoundedCornerShape(50),
+                                                modifier = Modifier.clickable {
+                                                    onSaveToNotes("${scanMode.label} Scan", result.answerText)
+                                                    statusBanner = "✓ Saved to Apple Notes."
+                                                }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(14.dp))
+                                                    Text("Save Note", fontSize = 11.sp, color = StarkTextPrimary)
+                                                }
+                                            }
+                                            Surface(
+                                                color = Color.White.copy(alpha = 0.08f),
+                                                shape = RoundedCornerShape(50),
                                                 modifier = Modifier.clickable { onOpenChat() }
                                             ) {
                                                 Row(
@@ -1074,6 +1111,225 @@ fun ScannerLensScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
             }
+        }
+    }
+}
+
+/**
+ * Apple iPhone Pro-inspired 3D LiDAR wireframe depth mesh, sweeping depth laser plane,
+ * concentric radar pulse, and anchor crosshairs. Public for reuse in OrbQuickScanActivity.
+ */
+@Composable
+fun AppleLidar3DOverlay(
+    thermalStyle: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "apple_lidar_3d")
+    val sweepProgress by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "lidar_sweep"
+    )
+    val radarPulse by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "lidar_radar"
+    )
+    val meshBreath by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "lidar_breath"
+    )
+
+    val meshCyan = Color(0xFF64D2FF)
+    val meshGreen = Color(0xFF30D158)
+    val meshGold = Color(0xFFFFD60A)
+    val thermalIndigo = Color(0xFF5E5CE6)
+    val thermalPink = Color(0xFFFF375F)
+    val thermalOrange = Color(0xFFFF9F0A)
+
+    fun depthColor(zNorm: Float, alpha: Float): Color {
+        val z = zNorm.coerceIn(0f, 1f)
+        return if (!thermalStyle) {
+            when {
+                z < 0.5f -> androidx.compose.ui.graphics.lerp(meshCyan, meshGreen, z * 2f).copy(alpha = alpha)
+                else -> androidx.compose.ui.graphics.lerp(meshGreen, meshGold, (z - 0.5f) * 2f).copy(alpha = alpha)
+            }
+        } else {
+            when {
+                z < 0.35f -> androidx.compose.ui.graphics.lerp(thermalIndigo, thermalPink, z / 0.35f).copy(alpha = alpha)
+                z < 0.7f -> androidx.compose.ui.graphics.lerp(thermalPink, thermalOrange, (z - 0.35f) / 0.35f).copy(alpha = alpha)
+                else -> androidx.compose.ui.graphics.lerp(thermalOrange, meshGold, (z - 0.7f) / 0.3f).copy(alpha = alpha)
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 2f || h <= 2f) return@Canvas
+
+            val cx = w / 2f
+            val cy = h / 2f
+            val cols = 9
+            val rows = 11
+            val sweepY = h * sweepProgress
+
+            // Perspective 3D curved mesh grid points
+            val grid = Array(rows + 1) { r ->
+                val v = r.toFloat() / rows.toFloat()
+                val baseY = h * (0.06f + v * 0.88f)
+                val perspectiveScale = 0.68f + v * 0.44f
+                Array(cols + 1) { c ->
+                    val u = c.toFloat() / cols.toFloat()
+                    val nx = (u - 0.5f) * 2f
+                    val ny = (v - 0.5f) * 2f
+                    val radial = kotlin.math.sqrt(nx * nx + ny * ny)
+                    val zDome = (1f - (radial * 0.65f)).coerceIn(0f, 1f) +
+                        0.12f * kotlin.math.sin((u * 6.28f) + meshBreath * 3.14f) * kotlin.math.cos(v * 4.5f)
+                    val px = cx + (u - 0.5f) * w * 0.92f * perspectiveScale
+                    val py = baseY - (zDome * 16f * (0.5f + 0.5f * meshBreath))
+                    Triple(px, py, zDome.coerceIn(0f, 1f))
+                }
+            }
+
+            // Draw triangulated wireframe depth mesh
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val p00 = grid[r][c]
+                    val p10 = grid[r][c + 1]
+                    val p01 = grid[r + 1][c]
+                    val p11 = grid[r + 1][c + 1]
+
+                    val midY = (p00.second + p11.second) * 0.5f
+                    val distToSweep = kotlin.math.abs(midY - sweepY)
+                    val sweepBoost = (1f - distToSweep / (h * 0.14f)).coerceIn(0f, 1f)
+                    val zAvg = (p00.third + p10.third + p01.third + p11.third) * 0.25f
+                    val lineAlpha = (0.18f + sweepBoost * 0.58f).coerceIn(0.12f, 0.85f)
+                    val lineW = 1.2f + sweepBoost * 1.4f
+                    val col = depthColor(zAvg, lineAlpha)
+
+                    drawLine(col, Offset(p00.first, p00.second), Offset(p10.first, p10.second), strokeWidth = lineW)
+                    drawLine(col, Offset(p00.first, p00.second), Offset(p01.first, p01.second), strokeWidth = lineW)
+                    drawLine(col, Offset(p00.first, p00.second), Offset(p11.first, p11.second), strokeWidth = lineW * 0.85f)
+
+                    if (c == cols - 1) {
+                        drawLine(col, Offset(p10.first, p10.second), Offset(p11.first, p11.second), strokeWidth = lineW)
+                    }
+                    if (r == rows - 1) {
+                        drawLine(col, Offset(p01.first, p01.second), Offset(p11.first, p11.second), strokeWidth = lineW)
+                    }
+                }
+            }
+
+            // Highlight vertex nodes near sweeping laser wave
+            for (r in 0..rows) {
+                for (c in 0..cols) {
+                    val (px, py, pz) = grid[r][c]
+                    val boost = (1f - kotlin.math.abs(py - sweepY) / (h * 0.11f)).coerceIn(0f, 1f)
+                    if (boost > 0.15f || (r % 2 == 0 && c % 2 == 0)) {
+                        val radius = 2.2f + boost * 3.8f
+                        drawCircle(
+                            color = if (boost > 0.55f) Color.White.copy(alpha = boost) else depthColor(pz, 0.45f + boost * 0.5f),
+                            radius = radius,
+                            center = Offset(px, py)
+                        )
+                    }
+                }
+            }
+
+            // Sweeping horizontal depth laser band + line
+            val bandH = h * 0.085f
+            val laserColor = if (thermalStyle) thermalOrange else meshCyan
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, laserColor.copy(alpha = 0.24f), Color.Transparent),
+                    startY = sweepY - bandH,
+                    endY = sweepY + bandH
+                ),
+                topLeft = Offset(0f, sweepY - bandH),
+                size = Size(w, bandH * 2f)
+            )
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, laserColor, Color.White, laserColor, Color.Transparent),
+                    startX = w * 0.04f,
+                    endX = w * 0.96f
+                ),
+                start = Offset(w * 0.04f, sweepY),
+                end = Offset(w * 0.96f, sweepY),
+                strokeWidth = 3f
+            )
+
+            // Concentric radar depth rings from center
+            val maxR = minOf(w, h) * 0.44f
+            for (i in 0..1) {
+                val p = (radarPulse + i * 0.5f) % 1f
+                drawCircle(
+                    color = laserColor.copy(alpha = (1f - p) * 0.55f),
+                    radius = (maxR * p).coerceAtLeast(8f),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.2f)
+                )
+            }
+
+            // Center precision reticle + Apple Measure crosshair
+            val retR = minOf(w, h) * 0.055f
+            drawCircle(Color.White.copy(alpha = 0.85f), radius = retR, center = Offset(cx, cy), style = Stroke(width = 2f))
+            drawCircle(meshGold, radius = 4.5f, center = Offset(cx, cy))
+            drawLine(Color.White.copy(alpha = 0.8f), Offset(cx - retR * 1.4f, cy), Offset(cx - retR * 0.5f, cy), strokeWidth = 2f)
+            drawLine(Color.White.copy(alpha = 0.8f), Offset(cx + retR * 0.5f, cy), Offset(cx + retR * 1.4f, cy), strokeWidth = 2f)
+            drawLine(Color.White.copy(alpha = 0.8f), Offset(cx, cy - retR * 1.4f), Offset(cx, cy - retR * 0.5f), strokeWidth = 2f)
+            drawLine(Color.White.copy(alpha = 0.8f), Offset(cx, cy + retR * 0.5f), Offset(cx, cy + retR * 1.4f), strokeWidth = 2f)
+
+            // 4 corner 3D anchor nodes & L-brackets
+            val padX = w * 0.09f
+            val padY = h * 0.14f
+            val cLen = minOf(w, h) * 0.075f
+            val brkCol = if (thermalStyle) meshGold else meshCyan
+            val corners = listOf(
+                Offset(padX, padY) to Pair(1f, 1f),
+                Offset(w - padX, padY) to Pair(-1f, 1f),
+                Offset(padX, h - padY) to Pair(1f, -1f),
+                Offset(w - padX, h - padY) to Pair(-1f, -1f)
+            )
+            corners.forEach { (pt, dirs) ->
+                drawLine(brkCol, pt, Offset(pt.x + cLen * dirs.first, pt.y), strokeWidth = 4.5f, cap = StrokeCap.Round)
+                drawLine(brkCol, pt, Offset(pt.x, pt.y + cLen * dirs.second), strokeWidth = 4.5f, cap = StrokeCap.Round)
+                drawCircle(Color.White, radius = 4f, center = pt)
+            }
+        }
+
+        // Sleek Apple telemetry badge
+        Surface(
+            color = Color(0x99000000),
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(0.8.dp, if (thermalStyle) thermalOrange.copy(alpha = 0.7f) else meshCyan.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, bottom = 12.dp)
+        ) {
+            Text(
+                text = if (thermalStyle) "LiDAR 3D · THERMAL" else "LiDAR 3D · DEPTH MESH",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = if (thermalStyle) thermalOrange else meshCyan,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
         }
     }
 }

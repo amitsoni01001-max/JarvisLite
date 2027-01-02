@@ -28,7 +28,7 @@ import kotlin.math.abs
  */
 class Camera2PreviewController(private val context: Context) {
 
-    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val cameraManager: CameraManager? = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var backgroundThread: HandlerThread? = null
@@ -176,13 +176,17 @@ class Camera2PreviewController(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun openCamera(viewW: Int, viewH: Int) {
         val handler = backgroundHandler ?: return
+        val camMgr = cameraManager ?: run {
+            mainHandler.post { onErrorCallback?.invoke("Camera service unavailable on this device.") }
+            return
+        }
         val camId = chooseCameraId(currentUseFront)
         if (camId == null) {
             mainHandler.post { onErrorCallback?.invoke("No compatible camera found on this device.") }
             return
         }
         activeCameraId = camId
-        val chars = runCatching { cameraManager.getCameraCharacteristics(camId) }.getOrNull()
+        val chars = runCatching { camMgr.getCameraCharacteristics(camId) }.getOrNull()
         activeCharacteristics = chars
 
         val map = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
@@ -213,7 +217,7 @@ class Camera2PreviewController(private val context: Context) {
         }
 
         runCatching {
-            cameraManager.openCamera(camId, object : CameraDevice.StateCallback() {
+            camMgr.openCamera(camId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (isReleased) {
                         camera.close()
@@ -330,11 +334,12 @@ class Camera2PreviewController(private val context: Context) {
     }
 
     private fun chooseCameraId(wantFront: Boolean): String? {
+        val camMgr = cameraManager ?: return null
         val targetFacing = if (wantFront) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
         return runCatching {
-            val ids = cameraManager.cameraIdList
+            val ids = camMgr.cameraIdList
             ids.firstOrNull { id ->
-                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == targetFacing
+                camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == targetFacing
             } ?: ids.firstOrNull()
         }.getOrNull()
     }

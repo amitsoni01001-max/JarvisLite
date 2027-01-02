@@ -97,6 +97,7 @@
     </queries>
 
     <application
+        android:name=".JarvisApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -152,6 +153,13 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.JarvisLite.Translucent"
             android:windowSoftInputMode="adjustResize|stateVisible" />
+
+        <activity
+            android:name=".overlay.OrbQuickScanActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.JarvisLite.Translucent" />
 
         <service
             android:name=".capture.ScreenRecordService"

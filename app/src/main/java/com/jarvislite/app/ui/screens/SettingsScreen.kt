@@ -77,11 +77,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvislite.app.JarvisApplication
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ApiTestResult
 import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.safety.SensitiveAppBlocklist
+import com.jarvislite.app.ui.theme.AppleColors
+import com.jarvislite.app.ui.theme.AppleSectionHeader
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
 import com.jarvislite.app.ui.theme.KillSwitchCrimsonBg
 import com.jarvislite.app.ui.theme.LocalStarkHudTheme
@@ -92,6 +95,7 @@ import com.jarvislite.app.ui.theme.StatusActiveGreen
 import com.jarvislite.app.ui.theme.StatusActiveGreenBg
 import com.jarvislite.app.ui.theme.StatusWarningAmber
 import com.jarvislite.app.ui.theme.StatusWarningAmberBg
+import com.jarvislite.app.ui.theme.rememberApplePalette
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -99,6 +103,7 @@ fun SettingsScreen(
     uiState: AssistantUiState,
     onNavigateBack: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenNotes: () -> Unit = {},
     onOpenInstructions: () -> Unit,
     onOpenOperatingManual: () -> Unit,
     onToggleOperatingManual: (Boolean) -> Unit,
@@ -129,13 +134,16 @@ fun SettingsScreen(
     onTestJarvisVoice: () -> Unit,
     onCycleFemaleVoice: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val isStark = LocalStarkHudTheme.current
+    val applePalette = rememberApplePalette(isStark)
     val colors = MaterialTheme.colorScheme
-    val okFg = if (isStark) StarkEmerald else StatusActiveGreen
-    val okBg = if (isStark) Color(0xFF062925) else StatusActiveGreenBg
-    val warnFg = if (isStark) StarkMarkGold else StatusWarningAmber
+    val okFg = AppleColors.Green
+    val okBg = if (isStark) Color(0xFF0A2A16) else StatusActiveGreenBg
+    val warnFg = AppleColors.Orange
     val warnBg = if (isStark) Color(0xFF2D1E06) else StatusWarningAmberBg
-    val errFg = if (isStark) StarkCrimson else KillSwitchCrimson
+    val errFg = AppleColors.Red
     val errBg = if (isStark) Color(0xFF3B0D14) else KillSwitchCrimsonBg
 
     var apiKeyInput by rememberSaveable(uiState.savedApiKey) { mutableStateOf(uiState.savedApiKey) }
@@ -144,17 +152,18 @@ fun SettingsScreen(
     var showApiKey by remember { mutableStateOf(false) }
     var savedToastVisible by remember { mutableStateOf(false) }
     var showBlocklist by remember { mutableStateOf(false) }
+    var lastCrashSummary by remember { mutableStateOf(JarvisApplication.getLastCrashSummary(context)) }
 
     val curatedModels = remember { com.jarvislite.app.ai.GeminiModelCatalog.CURATED_MODELS }
     val blockedApps = remember { SensitiveAppBlocklist.displayList() }
 
     Scaffold(
-        containerColor = colors.background,
+        containerColor = applePalette.canvas,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (isStark) Color(0xFF040D1C) else colors.surface,
-                    titleContentColor = colors.onSurface
+                    containerColor = if (isStark) Color(0xFF0A0A0D) else applePalette.groupedCard,
+                    titleContentColor = applePalette.labelPrimary
                 ),
                 navigationIcon = {
                     IconButton(onClick = {
@@ -164,15 +173,15 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = colors.onSurface
+                            tint = AppleColors.Blue
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.9.0",
+                        text = "Settings · v10.0.0",
                         style = MaterialTheme.typography.titleLarge,
-                        color = if (isStark) colors.primary else colors.onSurface
+                        color = applePalette.labelPrimary
                     )
                 },
                 actions = {
@@ -180,11 +189,11 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = colors.primary,
+                            tint = AppleColors.Blue,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Guide", color = colors.primary, fontSize = 12.sp)
+                        Text("Guide", color = AppleColors.Blue, fontSize = 12.sp)
                     }
                 }
             )
@@ -196,8 +205,58 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (lastCrashSummary.isNotBlank()) {
+                Surface(
+                    color = errBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, errFg.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = errFg, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Last Crash Diagnostic",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = errFg
+                            )
+                        }
+                        Text(
+                            text = lastCrashSummary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = applePalette.labelPrimary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(lastCrashSummary))
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, errFg.copy(alpha = 0.5f))
+                            ) {
+                                Text("Copy Log", fontSize = 11.5.sp, color = errFg)
+                            }
+                            TextButton(
+                                onClick = {
+                                    JarvisApplication.clearLastCrashSummary(context)
+                                    lastCrashSummary = ""
+                                }
+                            ) {
+                                Text("Dismiss", fontSize = 11.5.sp, color = applePalette.labelSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            AppleSectionHeader(title = "Intelligence & Manual", palette = applePalette)
             // Jarvis Operating Manual (with inline ON/OFF Switch)
             Surface(
                 color = colors.surface,
@@ -486,56 +545,69 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
+                            onClick = onOpenNotes,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AppleColors.Yellow.copy(alpha = 0.7f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "📝 Notes (${uiState.appleNotes.size})",
+                                fontSize = 11.5.sp,
+                                color = applePalette.notesAccent,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
                             onClick = onOpenReminders,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, AppleColors.Orange.copy(alpha = 0.65f)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
                                 text = "⏰ Reminders (${uiState.reminders.count { it.enabled && !it.completed }})",
                                 fontSize = 11.5.sp,
-                                color = colors.primary,
+                                color = AppleColors.Orange,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenScanner,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AppleColors.Teal.copy(alpha = 0.65f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "📷 3D LiDAR & Scan",
+                                fontSize = 11.5.sp,
+                                color = AppleColors.Teal,
                                 maxLines = 1
                             )
                         }
                         OutlinedButton(
-                            onClick = onOpenScanner,
+                            onClick = onClearSavedNotes,
+                            enabled = uiState.savedNotesCount > 0 || uiState.appleNotes.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, applePalette.separator),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "📷 Scan & Lens",
+                                text = "Clear Notes (${uiState.appleNotes.size})",
                                 fontSize = 11.5.sp,
-                                color = colors.primary,
+                                color = if (uiState.appleNotes.isNotEmpty()) AppleColors.Red else applePalette.labelSecondary,
                                 maxLines = 1
                             )
                         }
                     }
-
-                    OutlinedButton(
-                        onClick = onClearSavedNotes,
-                        enabled = uiState.savedNotesCount > 0,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.outline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NoteAdd,
-                            contentDescription = null,
-                            tint = if (uiState.savedNotesCount > 0) colors.primary else colors.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Clear Saved Voice Notes (${uiState.savedNotesCount})",
-                            fontSize = 12.sp,
-                            color = if (uiState.savedNotesCount > 0) colors.primary else colors.onSurfaceVariant
-                        )
-                    }
                 }
             }
 
+            AppleSectionHeader(title = "Voice, Wake Word & Automation", palette = applePalette)
             // Voice & Background Engine Card
             Surface(
                 color = colors.surface,

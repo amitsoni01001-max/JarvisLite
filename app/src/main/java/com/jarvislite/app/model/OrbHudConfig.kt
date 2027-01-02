@@ -26,6 +26,7 @@ enum class OrbHudButtonId(
     // Quick controls row
     SCAN("scan", "Scan", "Controls"),
     REMINDER("reminder", "Reminder", "Controls"),
+    NOTES("notes", "Notes", "Controls"),
     TORCH("torch", "Torch", "Controls"),
     VOL_UP("vol_up", "Vol +", "Controls"),
     VOL_DOWN("vol_down", "Vol -", "Controls"),
@@ -173,6 +174,7 @@ data class OrbHudConfig(
             OrbHudButtonId.CHAT,
             OrbHudButtonId.SCAN,
             OrbHudButtonId.REMINDER,
+            OrbHudButtonId.NOTES,
             OrbHudButtonId.TORCH,
             OrbHudButtonId.VOL_UP,
             OrbHudButtonId.VOL_DOWN,
