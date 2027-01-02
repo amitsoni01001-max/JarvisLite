@@ -77,7 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvislite.app.core.AssistantUiState
-import com.jarvislite.app.core.JarvisProcessingStage
+import com.jarvislite.app.model.JarvisProcessingStage
 import com.jarvislite.app.model.ChatReplyMode
 import com.jarvislite.app.model.ChatTurn
 import com.jarvislite.app.ui.components.GeminiTaskProgressCard
