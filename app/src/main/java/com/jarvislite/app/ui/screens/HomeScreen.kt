@@ -544,9 +544,9 @@ fun HomeScreen(
                         modifier = Modifier.clickable { onOpenChat() }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Forum,
@@ -556,7 +556,33 @@ fun HomeScreen(
                             )
                             Text(
                                 text = "Chat",
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        color = Color(0xDD091E36),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Color(0xFF0A84FF).copy(alpha = 0.65f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.clickable { onOpenScanner() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DocumentScanner,
+                                contentDescription = "Open Apple Scanner & Lens",
+                                tint = Color(0xFF4CA8FF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Scan",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StarkTextPrimary
                             )
@@ -570,9 +596,9 @@ fun HomeScreen(
                         modifier = Modifier.clickable { taskDialogOpen = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             GeminiSparkleGlyph(
                                 isAnimating = uiState.activeTaskPlan?.isActive == true,
@@ -583,7 +609,7 @@ fun HomeScreen(
                             )
                             Text(
                                 text = "Task",
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StarkTextPrimary
                             )
@@ -597,19 +623,19 @@ fun HomeScreen(
                         modifier = Modifier.clickable { controlCenterOpen = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowUp,
                                 contentDescription = "Open Controls",
                                 tint = StarkNeonCyan,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
                                 text = "Controls",
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StarkTextPrimary
                             )
@@ -688,6 +714,14 @@ fun HomeScreen(
                     controlCenterOpen = false
                     onOpenChat()
                 },
+                onOpenReminders = {
+                    controlCenterOpen = false
+                    onOpenReminders()
+                },
+                onOpenScanner = {
+                    controlCenterOpen = false
+                    onOpenScanner()
+                },
                 onOpenSettings = {
                     controlCenterOpen = false
                     onOpenSettings()
@@ -762,6 +796,8 @@ private fun ControlCenterSheet(
     onCancelCommand: () -> Unit,
     onMinimize: () -> Unit,
     onOpenChat: () -> Unit,
+    onOpenReminders: () -> Unit,
+    onOpenScanner: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,

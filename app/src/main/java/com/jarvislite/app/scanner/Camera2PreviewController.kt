@@ -339,14 +339,14 @@ class Camera2PreviewController(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun chooseBestSize(sizes: Array<Size>, targetMaxDim: Int): Size? {
+    private fun chooseBestSize(sizes: Array<out Size>, targetMaxDim: Int): Size? {
         if (sizes.isEmpty()) return null
         val withinCap = sizes.filter { maxOf(it.width, it.height) <= targetMaxDim }
         val pool = if (withinCap.isNotEmpty()) withinCap else sizes.toList()
         return pool.maxByOrNull { it.width.toLong() * it.height.toLong() }
     }
 
-    private fun chooseBestPreviewSize(sizes: Array<Size>, viewW: Int, viewH: Int): Size? {
+    private fun chooseBestPreviewSize(sizes: Array<out Size>, viewW: Int, viewH: Int): Size? {
         if (sizes.isEmpty()) return null
         val targetRatio = maxOf(viewW, viewH).toFloat() / minOf(viewW, viewH).coerceAtLeast(1).toFloat()
         return sizes
