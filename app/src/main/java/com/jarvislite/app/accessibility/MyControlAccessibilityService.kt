@@ -1269,6 +1269,108 @@ class MyControlAccessibilityService : AccessibilityService() {
             }
         }
 
+        /**
+         * Returns a lightweight fingerprint of the active non-sensitive window so the
+         * Task Engine can confirm a transition actually finished and settled.
+         */
+        fun captureWindowUiSignature(): com.jarvislite.app.model.UiWindowSignature? {
+            val service = instance ?: return null
+            if (emergencyStopped.get()) return null
+            val trackedPkg = _foregroundPackage.value
+            if (SensitiveAppBlocklist.isBlockedPackage(trackedPkg)) return null
+            val root = service.getTargetAppRootNode() ?: return null
+            return try {
+                val rootPkg = root.packageName?.toString().orEmpty()
+                if (rootPkg.isBlank() || rootPkg == service.packageName) return null
+                if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) return null
+                val (screenW, screenH) = service.getFullScreenSize()
+                val elements = service.extractScreenElements(root, screenW, screenH)
+                val sigKey = elements.take(14).joinToString("|") {
+                    "${it.label}:${if (it.editable) 1 else 0}:${if (it.clickable) 1 else 0}"
+                }
+                com.jarvislite.app.model.UiWindowSignature(
+                    packageName = rootPkg,
+                    elementCount = elements.size,
+                    topLabelsHash = sigKey.hashCode(),
+                    hasEditableField = elements.any { it.editable }
+                )
+            } finally {
+                service.recycleSafely(root)
+            }
+        }
+
+        /**
+         * Checks whether the active non-sensitive screen currently displays a viable UI target
+         * matching [parsed], letting the Task Engine wait patiently before firing taps or typing.
+         */
+        fun hasMatchingTargetOnCurrentWindow(parsed: ParsedScreenTarget): Boolean {
+            when (parsed) {
+                ParsedScreenTarget.ScrollDown,
+                ParsedScreenTarget.ScrollUp,
+                ParsedScreenTarget.SwipeLeft,
+                ParsedScreenTarget.SwipeRight,
+                ParsedScreenTarget.GoBack,
+                ParsedScreenTarget.GoHome,
+                ParsedScreenTarget.OpenRecents,
+                ParsedScreenTarget.OpenNotifications,
+                ParsedScreenTarget.OpenQuickSettings -> return true
+                else -> Unit
+            }
+            val service = instance ?: return false
+            if (emergencyStopped.get()) return false
+            val trackedPkg = _foregroundPackage.value
+            if (SensitiveAppBlocklist.isBlockedPackage(trackedPkg)) return false
+            val root = service.getTargetAppRootNode() ?: return false
+            return try {
+                val rootPkg = root.packageName?.toString().orEmpty()
+                if (rootPkg.isBlank() || rootPkg == service.packageName) return false
+                if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) return false
+                val (screenW, screenH) = service.getFullScreenSize()
+                val elements = service.extractScreenElements(root, screenW, screenH)
+                if (elements.isEmpty()) return false
+                when (parsed) {
+                    is ParsedScreenTarget.ClickText -> {
+                        val cands = elements.mapIndexed { idx, el ->
+                            TapCandidate(
+                                index = idx,
+                                text = el.label,
+                                contentDescription = "",
+                                hintText = "",
+                                clickableOrHasClickableAncestor = el.clickable,
+                                visibleAndOnScreen = true,
+                                areaPx = 100
+                            )
+                        }
+                        ScreenTextMatcher.findBestMatch(parsed.query, cands) != null
+                    }
+                    is ParsedScreenTarget.TypeIntoLabel -> {
+                        if (elements.any { it.editable }) return true
+                        val cands = elements.mapIndexed { idx, el ->
+                            TapCandidate(
+                                index = idx,
+                                text = el.label,
+                                contentDescription = "",
+                                hintText = "",
+                                clickableOrHasClickableAncestor = el.clickable,
+                                visibleAndOnScreen = true,
+                                areaPx = 100
+                            )
+                        }
+                        ScreenTextMatcher.findBestMatch(parsed.fieldQuery, cands) != null
+                    }
+                    is ParsedScreenTarget.TypeText -> elements.any { it.editable }
+                    is ParsedScreenTarget.ReadScreen -> elements.count { it.label.isNotBlank() } >= 4
+                    is ParsedScreenTarget.TapId -> elements.any { it.id == parsed.id } || elements.size >= 3
+                    is ParsedScreenTarget.TapXY,
+                    is ParsedScreenTarget.LongPressXY,
+                    is ParsedScreenTarget.TypeInto -> elements.size >= 3
+                    else -> true
+                }
+            } finally {
+                service.recycleSafely(root)
+            }
+        }
+
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 

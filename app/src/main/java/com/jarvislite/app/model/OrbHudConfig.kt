@@ -19,6 +19,7 @@ enum class OrbHudButtonId(
     // Tasks & Linked Apps row (wide)
     VOICE_TASK("voice_task", "✦ Voice Task", "Tasks & Apps", isWide = true),
     TYPE_TASK("type_task", "✦ Type Task", "Tasks & Apps", isWide = true),
+    CHAT("chat", "💬 Chat", "Tasks & Apps", isWide = true),
     LINKED_APPS("linked_apps", "Linked Apps", "Tasks & Apps", isWide = true),
 
     // Quick controls row
@@ -165,6 +166,7 @@ data class OrbHudConfig(
             OrbHudButtonId.KILL,
             OrbHudButtonId.VOICE_TASK,
             OrbHudButtonId.TYPE_TASK,
+            OrbHudButtonId.CHAT,
             OrbHudButtonId.SCAN,
             OrbHudButtonId.TORCH,
             OrbHudButtonId.VOL_UP,

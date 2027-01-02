@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.7.0",
+                        text = "User Guide · v9.8.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,7 +134,16 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "New in v9.7: Translucent Orb HUD (Mr.Amit), Personal Linked Apps, Task Repair & 2 Locked Rules",
+                title = "New in v9.8: Gemini 4 & Helium, Auto-Close Orb Tasks, Patient Screen-Wait & Unified Long Chat",
+                subtitle = if (isHinglish) {
+                    "• Auto-Close Orb Task Card: Task complete ya cancel hone ke 2.2s baad Floating Orb ka task card apne aap band ho jata hai (failed card Retry / Skip ke liye rukta hai).\n• Latest Gemini 4 & Helium Models: Default model ab 'gemini-helium' hai, saath hi 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.8-flash' aur 'gemini-3.5-flash-lite'. Settings → 'Auto-Fetch Models' se Google AI Studio ke live models kabhi bhi laayein!\n• Patient Step-by-Step Task Engine: Ab Jarvis har step se pehle app/screen khulne aur target button/options load hone ka wait karti hai, har screen-change ke baad UI settle hone ka wait karti hai, aur fail hone par 3-pass Live Screen Vision (scroll reveal + already-done check) se recover karti hai.\n• Unified Gemini Long Chat + Tasks: Home par naye 'Chat' button (aur Orb HUD me '💬 Chat') se lambi baat-cheet (detail answers, planning, stories, coding) aur short/multi-step tasks ek hi chat screen me chalayein — Copy, Read aloud (chunked TTS), aur Auto / Short / Long Chat mode switch ke saath!"
+                } else {
+                    "• Auto-Close Floating Orb Task Card: Completed/canceled task cards auto-dismiss after 2.2s (blocked after 3.5s) while failed cards stay visible for Retry / Skip.\n• Latest Gemini 4 & Helium Models: Upgraded default to 'gemini-helium' alongside 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.8-flash', and 'gemini-3.5-flash-lite', with safe thinkingLevel guardrails and a live 'Auto-Fetch Models' button in Settings.\n• Patient Screen-Aware Task Engine: Checks target button/field visibility before acting, verifies UI window signature change + stability after every transition/app launch, and uses 3-pass Adaptive Live-Screen Vision recovery (with scroll reveal & step_already_done detection).\n• Unified Gemini Long Chat + Tasks: Full-screen 'Chat' view (from Home pill or Floating Orb HUD '💬 Chat') supporting unlimited multi-paragraph replies, 60-turn durable history, 20-turn API context, Copy & chunked TTS Read, 60s voice input, Auto/Short/Long modes, and inline step-by-step task cards."
+                }
+            ) {}
+
+            GuideCard(
+                title = "Earlier in v9.7: Translucent Orb HUD (Mr.Amit), Personal Linked Apps, Task Repair & 2 Locked Rules",
                 subtitle = if (isHinglish) {
                     "• Translucent Sci-Fi Floating Orb HUD (J.A.R.V.I.S. · Mr.Amit): Naye photo-matched translucent cyan-glass frame, chamfered emerald-teal buttons, glowing side rails & reticles, audio waveform mute icon, aur coloured dots legend ke saath. Controls → 'Orb HUD Customizer' (ya HUD header ⚙) se transparency, koi bhi button hatane/dikhane aur naye custom ya Linked App buttons add karne ki poori azaadi!\n• Orb ke andar Task Feature + Task Engine Repair: Orb par '✦ TASK' chip ya HUD me '✦ Voice Task' / '✦ Type Task' se kisi bhi app ke upar task chalayein. App khulne ka smart wait barrier, Hindi 'khol kar / ja kar / karke' multi-step detection, 2-pass Adaptive Vision recovery, aur fail hone par 1-tap Retry Step / Skip Step!\n• Personal Linked Apps: Controls → 'Personal Linked Apps' se apna koi bhi non-banking Android app link karein (alias, Read Info, Control, Pin to Orb). Voice se bolein '<alias> se jankari lo' — Jarvis app kholkar live screen padh kar batayegi! Banking/UPI apps hamesha blocked.\n• 2 Permanently Locked Instructions + Durable Backup: 'Boss', 'Sir', ya 'Mr. Amit' (बॉस / सर / मिस्टर अमित) alag-alag samay par naturally use karna aur Female J.A.R.V.I.S. persona + strict rule follow ab permanently LOCKED hain. Saved instructions ab dual durable storage me rehti hain — kabhi apne aap delete nahi hongi!"
                 } else {

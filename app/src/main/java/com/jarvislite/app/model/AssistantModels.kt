@@ -85,7 +85,9 @@ data class ChatTurn(
     val userText: String,
     val assistantReply: String,
     val actionSummary: String,
-    val timestamp: String
+    val timestamp: String,
+    val isTaskOrAction: Boolean = false,
+    val modelUsed: String = ""
 )
 
 enum class LogLevel {

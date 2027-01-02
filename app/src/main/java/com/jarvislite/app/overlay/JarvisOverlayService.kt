@@ -149,7 +149,12 @@ class JarvisOverlayService : Service() {
     }
 
     private val hideTaskCardRunnable = Runnable {
-        taskCard?.visibility = View.GONE
+        val plan = engine.state.value.activeTaskPlan
+        if (plan != null && !plan.isActive && plan.status != TaskRunStatus.FAILED) {
+            dismissedTaskId = plan.id
+            taskCard?.visibility = View.GONE
+            engine.dismissActiveTaskPlan()
+        }
     }
 
     override fun onCreate() {
@@ -1127,6 +1132,7 @@ class JarvisOverlayService : Service() {
         val taskAppViews = listOf(
             OrbHudButtonId.VOICE_TASK,
             OrbHudButtonId.TYPE_TASK,
+            OrbHudButtonId.CHAT,
             OrbHudButtonId.LINKED_APPS
         ).filter { config.isBuiltInEnabled(it) }.map { id ->
             when (id) {
@@ -1136,6 +1142,9 @@ class JarvisOverlayService : Service() {
                 }
                 OrbHudButtonId.TYPE_TASK -> makeChamferedBtn("✦ Type Task", taskFill, taskStroke, "#FFF3CD", 9.6f) {
                     launchOrbTaskInput()
+                }
+                OrbHudButtonId.CHAT -> makeChamferedBtn("💬 Chat", taskFill, Color.parseColor("#6CF5FF"), "#E4FBFF", 9.6f) {
+                    openMainAppRoute(MainActivity.ROUTE_CHAT)
                 }
                 else -> makeChamferedBtn("Linked Apps", taskFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 9.6f) {
                     openMainAppRoute(MainActivity.ROUTE_LINKED_APPS)
@@ -1608,12 +1617,17 @@ class JarvisOverlayService : Service() {
 
         card.visibility = View.VISIBLE
         // Keep failed task card visible until user taps Retry / Skip / Band Karein.
-        if (!plan.isActive && plan.status != TaskRunStatus.FAILED) {
+        if (plan.isActive) {
+            if (dismissedTaskId == plan.id) dismissedTaskId = -1L
+            lastAutoHideTaskKey = ""
+            mainHandler.removeCallbacks(hideTaskCardRunnable)
+        } else if (plan.status != TaskRunStatus.FAILED) {
             val finishKey = "${plan.id}:${plan.status}"
             if (finishKey != lastAutoHideTaskKey) {
                 lastAutoHideTaskKey = finishKey
                 mainHandler.removeCallbacks(hideTaskCardRunnable)
-                mainHandler.postDelayed(hideTaskCardRunnable, 5500L)
+                val delayMs = if (plan.status == TaskRunStatus.BLOCKED) 3500L else 2200L
+                mainHandler.postDelayed(hideTaskCardRunnable, delayMs)
             }
         } else {
             mainHandler.removeCallbacks(hideTaskCardRunnable)

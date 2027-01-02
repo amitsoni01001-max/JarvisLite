@@ -129,9 +129,18 @@ class TextToSpeechManager(
         }
         applyVoiceParameters(engine, cachedVoice)
 
-        val utteranceId = "jarvislite-${System.currentTimeMillis()}"
-        engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        return utteranceId
+        val chunks = com.jarvislite.app.model.ConversationReplyHelper.splitForTtsChunks(message, 520)
+        if (chunks.isEmpty()) return null
+
+        val baseId = System.currentTimeMillis()
+        var lastUtteranceId: String? = null
+        chunks.forEachIndexed { idx, chunk ->
+            val utteranceId = "jarvislite-$baseId-$idx"
+            val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            engine.speak(chunk, queueMode, null, utteranceId)
+            lastUtteranceId = utteranceId
+        }
+        return lastUtteranceId
     }
 
     /**

@@ -263,6 +263,8 @@ object ActionParser {
         val ordered = if (isRetired) {
             listOfNotNull(
                 "gemini-3.5-flash-lite",
+                "gemini-helium",
+                "gemini-4-hydrogen",
                 "gemini-3.1-flash-lite",
                 "gemini-3.6-flash",
                 suggested,
@@ -273,12 +275,16 @@ object ActionParser {
             listOf(
                 "gemini-3.1-flash-lite",
                 "gemini-3.5-flash-lite",
+                "gemini-helium",
+                "gemini-4-hydrogen",
                 "gemini-3.6-flash",
                 "gemini-3.8-flash",
                 "gemini-2.5-flash-lite"
             )
         } else {
             listOf(
+                "gemini-helium",
+                "gemini-4-hydrogen",
                 "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite",
                 "gemini-3.6-flash",
@@ -294,6 +300,57 @@ object ActionParser {
                 val key = candidate.lowercase()
                 key.isNotEmpty() && key != initialLower && seen.add(key)
             }
+    }
+
+    /**
+     * Parses GET /v1beta/models response JSON into sorted, supported chat/multimodal Gemini model IDs.
+     */
+    fun parseAvailableModelsJson(responseBody: String): List<String> {
+        if (responseBody.isBlank()) return emptyList()
+        val root = try {
+            JSONObject(responseBody)
+        } catch (_: JSONException) {
+            return emptyList()
+        }
+        val models = root.optJSONArray("models") ?: return emptyList()
+        val seen = linkedSetOf<String>()
+        for (i in 0 until models.length()) {
+            val obj = models.optJSONObject(i) ?: continue
+            val methods = obj.optJSONArray("supportedGenerationMethods")
+            var supportsGenerateContent = false
+            if (methods != null) {
+                for (j in 0 until methods.length()) {
+                    if (methods.optString(j) == "generateContent") {
+                        supportsGenerateContent = true
+                        break
+                    }
+                }
+            }
+            if (!supportsGenerateContent) continue
+            val rawName = obj.optString("name", "").trim().removePrefix("models/")
+            if (rawName.isNotEmpty() && GeminiModelCatalog.isSupportedChatModelId(rawName)) {
+                seen.add(rawName)
+            }
+        }
+        return seen.sortedWith(
+            compareByDescending<String> { id ->
+                val lower = id.lowercase()
+                when {
+                    lower == "gemini-helium" -> 100
+                    lower.startsWith("gemini-4-hydrogen") -> 95
+                    lower.startsWith("gemini-4-neon") -> 92
+                    lower.startsWith("gemini-4-carbon") -> 90
+                    lower.startsWith("gemini-4") -> 88
+                    lower.startsWith("gemini-helium") -> 85
+                    lower.startsWith("gemini-3.8") -> 80
+                    lower.startsWith("gemini-3.6") -> 75
+                    lower.startsWith("gemini-3.5") -> 72
+                    lower.startsWith("gemini-3") -> 70
+                    lower.startsWith("gemini-2.5") -> 50
+                    else -> 10
+                }
+            }.thenBy { it.lowercase() }
+        )
     }
 
     private fun extractJsonObject(rawText: String): String? {

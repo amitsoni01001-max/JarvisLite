@@ -186,6 +186,10 @@ data class AssistantUiState(
     val latestReplyId: Long = 0L,
     val latestActionSummary: String = "",
     val chatHistory: List<ChatTurn> = emptyList(),
+    val chatReplyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
+    val availableModels: List<String> = emptyList(),
+    val isFetchingModels: Boolean = false,
+    val fetchModelsStatus: String = "",
     val pipeline: PipelineStatus = PipelineStatus(),
     val logs: List<DebugLogEntry> = emptyList(),
     val pendingConfirmation: PendingConfirmation? = null,
@@ -361,6 +365,8 @@ class JarvisEngine private constructor(context: Context) {
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
                 linkedApps = prefs.getLinkedApps(),
                 orbHudConfig = prefs.getOrbHudConfig(),
+                chatHistory = prefs.getChatHistory(),
+                chatReplyMode = prefs.getChatReplyMode(),
                 voiceLockEnabled = prefs.isVoiceLockEnabled(),
                 voiceLockSensitivity = VoiceLockSensitivity.fromId(prefs.getVoiceLockSensitivity()),
                 voiceProfiles = prefs.getVoiceProfiles(),
@@ -630,7 +636,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "JarvisLite v9.6.0 (Gemini Step-by-Step Tasks, Iron Man Female Voice & Enhanced 3D Orb) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "JarvisLite v9.8.0 (Gemini 4/Helium, Long Chat, Auto-Close Orb Tasks & Smart Screen Wait) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
         observeAccessibilityState()
         observeScreenRecordState()
@@ -1672,7 +1678,9 @@ class JarvisEngine private constructor(context: Context) {
                     learnedPatternsBlock = learnedBlock,
                     operatingManualBlock = operatingManualBlock,
                     customInstructionsReminder = customRulesReminder,
-                    linkedAppsBlock = linkedAppsBlock
+                    linkedAppsBlock = linkedAppsBlock,
+                    replyMode = _state.value.chatReplyMode,
+                    isTaskPlanning = voiceWasTask
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -2124,8 +2132,10 @@ class JarvisEngine private constructor(context: Context) {
         val trackAsTask = forceTaskTracker || TaskPlanFormatter.looksLikeTaskRequest(wakeStripped)
         val cleanCmd = TaskPlanFormatter.stripTaskPrefix(wakeStripped)
         val isMultiStepCandidate = MultiStepCommandParser.looksMultiStep(cleanCmd)
-        val skipGreedySingleStepLocal = forceTaskTracker && apiKey.isNotEmpty() &&
-            (cleanCmd.split(Regex("\\s+")).size >= 3 || isMultiStepCandidate)
+        val isLongChatPrompt = apiKey.isNotEmpty() &&
+            com.jarvislite.app.model.ConversationReplyHelper.looksLikeLongConversationPrompt(cleanCmd)
+        val skipGreedySingleStepLocal = (forceTaskTracker && apiKey.isNotEmpty() &&
+            (cleanCmd.split(Regex("\\s+")).size >= 3 || isMultiStepCandidate)) || isLongChatPrompt
 
         // 0. Personal Linked App read-info 2-step synthesis (reliable across online & offline).
         buildLinkedAppReadPlan(cleanCmd)?.let { readPlan ->
@@ -2382,7 +2392,9 @@ class JarvisEngine private constructor(context: Context) {
                     learnedPatternsBlock = learnedBlock,
                     operatingManualBlock = operatingManualBlock,
                     customInstructionsReminder = customRulesReminder,
-                    linkedAppsBlock = linkedAppsBlock
+                    linkedAppsBlock = linkedAppsBlock,
+                    replyMode = _state.value.chatReplyMode,
+                    isTaskPlanning = trackAsTask
                 )
             ) {
                 is GeminiCallResult.Error -> {
@@ -2755,23 +2767,29 @@ class JarvisEngine private constructor(context: Context) {
             val turn = ChatTurn(
                 userText = cmdText,
                 assistantReply = summary,
-                actionSummary = "Multi-step ($total)",
-                timestamp = shortTimeFormatter.format(Date())
+                actionSummary = "Task ($total steps)",
+                timestamp = shortTimeFormatter.format(Date()),
+                isTaskOrAction = true,
+                modelUsed = if (activeQueueFromGemini) resolveActiveModelForRequest() else "Local"
             )
             appendLog(LogLevel.EXEC, summary)
+            var savedHistory: List<ChatTurn>? = null
             _state.update { s ->
+                val updatedHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                savedHistory = updatedHistory
                 s.copy(
                     lastOverlayError = "",
                     latestAssistantReply = summary,
                     latestReplyId = nextReplyId(),
                     latestActionSummary = summary,
-                    chatHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY),
+                    chatHistory = updatedHistory,
                     pipeline = s.pipeline.copy(
                         executionResult = summary,
                         executionStatus = PipelineStageStatus.SUCCESS
                     )
                 )
             }
+            savedHistory?.let { prefs.saveChatHistory(it) }
             val auto = shouldAutoContinue(lastType, isStopScreenRecord = false)
             postActionAutoDelayMs = if (lastType in APP_LAUNCH_DELAY_ACTIONS) 1350L else 550L
             speakReply(summary, autoFollowUp = auto)
@@ -2920,6 +2938,135 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
+    private suspend fun awaitTargetReadyForStep(
+        parsedScreen: com.jarvislite.app.accessibility.ParsedScreenTarget,
+        stepNum: Int,
+        afterAppLaunch: Boolean
+    ): Boolean {
+        if (!MyControlAccessibilityService.isConnected.value) return true
+        when (parsedScreen) {
+            com.jarvislite.app.accessibility.ParsedScreenTarget.ScrollDown,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.ScrollUp,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.SwipeLeft,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.SwipeRight,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.GoBack,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.GoHome,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.OpenRecents,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.OpenNotifications,
+            com.jarvislite.app.accessibility.ParsedScreenTarget.OpenQuickSettings -> return true
+            else -> Unit
+        }
+        val maxWait = com.jarvislite.app.model.TaskStepTimingPolicy.maxTargetAppearanceWaitMs(
+            parsedScreen,
+            afterAppLaunch = afterAppLaunch
+        )
+        val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
+        val startMs = System.currentTimeMillis()
+        var notifiedWaiting = false
+        while (System.currentTimeMillis() - startMs < maxWait) {
+            if (MyControlAccessibilityService.emergencyStopped.get()) return false
+            if (MyControlAccessibilityService.hasMatchingTargetOnCurrentWindow(parsedScreen)) {
+                delay(280L)
+                return true
+            }
+            if (!notifiedWaiting && System.currentTimeMillis() - startMs >= 350L) {
+                notifiedWaiting = true
+                updateActiveTaskPlan {
+                    TaskPlanFormatter.markStepRunning(
+                        it,
+                        stepNum,
+                        if (isHi) "स्क्रीन और विकल्प लोड होने का इंतज़ार..." else "Waiting for screen & options..."
+                    )
+                }
+            }
+            delay(350L)
+        }
+        return false
+    }
+
+    private suspend fun awaitScreenSettledAfterStep(
+        completedStep: PlannedStep,
+        upcomingStep: PlannedStep,
+        beforeSig: com.jarvislite.app.model.UiWindowSignature?,
+        expectedPkg: String?,
+        stepNum: Int
+    ) {
+        val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
+        // Wait for any async typing callback to finish first.
+        if (completedStep.action == ActionType.SCREEN_ACTION &&
+            completedStep.target.lowercase().startsWith("type_")
+        ) {
+            val typeWaitStart = System.currentTimeMillis()
+            while (MyControlAccessibilityService.isDelayedTypePending.get() &&
+                System.currentTimeMillis() - typeWaitStart < 2800L
+            ) {
+                if (MyControlAccessibilityService.emergencyStopped.get()) return
+                delay(150L)
+            }
+        }
+        val minWait = com.jarvislite.app.model.TaskStepTimingPolicy.minTransitionWaitMs(
+            completedAction = completedStep.action,
+            completedTarget = completedStep.target,
+            upcomingAction = upcomingStep.action
+        )
+        val maxWait = com.jarvislite.app.model.TaskStepTimingPolicy.maxSettleWaitMs(
+            completedAction = completedStep.action,
+            upcomingAction = upcomingStep.action
+        )
+        updateActiveTaskPlan {
+            TaskPlanFormatter.markStepRunning(
+                it,
+                stepNum,
+                if (isHi) "नई स्क्रीन खुलने का इंतज़ार..." else "Waiting for next screen..."
+            )
+        }
+        val upcomingParsed = if (upcomingStep.action == ActionType.SCREEN_ACTION) {
+            ScreenActionTargetParser.parse(upcomingStep.target)
+        } else {
+            null
+        }
+        val isAfterOpen = completedStep.action in APP_LAUNCH_DELAY_ACTIONS
+        val startMs = System.currentTimeMillis()
+        var lastSig: com.jarvislite.app.model.UiWindowSignature? = null
+        var stableCount = 0
+        var sawChange = false
+        while (System.currentTimeMillis() - startMs < maxWait) {
+            if (MyControlAccessibilityService.emergencyStopped.get()) return
+            val elapsed = System.currentTimeMillis() - startMs
+            if (isAfterOpen) {
+                val fg = MyControlAccessibilityService.foregroundPackage.value
+                val leftSelf = !fg.isNullOrBlank() && fg != appContext.packageName
+                val matchesPkg = expectedPkg == null || fg.equals(expectedPkg, ignoreCase = true) || elapsed >= 3000L
+                val uiReady = !MyControlAccessibilityService.isConnected.value ||
+                    MyControlAccessibilityService.hasInteractiveContentOnCurrentWindow(minElements = 3)
+                if (!leftSelf || !matchesPkg || !uiReady) {
+                    delay(350L)
+                    continue
+                }
+            }
+            val currentSig = MyControlAccessibilityService.captureWindowUiSignature()
+            if (currentSig != null) {
+                if (currentSig.hasChangedFrom(beforeSig)) {
+                    sawChange = true
+                }
+                if (currentSig.isStableMatch(lastSig)) {
+                    stableCount++
+                } else {
+                    stableCount = 0
+                }
+                lastSig = currentSig
+            } else {
+                stableCount++
+            }
+            val targetReady = upcomingParsed == null ||
+                MyControlAccessibilityService.hasMatchingTargetOnCurrentWindow(upcomingParsed)
+            if (elapsed >= minWait && stableCount >= 2 && (sawChange || targetReady || !MyControlAccessibilityService.isConnected.value)) {
+                return
+            }
+            delay(350L)
+        }
+    }
+
     private suspend fun executeReadScreenStep(question: String): ExecutionResult {
         if (!MyControlAccessibilityService.isConnected.value) {
             return ExecutionResult.Error("Enable JarvisLite Screen Control in Accessibility Settings to read app info.")
@@ -3008,6 +3155,27 @@ class JarvisEngine private constructor(context: Context) {
             } else {
                 null
             }
+            val beforeSig = if (com.jarvislite.app.model.TaskStepTimingPolicy.shouldWaitForScreenChange(step.action, step.target)) {
+                MyControlAccessibilityService.captureWindowUiSignature()
+            } else {
+                null
+            }
+
+            // Patiently wait until the app's target button/field/content finishes rendering before executing.
+            if (parsedScreen != null) {
+                val afterAppOpen = previousQueuedStepAction in APP_LAUNCH_DELAY_ACTIONS
+                awaitTargetReadyForStep(parsedScreen, stepNum, afterAppLaunch = afterAppOpen)
+                if (MyControlAccessibilityService.emergencyStopped.get()) {
+                    _state.value.activeTaskPlan?.takeIf { it.isActive }?.let {
+                        val cancelled = TaskPlanFormatter.markCancelled(it, "Emergency stop", System.currentTimeMillis())
+                        _state.update { s -> s.copy(activeTaskPlan = cancelled) }
+                        archiveFinishedTask(cancelled)
+                    }
+                    clearStepQueue()
+                    releaseWakeLock()
+                    return@launch
+                }
+            }
 
             // Enforce Linked Personal App control permission for mutating screen actions.
             val currentFg = MyControlAccessibilityService.foregroundPackage.value
@@ -3042,54 +3210,55 @@ class JarvisEngine private constructor(context: Context) {
             val isMutatingScreenAction = step.action == ActionType.SCREEN_ACTION &&
                 parsedScreen !is com.jarvislite.app.accessibility.ParsedScreenTarget.ReadScreen
 
-            // Retry a failed SCREEN_ACTION once after 900ms if preceded by an app launch or UI action.
+            // Retry a failed SCREEN_ACTION once after 1000ms if preceded by an app launch or UI action.
             if (outcome is ExecutionResult.Error &&
                 isMutatingScreenAction &&
                 previousQueuedStepAction != null &&
                 !MyControlAccessibilityService.emergencyStopped.get()
             ) {
-                appendLog(LogLevel.INFO, "Step $stepNum UI still loading — retrying once after 900ms...")
-                delay(900L)
+                appendLog(LogLevel.INFO, "Step $stepNum UI still loading — retrying once after 1000ms...")
+                delay(1000L)
                 if (!MyControlAccessibilityService.emergencyStopped.get()) {
                     outcome = actionExecutor.execute(stepAction)
                 }
             }
 
-            // 2-Pass Adaptive Live-Screen Vision recovery (works even if JarvisLite UI flag lags).
+            // 3-Pass Adaptive Live-Screen Vision recovery (supports scroll reveal & step_already_done).
             if (outcome is ExecutionResult.Error &&
                 isMutatingScreenAction &&
                 !MyControlAccessibilityService.emergencyStopped.get() &&
                 MyControlAccessibilityService.isConnected.value &&
                 prefs.getApiKey().isNotEmpty()
             ) {
-                for (attempt in 1..2) {
+                for (attempt in 1..3) {
                     if (outcome !is ExecutionResult.Error || MyControlAccessibilityService.emergencyStopped.get()) break
                     val fg = MyControlAccessibilityService.foregroundPackage.value
                     val paymentSite = MyControlAccessibilityService.activePaymentSiteLabel.value
                     val blockedForVision = SensitiveAppBlocklist.isBlockedPackage(fg) || !paymentSite.isNullOrBlank()
                     if (blockedForVision) break
-                    if (attempt == 2) delay(750L)
+                    if (attempt > 1) delay(850L)
                     updateActiveTaskPlan {
                         TaskPlanFormatter.markStepRunning(
                             it,
                             stepNum,
-                            if (attempt == 1) "स्क्रीन देखकर सही बटन ढूँढ रही हूँ..." else "दोबारा स्क्रीन स्कैन कर रही हूँ..."
+                            when (attempt) {
+                                1 -> "स्क्रीन देखकर सही बटन ढूँढ रही हूँ..."
+                                2 -> "दोबारा स्क्रीन स्कैन कर रही हूँ..."
+                                else -> "अंतिम बार स्क्रीन जाँच रही हूँ..."
+                            }
                         )
                     }
                     _state.update { it.copy(processingStage = JarvisProcessingStage.SCREEN_SCANNING) }
-                    val snapshot = if (_state.value.screenCastEnabled) {
-                        captureLiveScreenSnapshotIfActive(includeScreenshot = true)
-                    } else {
-                        withTimeoutOrNull(1400L) {
-                            suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
-                                MyControlAccessibilityService.captureLiveSnapshot(false) { res ->
-                                    if (cont.isActive) cont.resume(res)
-                                }
+                    val includeShot = _state.value.screenCastEnabled || Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    val snapshot = withTimeoutOrNull(3200L) {
+                        suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
+                            MyControlAccessibilityService.captureLiveSnapshot(includeShot) { res ->
+                                if (cont.isActive) cont.resume(res)
                             }
                         }
                     }
                     if (snapshot != null && (snapshot.elements.isNotEmpty() || snapshot.screenshotJpeg != null)) {
-                        val recoverPrompt = "Adaptive recovery pass $attempt for step $stepNum ('$stepLabel', intended target='${step.target}') of task '$activeQueueUserCommand'. Pick ONE exact screen_action from the live screen to complete this step safely."
+                        val recoverPrompt = "Adaptive recovery pass $attempt/3 for step $stepNum/$totalStepsInCurrentPlan ('$stepLabel', intended target='${step.target}') of goal '$activeQueueUserCommand'. Look carefully at the LIVE screen. Pick ONE exact screen_action (tap_id/tap_xy/click_text/type_into/type_into_label) to complete this step, OR emit screen_action \"scroll_down\" if the option is below the fold, OR if this step is visibly ALREADY DONE emit action \"none\" with target \"step_already_done\"."
                         _state.update { it.copy(processingStage = JarvisProcessingStage.AI_THINKING) }
                         val recoverResult = geminiClient.interpretCommand(
                             apiKey = prefs.getApiKey(),
@@ -3101,39 +3270,55 @@ class JarvisEngine private constructor(context: Context) {
                             screenSnapshot = snapshot,
                             customInstructionsBlock = activeCustomInstructionsBlock(),
                             operatingManualBlock = activeOperatingManualBlock(),
-                            linkedAppsBlock = activeLinkedAppsBlock()
+                            linkedAppsBlock = activeLinkedAppsBlock(),
+                            replyMode = com.jarvislite.app.model.ChatReplyMode.SHORT,
+                            isTaskPlanning = true
                         )
-                        if (recoverResult is GeminiCallResult.Success &&
-                            recoverResult.action.action == ActionType.SCREEN_ACTION
-                        ) {
+                        if (recoverResult is GeminiCallResult.Success) {
                             val recoveredAction = recoverResult.action
-                            val recElemLabel = ScreenActionTargetParser.findNearestElementLabel(
-                                elements = snapshot.elements,
-                                parsed = ScreenActionTargetParser.parse(recoveredAction.target)
-                            )
-                            val recDecision = SafetyPolicy.evaluate(
-                                action = recoveredAction,
-                                foregroundPackage = MyControlAccessibilityService.foregroundPackage.value,
-                                confirmAllActions = prefs.isConfirmAllActionsEnabled(),
-                                screenCastEnabled = true,
-                                targetElementLabel = recElemLabel,
-                                operatingManualFullControl = _state.value.operatingManualEnabled,
-                                blockedPaymentSiteLabel = MyControlAccessibilityService.activePaymentSiteLabel.value
-                            )
-                            if (recDecision is SafetyDecision.Allow) {
-                                _state.update { it.copy(processingStage = JarvisProcessingStage.EXECUTING_ACTION) }
-                                val retryOutcome = actionExecutor.execute(recoveredAction)
-                                if (retryOutcome is ExecutionResult.Success) {
-                                    outcome = retryOutcome
-                                    usedAdaptiveVision = true
-                                    appendLog(
-                                        LogLevel.EXEC,
-                                        "Step $stepNum recovered via Adaptive Vision pass $attempt -> '${recoveredAction.target}'"
-                                    )
-                                }
-                            } else {
-                                appendLog(LogLevel.SAFETY, "Adaptive Vision recovery skipped: $recDecision")
+                            if (com.jarvislite.app.model.TaskStepTimingPolicy.isStepAlreadyDoneMarker(recoveredAction)) {
+                                outcome = ExecutionResult.Success("Already completed on screen.")
+                                usedAdaptiveVision = true
+                                appendLog(LogLevel.EXEC, "Step $stepNum confirmed already done via Vision pass $attempt.")
                                 break
+                            }
+                            if (recoveredAction.action == ActionType.SCREEN_ACTION) {
+                                val recParsed = ScreenActionTargetParser.parse(recoveredAction.target)
+                                val recElemLabel = ScreenActionTargetParser.findNearestElementLabel(
+                                    elements = snapshot.elements,
+                                    parsed = recParsed
+                                )
+                                val recDecision = SafetyPolicy.evaluate(
+                                    action = recoveredAction,
+                                    foregroundPackage = MyControlAccessibilityService.foregroundPackage.value,
+                                    confirmAllActions = prefs.isConfirmAllActionsEnabled(),
+                                    screenCastEnabled = true,
+                                    targetElementLabel = recElemLabel,
+                                    operatingManualFullControl = _state.value.operatingManualEnabled,
+                                    blockedPaymentSiteLabel = MyControlAccessibilityService.activePaymentSiteLabel.value
+                                )
+                                if (recDecision is SafetyDecision.Allow) {
+                                    _state.update { it.copy(processingStage = JarvisProcessingStage.EXECUTING_ACTION) }
+                                    val retryOutcome = actionExecutor.execute(recoveredAction)
+                                    val isScrollReveal = recParsed is com.jarvislite.app.accessibility.ParsedScreenTarget.ScrollDown ||
+                                        recParsed is com.jarvislite.app.accessibility.ParsedScreenTarget.ScrollUp
+                                    if (isScrollReveal && retryOutcome is ExecutionResult.Success) {
+                                        appendLog(LogLevel.EXEC, "Step $stepNum Vision pass $attempt scrolled to reveal target; waiting...")
+                                        delay(1100L)
+                                        continue
+                                    }
+                                    if (retryOutcome is ExecutionResult.Success) {
+                                        outcome = retryOutcome
+                                        usedAdaptiveVision = true
+                                        appendLog(
+                                            LogLevel.EXEC,
+                                            "Step $stepNum recovered via Adaptive Vision pass $attempt -> '${recoveredAction.target}'"
+                                        )
+                                    }
+                                } else {
+                                    appendLog(LogLevel.SAFETY, "Adaptive Vision recovery skipped: $recDecision")
+                                    break
+                                }
                             }
                         }
                     }
@@ -3164,31 +3349,20 @@ class JarvisEngine private constructor(context: Context) {
                     appendLog(LogLevel.EXEC, "Step $stepNum/$totalStepsInCurrentPlan OK ($stepLabel): ${outcome.message}")
                     if (pendingStepQueue.isNotEmpty()) {
                         val upcoming = pendingStepQueue.first()
-                        val waitMs = step.delayAfterMs.coerceIn(300L, 3500L)
-                        if (step.action in APP_LAUNCH_DELAY_ACTIONS &&
-                            upcoming.action in setOf(ActionType.SCREEN_ACTION, ActionType.TAKE_SCREENSHOT)
-                        ) {
+                        val waitMs = step.delayAfterMs.coerceIn(450L, 3500L)
+                        if (com.jarvislite.app.model.TaskStepTimingPolicy.shouldWaitForScreenChange(step.action, step.target)) {
                             val expectedPkg = if (step.action == ActionType.OPEN_APP) {
                                 withContext(Dispatchers.IO) { actionExecutor.resolvePackageForAppQuery(step.target) }
                             } else {
                                 null
                             }
-                            awaitAppForegroundAndUiReady(
-                                expectedPackage = expectedPkg,
-                                stepNum = stepNum,
-                                minWaitMs = waitMs.coerceAtLeast(1600L),
-                                maxWaitMs = 4800L
+                            awaitScreenSettledAfterStep(
+                                completedStep = step,
+                                upcomingStep = upcoming,
+                                beforeSig = beforeSig,
+                                expectedPkg = expectedPkg,
+                                stepNum = stepNum
                             )
-                        } else if (step.action == ActionType.SCREEN_ACTION &&
-                            step.target.lowercase().startsWith("type_")
-                        ) {
-                            val typeWaitStart = System.currentTimeMillis()
-                            while (MyControlAccessibilityService.isDelayedTypePending.get() &&
-                                System.currentTimeMillis() - typeWaitStart < 2000L
-                            ) {
-                                delay(150L)
-                            }
-                            delay(maxOf(waitMs, 900L))
                         } else {
                             delay(waitMs)
                         }
@@ -3556,6 +3730,10 @@ class JarvisEngine private constructor(context: Context) {
         when (outcome) {
             is ExecutionResult.Success -> {
                 val rawSpoken = outcome.spokenOverride?.takeIf { it.isNotBlank() } ?: action.spokenReply
+                val preserveFullChat = fromGemini &&
+                    action.spokenReply.isNotBlank() &&
+                    outcome.spokenOverride.isNullOrBlank() &&
+                    com.jarvislite.app.model.ConversationReplyHelper.shouldPreserveFullReply(action.action, _state.value.chatReplyMode)
                 val preserveGeminiVoice = fromGemini &&
                     action.spokenReply.isNotBlank() &&
                     outcome.spokenOverride.isNullOrBlank() &&
@@ -3566,7 +3744,13 @@ class JarvisEngine private constructor(context: Context) {
                         action.action == ActionType.NAVIGATE_MAPS ||
                         action.action == ActionType.QUICK_NOTE ||
                         action.spokenReply.split(' ').count { it.isNotBlank() } <= 14)
-                val naturalSpoken = if (preserveGeminiVoice) {
+                val naturalSpoken = if (preserveFullChat) {
+                    com.jarvislite.app.model.ConversationReplyHelper.formatConversationalReply(
+                        rawReply = action.spokenReply,
+                        preferredAddress = preferredAddr,
+                        replyMode = _state.value.chatReplyMode
+                    )
+                } else if (preserveGeminiVoice) {
                     // Preserve Gemini's refined Iron Man female J.A.R.V.I.S. (and custom-instruction-guided) reply.
                     ShortReplyFormatter.applyNaturalAddress(
                         ShortReplyFormatter.compress(action.spokenReply, maxWords = 24, maxChars = 165, maxSentences = 2),
@@ -3602,7 +3786,9 @@ class JarvisEngine private constructor(context: Context) {
                     userText = userCommand,
                     assistantReply = naturalSpoken,
                     actionSummary = summary,
-                    timestamp = shortTimeFormatter.format(Date())
+                    timestamp = shortTimeFormatter.format(Date()),
+                    isTaskOrAction = action.action != ActionType.NONE,
+                    modelUsed = if (fromGemini) resolveActiveModelForRequest() else "Local"
                 )
                 val updatedPatterns = if (_state.value.patternLearningEnabled &&
                     userCommand.isNotBlank() &&
@@ -3620,14 +3806,17 @@ class JarvisEngine private constructor(context: Context) {
                 } else {
                     _state.value.learnedPatterns
                 }
+                var savedHistory: List<ChatTurn>? = null
                 _state.update { s ->
+                    val updatedHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                    savedHistory = updatedHistory
                     s.copy(
                         processingStage = JarvisProcessingStage.NONE,
                         lastOverlayError = "",
                         latestAssistantReply = naturalSpoken,
                         latestReplyId = nextReplyId(),
                         latestActionSummary = outcome.message,
-                        chatHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY),
+                        chatHistory = updatedHistory,
                         learnedPatterns = updatedPatterns,
                         pipeline = s.pipeline.copy(
                             executionResult = outcome.message,
@@ -3635,6 +3824,7 @@ class JarvisEngine private constructor(context: Context) {
                         )
                     )
                 }
+                savedHistory?.let { prefs.saveChatHistory(it) }
                 val isStopRec = action.action == ActionType.SCREEN_RECORD &&
                     action.target.trim().equals("stop", ignoreCase = true)
                 postActionAutoDelayMs = if (action.action in APP_LAUNCH_DELAY_ACTIONS) 1350L else 550L
@@ -3811,7 +4001,7 @@ class JarvisEngine private constructor(context: Context) {
         val id = ttsManager.speak(text)
         if (id != null) {
             _state.update { it.copy(isSpeaking = true) }
-            val maxSpeakMs = maxOf(3500L, text.length * 90L)
+            val maxSpeakMs = (text.length * 95L).coerceIn(3500L, 180_000L)
             speakingIndicatorJob = scope.launch {
                 delay(maxSpeakMs)
                 _state.update { it.copy(isSpeaking = false) }
@@ -3827,7 +4017,7 @@ class JarvisEngine private constructor(context: Context) {
         if (autoFollowUp) {
             if (id != null) {
                 pendingAutoListenUtteranceId = id
-                val fallbackDelayMs = maxOf(2800L, text.length * 75L)
+                val fallbackDelayMs = (text.length * 85L).coerceIn(2800L, 180_000L)
                 ttsFallbackJob = scope.launch {
                     delay(fallbackDelayMs)
                     if (pendingAutoListenUtteranceId == id) {
@@ -4116,6 +4306,7 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     fun clearConversationHistory() {
+        prefs.clearChatHistory()
         _state.update {
             it.copy(
                 chatHistory = emptyList(),
@@ -4953,6 +5144,82 @@ class JarvisEngine private constructor(context: Context) {
         _state.update { it.copy(apiTestResult = ApiTestResult.Idle) }
     }
 
+    // --- v9.8 Unified Long Chat & Live Gemini Model Fetcher ---
+    fun setChatReplyMode(mode: com.jarvislite.app.model.ChatReplyMode) {
+        prefs.setChatReplyMode(mode)
+        _state.update { it.copy(chatReplyMode = mode) }
+        appendLog(LogLevel.INFO, "Chat reply mode -> ${mode.label}")
+    }
+
+    fun sendChatMessage(message: String, forceTask: Boolean = false) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        MyControlAccessibilityService.emergencyStopped.set(false)
+        if (forceTask) {
+            startGuidedTask(clean)
+        } else {
+            runQuickCommand(clean)
+        }
+    }
+
+    fun speakTextNow(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        speakReply(clean, autoFollowUp = false)
+    }
+
+    fun stopSpeakingNow() {
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = null
+        speakingIndicatorJob?.cancel()
+        speakingIndicatorJob = null
+        pendingAutoListenUtteranceId = null
+        ttsManager.stop()
+        abandonAudioFocus()
+        _state.update { it.copy(isSpeaking = false) }
+    }
+
+    fun fetchAvailableGeminiModels() {
+        val key = prefs.getApiKey()
+        if (key.isEmpty()) {
+            _state.update {
+                it.copy(
+                    isFetchingModels = false,
+                    fetchModelsStatus = "Save your Gemini API key first."
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                isFetchingModels = true,
+                fetchModelsStatus = "Checking Google AI Studio models..."
+            )
+        }
+        scope.launch {
+            val res = geminiClient.fetchAvailableModels(key)
+            res.onSuccess { list ->
+                _state.update {
+                    it.copy(
+                        availableModels = list,
+                        isFetchingModels = false,
+                        fetchModelsStatus = "Found ${list.size} compatible Gemini models."
+                    )
+                }
+                appendLog(LogLevel.API, "Fetched ${list.size} live Gemini models: ${list.take(6).joinToString(", ")}")
+            }.onFailure { err ->
+                val msg = err.message ?: err.javaClass.simpleName
+                _state.update {
+                    it.copy(
+                        isFetchingModels = false,
+                        fetchModelsStatus = "Fetch failed: $msg"
+                    )
+                }
+                appendLog(LogLevel.ERROR, "Model fetch failed: $msg")
+            }
+        }
+    }
+
     fun logUiMessage(level: LogLevel, message: String) {
         appendLog(level, message)
     }
@@ -4972,7 +5239,7 @@ class JarvisEngine private constructor(context: Context) {
 
     companion object {
         private const val MAX_LOG_ENTRIES = 120
-        private const val MAX_CHAT_HISTORY = 12
+        private const val MAX_CHAT_HISTORY = 60
         private const val MAX_CONSECUTIVE_AUTO_ERRORS = 5
         private const val AUTO_LISTEN_TIMEOUT_MS = 12_000L
 

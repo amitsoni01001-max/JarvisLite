@@ -109,6 +109,8 @@ fun SettingsScreen(
     onClearApiKey: () -> Unit,
     onTestConnection: (apiKey: String, modelName: String) -> Unit,
     onResetTestResult: () -> Unit,
+    onFetchAvailableModels: () -> Unit = {},
+    onChatReplyModeSelected: (com.jarvislite.app.model.ChatReplyMode) -> Unit = {},
     onVoiceModeSelected: (VoiceCaptureMode) -> Unit,
     onToggleFastLocalMode: (Boolean) -> Unit,
     onToggleHandsFreeMode: (Boolean) -> Unit,
@@ -141,9 +143,7 @@ fun SettingsScreen(
     var savedToastVisible by remember { mutableStateOf(false) }
     var showBlocklist by remember { mutableStateOf(false) }
 
-    val modelPresets = remember {
-        listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
-    }
+    val curatedModels = remember { com.jarvislite.app.ai.GeminiModelCatalog.CURATED_MODELS }
     val blockedApps = remember { SensitiveAppBlocklist.displayList() }
 
     Scaffold(
@@ -168,7 +168,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.7.0",
+                        text = "Settings · v9.8.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -955,11 +955,11 @@ fun SettingsScreen(
                             savedToastVisible = false
                         },
                         label = { Text("Gemini Model Name") },
-                        placeholder = { Text("gemini-3.5-flash-lite") },
+                        placeholder = { Text("gemini-helium") },
                         singleLine = true,
                         supportingText = {
                             Text(
-                                text = "Update anytime. Auto-fails over across Flash-Lite & Flash models on 503/429 busy or 404 retired errors.",
+                                text = "Gemini 4 & Helium ready. Auto-fails over cleanly on busy/retired errors.",
                                 fontSize = 11.sp,
                                 color = colors.onSurfaceVariant
                             )
@@ -979,15 +979,105 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        modelPresets.forEach { preset ->
+                        curatedModels.forEach { opt ->
                             FilterChip(
-                                selected = modelInput.trim() == preset,
+                                selected = modelInput.trim().equals(opt.id, ignoreCase = true),
                                 onClick = {
-                                    modelInput = preset
+                                    modelInput = opt.id
                                     savedToastVisible = false
                                 },
-                                label = { Text(preset, fontSize = 11.sp) }
+                                label = {
+                                    Text(
+                                        text = "${opt.displayName} · ${opt.badge}",
+                                        fontSize = 10.5.sp
+                                    )
+                                }
                             )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onSaveSettings(apiKeyInput, modelInput, confirmAll)
+                                onFetchAvailableModels()
+                            },
+                            enabled = !uiState.isFetchingModels,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f))
+                        ) {
+                            if (uiState.isFetchingModels) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = colors.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("Auto-Fetch Models", fontSize = 11.5.sp, color = colors.primary)
+                        }
+                        if (uiState.fetchModelsStatus.isNotBlank()) {
+                            Text(
+                                text = uiState.fetchModelsStatus,
+                                fontSize = 10.5.sp,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (uiState.availableModels.isNotEmpty()) {
+                        val curatedIds = remember(curatedModels) { curatedModels.map { it.id.lowercase() }.toSet() }
+                        val extraLive = uiState.availableModels.filterNot { it.lowercase() in curatedIds }.take(12)
+                        if (extraLive.isNotEmpty()) {
+                            Text(
+                                text = "Live from Google AI Studio:",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                extraLive.forEach { liveId ->
+                                    FilterChip(
+                                        selected = modelInput.trim().equals(liveId, ignoreCase = true),
+                                        onClick = {
+                                            modelInput = liveId
+                                            savedToastVisible = false
+                                        },
+                                        label = { Text(liveId, fontSize = 10.5.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Chat Reply Length",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            com.jarvislite.app.model.ChatReplyMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = uiState.chatReplyMode == mode,
+                                    onClick = { onChatReplyModeSelected(mode) },
+                                    label = { Text(mode.label, fontSize = 11.sp) }
+                                )
+                            }
                         }
                     }
 

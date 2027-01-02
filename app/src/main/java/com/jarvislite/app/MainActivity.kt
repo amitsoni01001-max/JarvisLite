@@ -39,6 +39,7 @@ import com.jarvislite.app.ui.screens.AppLockScreen
 import com.jarvislite.app.ui.screens.HomeScreen
 import com.jarvislite.app.ui.screens.InstructionsScreen
 import com.jarvislite.app.ui.screens.LinkedAppsScreen
+import com.jarvislite.app.ui.screens.ChatScreen
 import com.jarvislite.app.ui.screens.OrbCustomizerScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
 import com.jarvislite.app.ui.screens.UserGuideScreen
@@ -48,6 +49,7 @@ import com.jarvislite.app.viewmodel.AssistantViewModel
 
 private enum class AppRoute {
     HOME,
+    CHAT,
     SETTINGS,
     GUIDE,
     INSTRUCTIONS,
@@ -95,6 +97,10 @@ class MainActivity : ComponentActivity() {
 
                 androidx.compose.runtime.LaunchedEffect(pendingIntentRoute) {
                     when (pendingIntentRoute) {
+                        ROUTE_CHAT -> {
+                            currentRoute = AppRoute.CHAT
+                            pendingIntentRoute = null
+                        }
                         ROUTE_LINKED_APPS -> {
                             currentRoute = AppRoute.LINKED_APPS
                             pendingIntentRoute = null
@@ -427,6 +433,25 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppRoute.CHAT -> {
+                            ChatScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onSendMessage = { msg, asTask -> assistantViewModel.sendChatMessage(msg, asTask) },
+                                onToggleListening = { assistantViewModel.toggleVoiceListening() },
+                                onToggleMute = { assistantViewModel.toggleMute() },
+                                onSpeakText = { assistantViewModel.speakTextNow(it) },
+                                onStopSpeaking = { assistantViewModel.stopSpeakingNow() },
+                                onChatReplyModeSelected = { assistantViewModel.setChatReplyMode(it) },
+                                onClearChat = { assistantViewModel.clearConversationHistory() },
+                                onCancelCommand = { assistantViewModel.cancelCurrentCommand() },
+                                onDismissTaskPlan = { assistantViewModel.dismissActiveTaskPlan() },
+                                onRerunTaskPlan = { assistantViewModel.rerunTaskPlan(it) },
+                                onRetryFailedTaskStep = { assistantViewModel.retryFailedTaskStep() },
+                                onSkipFailedTaskStep = { assistantViewModel.skipFailedTaskStep() }
+                            )
+                        }
+
                         AppRoute.SETTINGS -> {
                             SettingsScreen(
                                 uiState = uiState,
@@ -452,6 +477,8 @@ class MainActivity : ComponentActivity() {
                                     assistantViewModel.testApiConnection(key, model)
                                 },
                                 onResetTestResult = { assistantViewModel.resetApiTestResult() },
+                                onFetchAvailableModels = { assistantViewModel.fetchAvailableGeminiModels() },
+                                onChatReplyModeSelected = { assistantViewModel.setChatReplyMode(it) },
                                 onVoiceModeSelected = { assistantViewModel.setVoiceCaptureMode(it) },
                                 onToggleFastLocalMode = { assistantViewModel.toggleFastLocalMode(it) },
                                 onToggleHandsFreeMode = toggleHandsFreeSmart,
@@ -479,6 +506,7 @@ class MainActivity : ComponentActivity() {
                         AppRoute.HOME -> {
                             HomeScreen(
                                 uiState = uiState,
+                                onOpenChat = { currentRoute = AppRoute.CHAT },
                                 onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                                 onOpenGuide = { currentRoute = AppRoute.GUIDE },
                                 onOpenInstructions = {
@@ -665,6 +693,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_ROUTE = "extra_open_route"
+        const val ROUTE_CHAT = "chat"
         const val ROUTE_LINKED_APPS = "linked_apps"
         const val ROUTE_ORB_CUSTOMIZER = "orb_customizer"
     }

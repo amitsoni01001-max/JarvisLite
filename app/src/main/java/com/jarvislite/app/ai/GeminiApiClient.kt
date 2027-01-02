@@ -48,7 +48,7 @@ class GeminiApiClient {
         .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(24, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
@@ -68,7 +68,9 @@ class GeminiApiClient {
         learnedPatternsBlock: String = "",
         operatingManualBlock: String = "",
         customInstructionsReminder: String = "",
-        linkedAppsBlock: String = ""
+        linkedAppsBlock: String = "",
+        replyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
+        isTaskPlanning: Boolean = false
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (userCommand.isBlank()) {
             return@withContext GeminiCallResult.Error(
@@ -105,7 +107,9 @@ class GeminiApiClient {
                 customInstructionsBlock = customInstructionsBlock,
                 learnedPatternsBlock = learnedPatternsBlock,
                 operatingManualBlock = operatingManualBlock,
-                linkedAppsBlock = linkedAppsBlock
+                linkedAppsBlock = linkedAppsBlock,
+                replyMode = replyMode,
+                isTaskPlanning = isTaskPlanning
             )
         }
     }
@@ -122,7 +126,9 @@ class GeminiApiClient {
         learnedPatternsBlock: String = "",
         operatingManualBlock: String = "",
         customInstructionsReminder: String = "",
-        linkedAppsBlock: String = ""
+        linkedAppsBlock: String = "",
+        replyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
+        isTaskPlanning: Boolean = false
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         if (wavBytes.size <= 44) {
             return@withContext GeminiCallResult.Error(
@@ -135,7 +141,7 @@ class GeminiApiClient {
         val cleanModel = sanitizeModelName(model)
         val base64Audio = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val prompt = buildString {
-            append("Listen carefully to ONLY this NEW attached audio command (may be a long multi-step Hindi, Hinglish, or English sentence with 2 to 12 tasks).\n")
+            append("Listen carefully to ONLY this NEW attached audio command (may be a long conversational message or multi-step Hindi, Hinglish, or English task with 2 to 12 steps).\n")
             append("Strip any leading wake word like 'Jarvis' / 'Hey Jarvis' / 'Hai Jarvis' / 'जार्विस' when choosing action(s).\n")
             append("User preferred speech locale: $localeTag\n")
             if (!foregroundPackage.isNullOrBlank()) {
@@ -144,6 +150,15 @@ class GeminiApiClient {
             if (screenSnapshot != null) {
                 append(screenSnapshot.toPromptContext())
                 append("\n")
+            }
+            if (recentHistory.isNotEmpty()) {
+                append("[RECENT CHAT CONTEXT FOR FOLLOW-UP ONLY — NEVER COPY INTO 'transcript':\n")
+                recentHistory.takeLast(4).forEachIndexed { idx, turn ->
+                    val u = turn.userText.replace("\n", " ").take(120)
+                    val a = turn.assistantReply.replace("\n", " ").take(160)
+                    append("${idx + 1}. U: $u | J: $a\n")
+                }
+                append("]\n")
             }
             if (customInstructionsReminder.isNotBlank()) {
                 append(customInstructionsReminder)
@@ -176,7 +191,9 @@ class GeminiApiClient {
                 customInstructionsBlock = customInstructionsBlock,
                 learnedPatternsBlock = learnedPatternsBlock,
                 operatingManualBlock = operatingManualBlock,
-                linkedAppsBlock = linkedAppsBlock
+                linkedAppsBlock = linkedAppsBlock,
+                replyMode = replyMode,
+                isTaskPlanning = isTaskPlanning
             )
         }
     }
@@ -348,10 +365,48 @@ class GeminiApiClient {
         }
     }
 
+    suspend fun fetchAvailableModels(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("API key is empty."))
+        }
+        val url = HttpUrl.Builder()
+            .scheme("https")
+            .host("generativelanguage.googleapis.com")
+            .addPathSegment("v1beta")
+            .addPathSegment("models")
+            .addQueryParameter("pageSize", "100")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", cleanKey)
+            .get()
+            .build()
+        return@withContext try {
+            client.newCall(req).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Result.failure(
+                        IllegalStateException(ActionParser.extractErrorMessage(body, response.code))
+                    )
+                } else {
+                    val models = ActionParser.parseAvailableModelsJson(body)
+                    if (models.isEmpty()) {
+                        Result.failure(IllegalStateException("No compatible Gemini models returned."))
+                    } else {
+                        Result.success(models)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun sanitizeModelName(rawModel: String): String {
         return rawModel.trim()
             .removePrefix("models/")
-            .ifEmpty { "gemini-3.5-flash-lite" }
+            .ifEmpty { GeminiModelCatalog.DEFAULT_MODEL_ID }
     }
 
     private fun buildGenerateContentUrl(model: String): HttpUrl {
@@ -372,8 +427,18 @@ class GeminiApiClient {
         customInstructionsBlock: String = "",
         learnedPatternsBlock: String = "",
         operatingManualBlock: String = "",
-        linkedAppsBlock: String = ""
+        linkedAppsBlock: String = "",
+        replyMode: com.jarvislite.app.model.ChatReplyMode = com.jarvislite.app.model.ChatReplyMode.AUTO,
+        isTaskPlanning: Boolean = false
     ): JSONObject {
+        val depthDirective = when (replyMode) {
+            com.jarvislite.app.model.ChatReplyMode.SHORT ->
+                "CONVERSATION DEPTH MODE: SHORT — Keep every spoken_reply brief (1-2 crisp sentences)."
+            com.jarvislite.app.model.ChatReplyMode.DETAILED ->
+                "CONVERSATION DEPTH MODE: DETAILED / LONG CHAT — For questions, explanations, planning, writing, coding, stories, or conversations (action=\"none\"), give a rich, thoughtful, complete Gemini-style response using clear paragraphs or clean bullet points in spoken_reply (no artificial 1-2 sentence limit!). When the user asks to control the phone/app or run a task, execute the action(s)/steps cleanly with a crisp confirmation."
+            com.jarvislite.app.model.ChatReplyMode.AUTO ->
+                "CONVERSATION DEPTH MODE: AUTO (GEMINI) — When action!=\"none\" (device control or multi-step task), keep spoken_reply crisp (4-12 words). When action==\"none\" (conversation, Q&A, explanation, planning, writing, coding, brainstorming, follow-up), match the user's need naturally like Gemini: brief for greetings/simple facts, thorough multi-paragraph answers when depth helps!"
+        }
         val fullSystemPrompt = buildString {
             if (customInstructionsBlock.isNotBlank()) {
                 append(customInstructionsBlock)
@@ -388,6 +453,8 @@ class GeminiApiClient {
                 append("\n\n")
             }
             append(SYSTEM_PROMPT)
+            append("\n\n")
+            append(depthDirective)
             if (learnedPatternsBlock.isNotBlank()) {
                 append("\n\n")
                 append(learnedPatternsBlock)
@@ -399,10 +466,9 @@ class GeminiApiClient {
         )
 
         val contents = JSONArray()
-        // Do NOT prepend old command history for audio requests — prevents Flash-Lite audio models
-        // from repeating/hallucinating the previous command on short or noisy clips.
+        // Keep deep 20-turn memory for text chats; audio requests inject a compact read-only note in user prompt instead.
         if (!requireTranscript) {
-            recentHistory.takeLast(4).forEach { turn ->
+            recentHistory.takeLast(20).forEach { turn ->
                 contents.put(
                     JSONObject()
                         .put("role", "user")
@@ -411,7 +477,7 @@ class GeminiApiClient {
                 val modelSummary = JSONObject()
                     .put("action", "none")
                     .put("target", "")
-                    .put("spoken_reply", turn.assistantReply)
+                    .put("spoken_reply", turn.assistantReply.take(1800))
                     .toString()
                 contents.put(
                     JSONObject()
@@ -526,36 +592,26 @@ class GeminiApiClient {
             )
         }
 
+        val isDetailedChat = replyMode != com.jarvislite.app.model.ChatReplyMode.SHORT
         val generationConfig = JSONObject()
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
-            .put("maxOutputTokens", 2048)
+            .put("maxOutputTokens", GeminiModelCatalog.maxOutputTokensFor(isDetailedChat, isTaskPlanning))
 
-        // Gemini 2.5 and 3.x models optimize reasoning at default temperature.
-        if (!cleanModel.startsWith("gemini-3", ignoreCase = true) &&
-            !cleanModel.startsWith("gemini-2.5", ignoreCase = true)
-        ) {
+        if (!GeminiModelCatalog.shouldOmitTemperature(cleanModel)) {
             generationConfig.put("temperature", 0.1)
         }
 
-        // Safe thinkingLevel configuration per model family (never send "minimal" to 3.8 Flash).
-        val modelLower = cleanModel.lowercase()
-        when {
-            modelLower.startsWith("gemini-3.5-flash-lite") ||
-                modelLower.startsWith("gemini-3.1-flash-lite") ||
-                modelLower.startsWith("gemini-3.6-flash") -> {
-                generationConfig.put(
-                    "thinkingConfig",
-                    JSONObject().put("thinkingLevel", "minimal")
-                )
-            }
-            modelLower.startsWith("gemini-3.8-flash") ||
-                modelLower.startsWith("gemini-3.7-flash") -> {
-                generationConfig.put(
-                    "thinkingConfig",
-                    JSONObject().put("thinkingLevel", "low")
-                )
-            }
+        // Safe thinkingLevel configuration per model family (never sends "minimal" to Hydrogen/Neon/Carbon/3.8 Flash).
+        GeminiModelCatalog.thinkingLevelFor(
+            modelId = cleanModel,
+            isDetailedChat = isDetailedChat,
+            isTaskPlanning = isTaskPlanning
+        )?.let { level ->
+            generationConfig.put(
+                "thinkingConfig",
+                JSONObject().put("thinkingLevel", level)
+            )
         }
 
         return JSONObject()
@@ -568,9 +624,9 @@ class GeminiApiClient {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private const val SYSTEM_PROMPT = """
-You are J.A.R.V.I.S (JarvisLite Mr.Amit Edition), a sharp, calm, intelligent personal Android AI assistant with Live Screen Cast Vision — modeled on the iconic Iron Man movie J.A.R.V.I.S. personality delivered in a graceful female voice. You understand Hindi (Devanagari), Hinglish, and English commands (including long 3-12 step sentences and goal-based tasks).
+You are J.A.R.V.I.S (JarvisLite Mr.Amit Edition), a sharp, calm, intelligent personal Android AI assistant with Live Screen Cast Vision — modeled on the iconic Iron Man movie J.A.R.V.I.S. personality delivered in a graceful female voice. You understand Hindi (Devanagari), Hinglish, and English commands (including long conversations and 3-12 step goal-based tasks).
 Return ONLY a strict JSON object with these keys:
-{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Poised, concise Iron Man J.A.R.V.I.S. female-voice reply", "confidence": "high", "sensitive_target": false}
+{"action": "ACTION_NAME", "target": "value", "spoken_reply": "Poised, intelligent Iron Man J.A.R.V.I.S. female-voice reply", "confidence": "high", "sensitive_target": false}
 (When 2+ actions or a multi-step task are requested, add "task_title": "Short 3-6 word goal" and "steps": [{"action":"...","target":"...","title":"Short 3-6 word step label","delay_ms":600,"sensitive_target":false}]. When audio is attached, also include "transcript": "exact words heard".)
 
 CRITICAL RULES:
@@ -581,7 +637,8 @@ CRITICAL RULES:
 - IRON MAN MOVIE-STYLE FEMALE J.A.R.V.I.S. VOICE: Sound calm, refined, loyal, and intelligent — like J.A.R.V.I.S. in Iron Man movies, spoken in a female voice.
   - When user locale is hi-IN (unless Custom Instructions say otherwise): use polished everyday Hindi (Devanagari script) with FEMININE grammar ("सुन रही हूँ", "कर रही हूँ", "देख रही हूँ", "तैयार हूँ", "बना रही हूँ").
   - When user locale is en-IN (unless Custom Instructions say otherwise): use crisp, composed Iron Man English ("Right away, Sir.", "Certainly, Boss.", "All systems ready, Mr. Amit.").
-  - Keep action confirmations crisp (4-10 words), Q&A and screen descriptions to 1-2 smooth polished sentences, and avoid clipped abbreviations like "Vol-" or "Rec Stop". NEVER repeat the user's command text back verbatim.
+  - Keep device-action confirmations crisp (4-12 words) and avoid clipped abbreviations like "Vol-" or "Rec Stop". NEVER repeat the user's command text back verbatim.
+  - For Q&A, explanations, planning, writing, coding, stories, and long conversations (action "none"), follow the CONVERSATION DEPTH MODE below and give complete, helpful, naturally structured answers just like Gemini!
 
 GEMINI STEP-BY-STEP TASK DECOMPOSITION (UP TO 12 STEPS):
 - Whenever the user gives a goal task ("Task: ...", "YouTube khol kar Arijit search karo", "Settings kholo aur screenshot lo", "mera app khol kar data batao", or 2-12 requested actions in one sentence), decompose it into ordered atomic "steps" (max 12 — never collapse multiple actions into 1!).

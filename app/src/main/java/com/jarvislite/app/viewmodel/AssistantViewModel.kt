@@ -244,4 +244,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun removeOrbCustomButton(id: String) = engine.removeOrbCustomButton(id)
 
     fun resetOrbHudConfig() = engine.resetOrbHudConfig()
+
+    // --- v9.8 Unified Long Chat & Live Gemini Model Fetcher ---
+    fun setChatReplyMode(mode: com.jarvislite.app.model.ChatReplyMode) = engine.setChatReplyMode(mode)
+
+    fun sendChatMessage(message: String, forceTask: Boolean = false) =
+        engine.sendChatMessage(message, forceTask)
+
+    fun speakTextNow(text: String) = engine.speakTextNow(text)
+
+    fun stopSpeakingNow() = engine.stopSpeakingNow()
+
+    fun fetchAvailableGeminiModels() = engine.fetchAvailableGeminiModels()
 }

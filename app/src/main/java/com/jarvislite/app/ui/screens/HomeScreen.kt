@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
@@ -146,6 +147,7 @@ private val PhaseRed = Color(0xFFFF3B30)
 @Composable
 fun HomeScreen(
     uiState: AssistantUiState,
+    onOpenChat: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
@@ -420,9 +422,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
                         .clickable {
-                            if (uiState.latestAssistantReply.isNotBlank() || uiState.isSpeaking) {
-                                controlCenterOpen = true
-                            }
+                            onOpenChat()
                         }
                 )
 
@@ -523,15 +523,41 @@ fun HomeScreen(
                 }
             }
 
-            // Bottom — Sleek "✦ Task" Launcher Pill + Apple-Style Minimized "⌃ Controls" Pill + Home Indicator
+            // Bottom — "Chat" Pill + "✦ Task" Pill + Apple-Style "⌃ Controls" Pill + Home Indicator
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        color = Color(0xDD0A1B2E),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.5f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.clickable { onOpenChat() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Forum,
+                                contentDescription = "Open Chat",
+                                tint = StarkNeonCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Chat",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary
+                            )
+                        }
+                    }
                     Surface(
                         color = Color(0xDD0B1528),
                         shape = RoundedCornerShape(50),
@@ -540,20 +566,20 @@ fun HomeScreen(
                         modifier = Modifier.clickable { taskDialogOpen = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             GeminiSparkleGlyph(
                                 isAnimating = uiState.activeTaskPlan?.isActive == true,
                                 status = uiState.activeTaskPlan?.status ?: TaskRunStatus.RUNNING,
                                 phaseColor = phaseColor,
                                 accentColor = accentColor,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Task",
-                                fontSize = 13.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StarkTextPrimary
                             )
@@ -567,9 +593,9 @@ fun HomeScreen(
                         modifier = Modifier.clickable { controlCenterOpen = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -579,7 +605,7 @@ fun HomeScreen(
                             )
                             Text(
                                 text = "Controls",
-                                fontSize = 13.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StarkTextPrimary
                             )
@@ -654,6 +680,10 @@ fun HomeScreen(
                 uiState = uiState,
                 activeRulesCount = activeRulesCount,
                 onMinimize = { controlCenterOpen = false },
+                onOpenChat = {
+                    controlCenterOpen = false
+                    onOpenChat()
+                },
                 onOpenSettings = {
                     controlCenterOpen = false
                     onOpenSettings()
@@ -727,6 +757,7 @@ private fun ControlCenterSheet(
     isCommandBusy: Boolean,
     onCancelCommand: () -> Unit,
     onMinimize: () -> Unit,
+    onOpenChat: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
@@ -1249,6 +1280,14 @@ private fun ControlCenterSheet(
                         .animateContentSize()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        AppleMenuRow(
+                            icon = Icons.Rounded.Forum,
+                            iconTint = StarkNeonCyan,
+                            title = "Gemini Chat (Long + Tasks)",
+                            subtitle = "${uiState.chatHistory.size} turns · ${uiState.chatReplyMode.label} · ${uiState.modelName}",
+                            onClick = onOpenChat
+                        )
+                        MenuHairline()
                         AppleMenuRow(
                             icon = Icons.Rounded.AutoAwesome,
                             iconTint = StarkMarkGold,

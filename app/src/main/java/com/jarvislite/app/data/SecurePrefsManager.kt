@@ -113,6 +113,13 @@ class SecurePrefsManager(context: Context) {
     fun getModelName(): String {
         val saved = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_MODEL).orEmpty().trim()
         val migrated = migrateRetiredModel(saved)
+        if (!prefs.getBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, false)) {
+            prefs.edit().putBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true).apply()
+            if (saved.isEmpty() || saved.equals("gemini-3.5-flash-lite", ignoreCase = true)) {
+                prefs.edit().putString(KEY_GEMINI_MODEL, DEFAULT_MODEL).apply()
+                return DEFAULT_MODEL
+            }
+        }
         if (migrated != saved) {
             prefs.edit().putString(KEY_GEMINI_MODEL, migrated).apply()
         }
@@ -121,7 +128,10 @@ class SecurePrefsManager(context: Context) {
 
     fun setModelName(modelName: String) {
         val cleaned = modelName.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
-        prefs.edit().putString(KEY_GEMINI_MODEL, cleaned).apply()
+        prefs.edit()
+            .putString(KEY_GEMINI_MODEL, cleaned)
+            .putBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true)
+            .apply()
     }
 
     fun getSpeechLocale(): String {
@@ -794,13 +804,73 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putString(KEY_OPERATING_MANUAL_CUSTOM_TEXT, clean).apply()
     }
 
+    // --- v9.8 Chat Reply Mode & Persistent Long Conversation History (non-secret durable mirror) ---
+    fun getChatReplyMode(): com.jarvislite.app.model.ChatReplyMode {
+        val raw = readDurableString(KEY_CHAT_REPLY_MODE)
+        return com.jarvislite.app.model.ChatReplyMode.fromWireName(raw)
+    }
+
+    fun setChatReplyMode(mode: com.jarvislite.app.model.ChatReplyMode) {
+        writeDurableString(KEY_CHAT_REPLY_MODE, mode.wireName)
+    }
+
+    @Synchronized
+    fun getChatHistory(): List<com.jarvislite.app.model.ChatTurn> {
+        val raw = readDurableString(KEY_CHAT_HISTORY)
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<com.jarvislite.app.model.ChatTurn>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val u = obj.optString("u").trim()
+                val a = obj.optString("a").trim()
+                if (u.isEmpty() && a.isEmpty()) continue
+                list.add(
+                    com.jarvislite.app.model.ChatTurn(
+                        userText = u,
+                        assistantReply = a,
+                        actionSummary = obj.optString("s"),
+                        timestamp = obj.optString("t"),
+                        isTaskOrAction = obj.optBoolean("task", false),
+                        modelUsed = obj.optString("m")
+                    )
+                )
+            }
+            list.takeLast(MAX_CHAT_HISTORY_PERSISTED)
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveChatHistory(turns: List<com.jarvislite.app.model.ChatTurn>) {
+        val arr = JSONArray()
+        turns.takeLast(MAX_CHAT_HISTORY_PERSISTED).forEach { turn ->
+            arr.put(
+                JSONObject()
+                    .put("u", turn.userText.take(2000))
+                    .put("a", turn.assistantReply.take(com.jarvislite.app.model.ConversationReplyHelper.MAX_LONG_REPLY_CHARS))
+                    .put("s", turn.actionSummary.take(120))
+                    .put("t", turn.timestamp.take(24))
+                    .put("task", turn.isTaskOrAction)
+                    .put("m", turn.modelUsed.take(48))
+            )
+        }
+        writeDurableString(KEY_CHAT_HISTORY, arr.toString())
+    }
+
+    @Synchronized
+    fun clearChatHistory() {
+        writeDurableString(KEY_CHAT_HISTORY, "[]")
+    }
+
     companion object {
-        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        const val DEFAULT_MODEL = com.jarvislite.app.ai.GeminiModelCatalog.DEFAULT_MODEL_ID
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
         const val DEFAULT_VOICE_MODE = "auto"
         const val DEFAULT_NOISE_CANCELLATION = "standard"
         const val DEFAULT_SPEECH_PAUSE_MODE = "patient"
         private const val MAX_SAVED_NOTES = 20
+        private const val MAX_CHAT_HISTORY_PERSISTED = 60
 
         private val RETIRED_MODELS = setOf(
             "gemini-2.0-flash",
@@ -825,6 +895,9 @@ class SecurePrefsManager(context: Context) {
 
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val KEY_GEMINI_MODEL = "gemini_model_name"
+        private const val KEY_V98_HELIUM_MODEL_MIGRATED = "v98_helium_model_migrated"
+        private const val KEY_CHAT_REPLY_MODE = "chat_reply_mode"
+        private const val KEY_CHAT_HISTORY = "chat_history_json"
         private const val KEY_SPEECH_LOCALE = "speech_locale"
         private const val KEY_CONFIRM_ALL_ACTIONS = "confirm_all_actions"
         private const val KEY_V5_SMART_CONFIRM_MIGRATED = "v5_smart_confirm_migrated"
