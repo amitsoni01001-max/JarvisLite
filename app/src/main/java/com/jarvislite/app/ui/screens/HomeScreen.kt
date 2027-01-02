@@ -132,6 +132,7 @@ import com.jarvislite.app.ui.components.StatusBadgesRow
 import com.jarvislite.app.ui.theme.AppleColors
 import com.jarvislite.app.ui.theme.AppleGroupedCard
 import com.jarvislite.app.ui.theme.AppleGroupedRow
+import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.AppleInsetDivider
 import com.jarvislite.app.ui.theme.AppleSectionHeader
 import com.jarvislite.app.ui.theme.StarkBgDeep
@@ -154,7 +155,7 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * Electric Arc Plasma + Gold Stark HUD Core (v10.0.1).
+ * Electric Arc Plasma + Gold Stark HUD Core (v10.0.2).
  * All controls, Apple Notes, Reminders, 3D LiDAR Scanner, Custom Instructions, Operating Manual,
  * permissions, chat, and logs live inside the categorized Apple Control Center sheet.
  */
@@ -207,7 +208,8 @@ fun HomeScreen(
     onRerunTaskPlan: (String) -> Unit = {},
     onRetryFailedTaskStep: () -> Unit = {},
     onSkipFailedTaskStep: () -> Unit = {},
-    onSwitchToSafeMic: () -> Unit = {}
+    onSwitchToSafeMic: () -> Unit = {},
+    onResumeAutoListenIfIdle: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -216,8 +218,13 @@ fun HomeScreen(
     var taskDialogOpen by rememberSaveable { mutableStateOf(false) }
     var taskCardExpanded by rememberSaveable(uiState.activeTaskPlan?.id) { mutableStateOf(true) }
 
-    BackHandler(enabled = controlCenterOpen) {
+    val closeControls: () -> Unit = {
         controlCenterOpen = false
+        onResumeAutoListenIfIdle()
+    }
+
+    BackHandler(enabled = controlCenterOpen) {
+        closeControls()
     }
 
     uiState.pendingConfirmation?.let { pending ->
@@ -486,6 +493,7 @@ fun HomeScreen(
                         visualPhase = visualPhase,
                         taskProgress = uiState.activeTaskPlan?.progressFraction ?: 0f,
                         isTaskActive = uiState.activeTaskPlan?.isActive == true,
+                        paused = controlCenterOpen,
                         onClick = {
                             when {
                                 !uiState.micPermissionGranted -> onRequestMicPermission()
@@ -517,7 +525,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
                         .clickable {
-                            onOpenChat()
+                            controlCenterOpen = true
                         }
                 )
 
@@ -618,126 +626,43 @@ fun HomeScreen(
                 }
             }
 
-            // Bottom — "Chat" + "Notes" + "Scan" + Apple-Style "⌃ Controls" Pills
+            // Bottom — Single clean Apple-Style "⌃ Controls" Pill (zero duplicates on main page)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    color = Color(0xE01C1C1E),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(0.8.dp, Color(0xFF38383A)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.clickable { controlCenterOpen = true }
                 ) {
-                    Surface(
-                        color = Color(0xE01C1C1E),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(0.8.dp, AppleColors.Blue.copy(alpha = 0.60f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.clickable { onOpenChat() }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Forum,
-                                contentDescription = "Open Chat",
-                                tint = AppleColors.Blue,
-                                modifier = Modifier.size(16.dp)
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Open Controls",
+                            tint = StarkNeonCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Controls",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StarkTextPrimary
+                        )
+                        if (needsSetupDot) {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(StarkMarkGold)
                             )
-                            Text(
-                                text = "Chat",
-                                fontSize = 12.2.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Surface(
-                        color = Color(0xE01C1C1E),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(0.8.dp, AppleColors.Yellow.copy(alpha = 0.65f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.clickable { onOpenNotes() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.EditNote,
-                                contentDescription = "Open Apple Notes",
-                                tint = AppleColors.Yellow,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = "Notes",
-                                fontSize = 12.2.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Surface(
-                        color = Color(0xE01C1C1E),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(0.8.dp, AppleColors.Teal.copy(alpha = 0.65f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.clickable { onOpenScanner() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DocumentScanner,
-                                contentDescription = "Open Apple 3D LiDAR Scanner",
-                                tint = AppleColors.Teal,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Scan",
-                                fontSize = 12.2.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Surface(
-                        color = Color(0xE01C1C1E),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(0.8.dp, Color(0xFF38383A)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.clickable { controlCenterOpen = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = "Open Controls",
-                                tint = StarkNeonCyan,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = "Controls",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary
-                            )
-                            if (needsSetupDot) {
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(StarkMarkGold)
-                                )
-                            }
                         }
                     }
                 }
@@ -785,11 +710,11 @@ fun HomeScreen(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { controlCenterOpen = false }
+                    ) { closeControls() }
             )
         }
 
-        // Apple iOS Control Center + Google Gemini Ask Sheet
+        // Clean Zero-Duplicate Apple iOS Control Center Sheet
         androidx.compose.animation.AnimatedVisibility(
             visible = controlCenterOpen,
             enter = slideInVertically { it } + fadeIn(),
@@ -799,7 +724,7 @@ fun HomeScreen(
             ControlCenterSheet(
                 uiState = uiState,
                 activeRulesCount = activeRulesCount,
-                onMinimize = { controlCenterOpen = false },
+                onMinimize = closeControls,
                 onOpenChat = {
                     controlCenterOpen = false
                     onOpenChat()
@@ -869,16 +794,6 @@ fun HomeScreen(
                 onOpenGoogleMicPopup = onOpenGoogleMicPopup,
                 onLocaleSelected = onLocaleSelected,
                 onReplayReply = onReplayReply,
-                onTextInputChange = onTextInputChange,
-                onSubmitText = onSubmitText,
-                isCommandBusy = isCommandBusy,
-                onCancelCommand = onCancelCommand,
-                onRunQuickCommand = onRunQuickCommand,
-                onRerunTaskPlan = { goal ->
-                    controlCenterOpen = false
-                    taskCardExpanded = true
-                    onRerunTaskPlan(goal)
-                },
                 onKillSwitchClick = onKillSwitchClick,
                 onClearLogs = onClearLogs
             )
@@ -890,8 +805,6 @@ fun HomeScreen(
 private fun ControlCenterSheet(
     uiState: AssistantUiState,
     activeRulesCount: Int,
-    isCommandBusy: Boolean,
-    onCancelCommand: () -> Unit,
     onMinimize: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenNotes: () -> Unit,
@@ -923,17 +836,13 @@ private fun ControlCenterSheet(
     onOpenGoogleMicPopup: () -> Unit,
     onLocaleSelected: (SpeechLocaleOption) -> Unit,
     onReplayReply: () -> Unit,
-    onTextInputChange: (String) -> Unit,
-    onSubmitText: () -> Unit,
-    onRunQuickCommand: (String) -> Unit,
-    onRerunTaskPlan: (String) -> Unit,
     onKillSwitchClick: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     var permissionsExpanded by rememberSaveable {
         mutableStateOf(!uiState.micPermissionGranted || !uiState.apiKeyConfigured)
     }
-    var telemetryExpanded by rememberSaveable { mutableStateOf(false) }
+    var logsExpanded by rememberSaveable { mutableStateOf(false) }
 
     Surface(
         color = GlassSheetBg,
@@ -964,7 +873,7 @@ private fun ControlCenterSheet(
                     .background(Color.White.copy(alpha = 0.25f))
             )
 
-            // Header: J.A.R.V.I.S. + Minimize pill
+            // Clean Header: J.A.R.V.I.S. + Minimize pill only (no duplicate Task pill)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -977,59 +886,29 @@ private fun ControlCenterSheet(
                     letterSpacing = 0.4.sp,
                     color = StarkTextPrimary
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    color = GlassCardBg,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, GlassBorder),
+                    modifier = Modifier.clickable { onMinimize() }
                 ) {
-                    Surface(
-                        color = AppleColors.Orange.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(0.8.dp, AppleColors.Orange.copy(alpha = 0.55f)),
-                        modifier = Modifier.clickable { onOpenTaskDialog() }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "Start Step Task",
-                                tint = AppleColors.Orange,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "✦ Task",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AppleColors.Orange
-                            )
-                        }
-                    }
-                    Surface(
-                        color = GlassCardBg,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, GlassBorder),
-                        modifier = Modifier.clickable { onMinimize() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Minimize",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Minimize Controls",
-                                tint = StarkTextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Text(
+                            text = "Minimize",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StarkTextPrimary
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Minimize Controls",
+                            tint = StarkTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -1040,154 +919,7 @@ private fun ControlCenterSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Google Gemini-Style Rounded Ask Pill
-                Surface(
-                    color = GlassCardBg,
-                    shape = RoundedCornerShape(26.dp),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = uiState.textInput,
-                            onValueChange = onTextInputChange,
-                            placeholder = {
-                                Text(
-                                    text = "Ask J.A.R.V.I.S. (Hindi / English)...",
-                                    fontSize = 13.5.sp,
-                                    color = StarkTextSecondary.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color.Transparent,
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedTextColor = StarkTextPrimary,
-                                unfocusedTextColor = StarkTextPrimary,
-                                cursorColor = StarkNeonCyan
-                            ),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { onSubmitText() }),
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilledIconButton(
-                            onClick = onSubmitText,
-                            enabled = uiState.textInput.isNotBlank() && !uiState.isProcessing,
-                            shape = CircleShape,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = StarkNeonCyan,
-                                contentColor = StarkBgDeep,
-                                disabledContainerColor = Color.White.copy(alpha = 0.10f),
-                                disabledContentColor = StarkTextSecondary.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send command",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Minimal pill actions row under Ask bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isHindi = uiState.selectedLocale == SpeechLocaleOption.HINGLISH
-                    MinimalPillButton(
-                        label = if (isHindi) "hi-IN" else "en-IN",
-                        active = true,
-                        onClick = {
-                            onLocaleSelected(
-                                if (isHindi) SpeechLocaleOption.ENGLISH_IN else SpeechLocaleOption.HINGLISH
-                            )
-                        }
-                    )
-                    val pauseShort = when (uiState.speechPauseMode) {
-                        SpeechPauseMode.PATIENT -> "2.2s"
-                        SpeechPauseMode.BALANCED -> "1.5s"
-                        SpeechPauseMode.FAST -> "1.1s"
-                    }
-                    MinimalPillButton(
-                        label = "Pause: $pauseShort",
-                        active = uiState.speechPauseMode == SpeechPauseMode.PATIENT,
-                        onClick = {
-                            val nextMode = when (uiState.speechPauseMode) {
-                                SpeechPauseMode.PATIENT -> SpeechPauseMode.BALANCED
-                                SpeechPauseMode.BALANCED -> SpeechPauseMode.FAST
-                                SpeechPauseMode.FAST -> SpeechPauseMode.PATIENT
-                            }
-                            onSpeechPauseModeSelected(nextMode)
-                        }
-                    )
-                    MinimalPillButton(
-                        label = "Google Mic",
-                        icon = Icons.Rounded.RecordVoiceOver,
-                        onClick = onOpenGoogleMicPopup
-                    )
-                    MinimalPillButton(
-                        label = "Scan Screen",
-                        icon = Icons.Rounded.TouchApp,
-                        onClick = {
-                            onRunQuickCommand("screen par kya dikh raha hai")
-                            onMinimize()
-                        }
-                    )
-                    MinimalPillButton(
-                        label = "Screenshot",
-                        icon = Icons.Rounded.CameraAlt,
-                        onClick = {
-                            onMinimize()
-                            onTakeScreenshot()
-                        }
-                    )
-                    MinimalPillButton(
-                        label = if (uiState.isScreenRecording) "Stop REC" else "Screen Rec",
-                        icon = if (uiState.isScreenRecording) Icons.Rounded.StopCircle else Icons.Rounded.Videocam,
-                        active = uiState.isScreenRecording,
-                        onClick = {
-                            onMinimize()
-                            onToggleScreenRecord()
-                        }
-                    )
-                    if (uiState.latestAssistantReply.isNotBlank()) {
-                        MinimalPillButton(
-                            label = "Replay",
-                            icon = Icons.Rounded.Replay,
-                            onClick = onReplayReply
-                        )
-                    }
-                    if (uiState.appLockEnabled) {
-                        MinimalPillButton(
-                            label = "Lock Now",
-                            icon = Icons.Rounded.Lock,
-                            onClick = onLockNow
-                        )
-                    }
-                    if (isCommandBusy && uiState.showCancelCommandButton) {
-                        MinimalPillButton(
-                            label = "Cancel Cmd",
-                            icon = Icons.Rounded.Close,
-                            onClick = onCancelCommand
-                        )
-                    }
-                }
-
-                // Apple Control Center 3x2 Big Squircle Toggle Tiles
+                // Main 3x2 Apple Control Center Toggle Tiles (each appears ONCE in the menu)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1207,7 +939,7 @@ private fun ControlCenterSheet(
                             modifier = Modifier.weight(1f)
                         )
                         AppleToggleTile(
-                            title = "Background Orb",
+                            title = "Floating Orb",
                             subtitle = if (uiState.isOverlayRunning) "Running" else "Off",
                             icon = Icons.Rounded.BubbleChart,
                             active = uiState.isOverlayRunning,
@@ -1273,175 +1005,14 @@ private fun ControlCenterSheet(
                     }
                 }
 
-                // Jarvis Operating Manual Quick Toggle Card (Full Non-Money Control Playbook)
-                Surface(
-                    color = if (uiState.operatingManualEnabled) StarkEmerald.copy(alpha = 0.14f) else GlassCardBg,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (uiState.operatingManualEnabled) StarkEmerald.copy(alpha = 0.45f) else GlassBorder
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenOperatingManual() }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (uiState.operatingManualEnabled) StarkEmerald else Color.White.copy(alpha = 0.10f)
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MenuBook,
-                                contentDescription = null,
-                                tint = if (uiState.operatingManualEnabled) StarkBgDeep else StarkTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Operating Manual",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = if (uiState.operatingManualEnabled) {
-                                    "ON · Full Control · Money/Payment Sites Excluded"
-                                } else {
-                                    "OFF · Tap to open playbook"
-                                },
-                                fontSize = 10.5.sp,
-                                color = if (uiState.operatingManualEnabled) StarkEmerald else StarkTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Switch(
-                            checked = uiState.operatingManualEnabled,
-                            onCheckedChange = onToggleOperatingManual
-                        )
-                    }
-                }
-
-                // Recent Step-by-Step Tasks (v9.6)
-                if (uiState.recentTasks.isNotEmpty()) {
-                    Surface(
-                        color = GlassCardBg,
-                        shape = RoundedCornerShape(22.dp),
-                        border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.28f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                GeminiSparkleGlyph(
-                                    isAnimating = false,
-                                    status = TaskRunStatus.COMPLETED,
-                                    phaseColor = StarkNeonCyan,
-                                    accentColor = StarkMarkGold,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Recent Step-by-Step Tasks",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = StarkTextPrimary
-                                )
-                            }
-                            uiState.recentTasks.take(5).forEachIndexed { idx, task ->
-                                if (idx > 0) MenuHairline()
-                                val badgeCol = when (task.status) {
-                                    TaskRunStatus.COMPLETED -> StarkEmerald
-                                    TaskRunStatus.FAILED, TaskRunStatus.BLOCKED -> StarkCrimson
-                                    TaskRunStatus.CANCELLED -> StarkTextSecondary
-                                    else -> StarkNeonCyan
-                                }
-                                val badgeTxt = when (task.status) {
-                                    TaskRunStatus.COMPLETED -> "✓ ${task.totalCount}/${task.totalCount}"
-                                    TaskRunStatus.CANCELLED -> "STOP"
-                                    TaskRunStatus.FAILED -> "FAIL"
-                                    TaskRunStatus.BLOCKED -> "LOCK"
-                                    else -> "${task.completedCount}/${task.totalCount}"
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = task.title,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = StarkTextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = task.goal,
-                                            fontSize = 10.sp,
-                                            color = StarkTextSecondary.copy(alpha = 0.78f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Surface(
-                                        color = badgeCol.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(50),
-                                        border = BorderStroke(0.6.dp, badgeCol.copy(alpha = 0.55f))
-                                    ) {
-                                        Text(
-                                            text = badgeTxt,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = badgeCol,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.08f))
-                                            .clickable { onRerunTaskPlan(task.goal) }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = "Re-run task",
-                                            tint = StarkNeonCyan,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 val applePalette = rememberApplePalette(isDark = true)
                 val upcomingReminders = uiState.reminders.count { it.enabled && !it.completed }
+                val isHindi = uiState.selectedLocale == SpeechLocaleOption.HINGLISH
+                val pauseShort = when (uiState.speechPauseMode) {
+                    SpeechPauseMode.PATIENT -> "2.2s"
+                    SpeechPauseMode.BALANCED -> "1.5s"
+                    SpeechPauseMode.FAST -> "1.1s"
+                }
 
                 // Category 1: PRODUCTIVITY & AI
                 AppleSectionHeader(title = "Productivity & AI", palette = applePalette)
@@ -1449,18 +1020,30 @@ private fun ControlCenterSheet(
                     AppleGroupedRow(
                         icon = Icons.Rounded.Forum,
                         badgeColor = AppleColors.Blue,
-                        title = "Gemini Chat (Long + Tasks)",
-                        subtitle = "${uiState.chatHistory.size} turns · ${uiState.chatReplyMode.label} · ${uiState.modelName}",
+                        title = "Gemini Chat (Text & Long)",
+                        subtitle = "${uiState.chatHistory.size} turns · ${uiState.modelName}",
+                        infoText = "Long conversations, typed questions aur task follow-ups yahan karein.",
                         palette = applePalette,
                         onClick = onOpenChat
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        badgeColor = AppleColors.Green,
+                        title = "Step-by-Step Task",
+                        subtitle = if (uiState.recentTasks.isNotEmpty()) "${uiState.recentTasks.size} recent · Run guided task" else "Multi-step guided tasks",
+                        infoText = "Koi bhi multi-step kaam dein — Jarvis step-by-step screen dekh kar pura karegi.",
+                        palette = applePalette,
+                        onClick = onOpenTaskDialog
                     )
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
                         icon = Icons.Rounded.EditNote,
                         badgeColor = AppleColors.Yellow,
                         iconTint = Color(0xFF1C1C1E),
-                        title = "Apple Notes (Voice + Text)",
-                        subtitle = if (uiState.appleNotes.isNotEmpty()) "${uiState.appleNotes.size} saved · Voice write & Q&A" else "Write or dictate notes by voice",
+                        title = "Apple Notes",
+                        subtitle = "${uiState.appleNotes.size} notes",
+                        infoText = "Voice se notes likhein, padhwayein ya sawal poochein.",
                         palette = applePalette,
                         onClick = onOpenNotes
                     )
@@ -1468,60 +1051,118 @@ private fun ControlCenterSheet(
                     AppleGroupedRow(
                         icon = Icons.Rounded.Alarm,
                         badgeColor = AppleColors.Orange,
-                        title = "Reminders (Custom Alerts)",
-                        subtitle = if (upcomingReminders > 0) "$upcomingReminders active · Voice set/delete" else "Set or delete reminders by voice",
+                        title = "Reminders",
+                        subtitle = if (upcomingReminders > 0) "$upcomingReminders active" else "None active",
+                        infoText = "Voice ya manual se custom alarms aur reminders lagayein ya hatayein.",
                         palette = applePalette,
                         onClick = onOpenReminders
                     )
-                    AppleInsetDivider(palette = applePalette)
-                    AppleGroupedRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        badgeColor = AppleColors.Green,
-                        title = "Step-by-Step Task",
-                        subtitle = "Run multi-step Gemini guided tasks",
-                        palette = applePalette,
-                        onClick = onOpenTaskDialog
-                    )
                 }
 
-                // Category 2: CAMERA, 3D LIDAR & OVERLAY
-                AppleSectionHeader(title = "Camera, 3D LiDAR & Overlay", palette = applePalette)
+                // Category 2: VOICE, SPEECH & CAPTURE
+                AppleSectionHeader(title = "Voice, Speech & Capture", palette = applePalette)
                 AppleGroupedCard(palette = applePalette) {
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        badgeColor = AppleColors.Blue,
+                        title = "Speech Language",
+                        trailingText = if (isHindi) "hi-IN" else "en-IN",
+                        showChevron = false,
+                        infoText = "Hindi/Hinglish (hi-IN) aur Indian English (en-IN) ke beech switch karein.",
+                        palette = applePalette,
+                        onClick = {
+                            onLocaleSelected(
+                                if (isHindi) SpeechLocaleOption.ENGLISH_IN else SpeechLocaleOption.HINGLISH
+                            )
+                        }
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Timer,
+                        badgeColor = AppleColors.Indigo,
+                        title = "Speech Pause Wait",
+                        trailingText = pauseShort,
+                        showChevron = false,
+                        infoText = "Lambi baat bolte waqt Jarvis kitni der ruke: Patient 2.2s, Balanced 1.5s, Fast 1.1s.",
+                        palette = applePalette,
+                        onClick = {
+                            val nextMode = when (uiState.speechPauseMode) {
+                                SpeechPauseMode.PATIENT -> SpeechPauseMode.BALANCED
+                                SpeechPauseMode.BALANCED -> SpeechPauseMode.FAST
+                                SpeechPauseMode.FAST -> SpeechPauseMode.PATIENT
+                            }
+                            onSpeechPauseModeSelected(nextMode)
+                        }
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.Hearing,
+                        badgeColor = AppleColors.Green,
+                        title = "Google Mic Popup",
+                        trailingText = "Tap",
+                        showChevron = false,
+                        infoText = "Android ka built-in Google Mic popup sidha kholne ke liye.",
+                        palette = applePalette,
+                        onClick = onOpenGoogleMicPopup
+                    )
+                    if (uiState.latestAssistantReply.isNotBlank()) {
+                        AppleInsetDivider(palette = applePalette)
+                        AppleGroupedRow(
+                            icon = Icons.Rounded.Replay,
+                            badgeColor = AppleColors.Teal,
+                            iconTint = Color(0xFF001C24),
+                            title = "Replay Last Reply",
+                            trailingText = "Play",
+                            showChevron = false,
+                            palette = applePalette,
+                            onClick = onReplayReply
+                        )
+                    }
+                    AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
                         icon = Icons.Rounded.DocumentScanner,
                         badgeColor = AppleColors.Teal,
                         iconTint = Color(0xFF001C24),
                         title = "Apple 3D LiDAR & Scanner",
-                        subtitle = "3D Depth Mesh · PDF · Scan & Google Search",
+                        infoText = "Camera se 3D LiDAR scan, PDF document scan aur Google visual search karein.",
                         palette = applePalette,
                         onClick = onOpenScanner
                     )
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
-                        icon = Icons.Rounded.BubbleChart,
+                        icon = Icons.Rounded.CameraAlt,
                         badgeColor = AppleColors.Blue,
-                        title = if (uiState.isOverlayRunning) "Floating Orb (Active)" else "Floating Orb (OFF)",
-                        subtitle = "Direct 3D scan & cross-app voice control",
+                        title = "Screenshot",
+                        trailingText = "Capture",
+                        showChevron = false,
+                        infoText = "Turant full-screen screenshot lekar Gallery me save karein.",
                         palette = applePalette,
-                        trailingText = if (uiState.isOverlayRunning) "ON" else "OFF",
-                        onClick = onToggleOverlay
+                        onClick = {
+                            onMinimize()
+                            onTakeScreenshot()
+                        }
                     )
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
-                        icon = if (uiState.screenCastEnabled) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
-                        badgeColor = AppleColors.Indigo,
-                        title = "Live Screen Cast Q&A",
-                        subtitle = if (uiState.screenCastEnabled) "ON · Gemini Vision reading live screen" else "Tap to turn ON screen analysis",
+                        icon = if (uiState.isScreenRecording) Icons.Rounded.StopCircle else Icons.Rounded.Videocam,
+                        badgeColor = if (uiState.isScreenRecording) AppleColors.Red else AppleColors.Purple,
+                        title = "Screen Recording",
+                        trailingText = if (uiState.isScreenRecording) "Stop REC" else "Start",
+                        showChevron = false,
+                        infoText = "HD screen recording start ya stop karein (banking apps par auto-blocked).",
                         palette = applePalette,
-                        trailingText = if (uiState.screenCastEnabled) "ON" else "OFF",
-                        onClick = onToggleScreenCast
+                        onClick = {
+                            onMinimize()
+                            onToggleScreenRecord()
+                        }
                     )
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
                         icon = Icons.Rounded.Tune,
                         badgeColor = AppleColors.Purple,
                         title = "Orb HUD Customizer",
-                        subtitle = "${uiState.orbHudConfig.opacityPercent}% glass · ${uiState.orbHudConfig.enabledBuiltIns.size} buttons",
+                        trailingText = "${uiState.orbHudConfig.opacityPercent}%",
+                        infoText = "Floating Orb ki transparency aur buttons customize karein.",
                         palette = applePalette,
                         onClick = onOpenOrbCustomizer
                     )
@@ -1534,11 +1175,8 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.AutoAwesome,
                         badgeColor = AppleColors.Pink,
                         title = "Instructions & Hansi-Majak",
-                        subtitle = if (!uiState.customInstructionsEnabled) {
-                            "Paused · Humor ${if (uiState.permanentHumorEnabled) "ON" else "OFF"}"
-                        } else {
-                            "$activeRulesCount rules active · Humor ${if (uiState.permanentHumorEnabled) "ON" else "OFF"}"
-                        },
+                        trailingText = if (uiState.customInstructionsEnabled) "$activeRulesCount rules" else "Paused",
+                        infoText = "Apne personal rules aur Hansi-Majak (Humor) mode manage karein.",
                         palette = applePalette,
                         onClick = onOpenInstructions
                     )
@@ -1546,10 +1184,16 @@ private fun ControlCenterSheet(
                     AppleGroupedRow(
                         icon = Icons.Rounded.MenuBook,
                         badgeColor = AppleColors.Green,
-                        title = "Jarvis Operating Manual",
-                        subtitle = if (uiState.operatingManualEnabled) "ON · Active user guide rules" else "OFF · Tap to view or enable",
+                        title = "Operating Manual",
+                        infoText = "Full non-money device control playbook (banking/payment sites excluded).",
                         palette = applePalette,
-                        trailingText = if (uiState.operatingManualEnabled) "ON" else "OFF",
+                        showChevron = false,
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.operatingManualEnabled,
+                                onCheckedChange = onToggleOperatingManual
+                            )
+                        },
                         onClick = onOpenOperatingManual
                     )
                     AppleInsetDivider(palette = applePalette)
@@ -1558,7 +1202,8 @@ private fun ControlCenterSheet(
                         badgeColor = AppleColors.Teal,
                         iconTint = Color(0xFF001C24),
                         title = "Personal Linked Apps",
-                        subtitle = "${uiState.linkedApps.count { it.enabled }} linked · Read Info & Control",
+                        trailingText = "${uiState.linkedApps.count { it.enabled }} linked",
+                        infoText = "Apne personal apps link karein taaki Jarvis unhe khol sake aur jankari padh sake.",
                         palette = applePalette,
                         onClick = onOpenLinkedApps
                     )
@@ -1567,26 +1212,31 @@ private fun ControlCenterSheet(
                 // Category 4: SECURITY & SYSTEM
                 AppleSectionHeader(title = "Security & System", palette = applePalette)
                 AppleGroupedCard(palette = applePalette, modifier = Modifier.animateContentSize()) {
-                    val lockChip = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"
-                    val voiceChip = if (uiState.voiceLockEnabled) {
-                        "Voice Lock (${uiState.voiceProfiles.count { it.enabled }})"
-                    } else {
-                        "Voice Lock OFF"
-                    }
                     AppleGroupedRow(
                         icon = Icons.Rounded.Fingerprint,
                         badgeColor = if (uiState.appLockEnabled || uiState.voiceLockEnabled) AppleColors.Green else AppleColors.Red,
                         title = "Voice Lock, App Lock & Patterns",
-                        subtitle = "$lockChip · $voiceChip · ${uiState.learnedPatterns.size} patterns",
+                        infoText = "Fingerprint/PIN App Lock, Voice Lock, Noise Cancellation aur Learned Patterns.",
                         palette = applePalette,
                         onClick = onOpenVoiceSecurity
                     )
+                    if (uiState.appLockEnabled) {
+                        AppleInsetDivider(palette = applePalette)
+                        AppleGroupedRow(
+                            icon = Icons.Rounded.Lock,
+                            badgeColor = AppleColors.Orange,
+                            title = "Lock App Now",
+                            showChevron = false,
+                            palette = applePalette,
+                            onClick = onLockNow
+                        )
+                    }
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
                         icon = Icons.Rounded.Security,
                         badgeColor = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) AppleColors.Orange else AppleColors.Green,
                         title = "Permissions & System Status",
-                        subtitle = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) "Action needed · Tap to expand" else "All core systems ready",
+                        subtitle = if (!uiState.micPermissionGranted || !uiState.apiKeyConfigured) "Action needed" else "Ready",
                         palette = applePalette,
                         showChevron = false,
                         trailingContent = {
@@ -1661,62 +1311,26 @@ private fun ControlCenterSheet(
                     AppleGroupedRow(
                         icon = Icons.Rounded.Terminal,
                         badgeColor = AppleColors.Indigo,
-                        title = "Chat & Live Telemetry",
-                        subtitle = "${uiState.chatHistory.size} turns · ${uiState.logs.size} logs",
+                        title = "Live Logs",
+                        subtitle = "${uiState.logs.size} events",
                         palette = applePalette,
                         showChevron = false,
                         trailingContent = {
                             Icon(
-                                imageVector = if (telemetryExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
+                                imageVector = if (logsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
                                 contentDescription = null,
                                 tint = applePalette.labelTertiary,
                                 modifier = Modifier.size(18.dp)
                             )
                         },
-                        onClick = { telemetryExpanded = !telemetryExpanded }
+                        onClick = { logsExpanded = !logsExpanded }
                     )
-                    if (telemetryExpanded) {
+                    if (logsExpanded) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            ConversationSummaryCard(
-                                userText = uiState.latestUserText,
-                                replyText = uiState.latestAssistantReply,
-                                actionSummary = uiState.latestActionSummary,
-                                chatHistory = uiState.chatHistory,
-                                isMuted = uiState.isMuted,
-                                onToggleMute = onToggleMute,
-                                onReplay = onReplayReply
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                QuickActionChip("Screenshot", Icons.Rounded.CameraAlt) {
-                                    onMinimize()
-                                    onTakeScreenshot()
-                                }
-                                QuickActionChip(
-                                    if (uiState.isScreenRecording) "Stop REC" else "Screen Rec",
-                                    Icons.Rounded.Videocam
-                                ) {
-                                    onMinimize()
-                                    onToggleScreenRecord()
-                                }
-                                QuickActionChip("Selfie", Icons.Rounded.CameraAlt) { onRunQuickCommand("selfie lo") }
-                                QuickActionChip("Torch", Icons.Rounded.FlashlightOn) { onRunQuickCommand("torch toggle") }
-                                QuickActionChip("Next Song", Icons.Rounded.SkipNext) { onRunQuickCommand("next song") }
-                                QuickActionChip("YouTube", Icons.Rounded.PlayCircle) { onRunQuickCommand("open youtube") }
-                                QuickActionChip("5m Timer", Icons.Rounded.Timer) { onRunQuickCommand("5 minute timer") }
-                                QuickActionChip("Notes", Icons.Rounded.NoteAdd) { onOpenNotes() }
-                                QuickActionChip("Status", Icons.Rounded.Memory) { onRunQuickCommand("system status") }
-                                QuickActionChip("Maps", Icons.Rounded.Map) { onRunQuickCommand("directions to nearest petrol pump") }
-                            }
                             DebugConsolePanel(
                                 pipeline = uiState.pipeline,
                                 logs = uiState.logs,
@@ -1731,7 +1345,8 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.Settings,
                         badgeColor = AppleColors.Gray,
                         title = "Settings",
-                        subtitle = "API key, Gemini model & v10.0.0 preferences",
+                        trailingText = "v10.0.2",
+                        infoText = "Gemini API key, model selection, female voice aur engine settings.",
                         palette = applePalette,
                         onClick = onOpenSettings
                     )
@@ -1740,7 +1355,7 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.Info,
                         badgeColor = AppleColors.Blue,
                         title = "User Guide",
-                        subtitle = "Setup steps & Hindi/English commands",
+                        infoText = "Setup steps aur Hindi/English voice commands ki guide.",
                         palette = applePalette,
                         onClick = onOpenGuide
                     )
@@ -1748,8 +1363,8 @@ private fun ControlCenterSheet(
                     AppleGroupedRow(
                         icon = Icons.Rounded.StopCircle,
                         badgeColor = AppleColors.Red,
-                        title = "Emergency Stop (Kill Switch)",
-                        subtitle = "Full stop: Screen Cast, Auto-Listen, Torch & Voice",
+                        title = "Emergency Stop",
+                        infoText = "Screen Cast, Auto-Listen, Torch aur Voice ko turant band karne ka Kill Switch.",
                         palette = applePalette,
                         showChevron = false,
                         onClick = onKillSwitchClick
@@ -2193,16 +1808,15 @@ private fun QuickTaskLaunchDialog(
                         text = "Naya Task (चरण-दर-चरण)",
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = StarkTextPrimary
+                        color = StarkTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppleInfoIconButton(
+                        title = "Step-by-Step Task",
+                        infoText = "Apna goal likhein — Jarvis use chhote charano mein baant kar ek-ek karke poora karegi.",
+                        tint = StarkNeonCyan
                     )
                 }
-
-                Text(
-                    text = "Apna goal likhein — Jarvis use chhote charano mein baant kar ek-ek karke poora karegi.",
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = StarkTextSecondary
-                )
 
                 OutlinedTextField(
                     value = draft,

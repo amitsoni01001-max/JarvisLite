@@ -80,6 +80,7 @@ import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceLockSensitivity
 import com.jarvislite.app.security.AppLockManager
 import com.jarvislite.app.security.BiometricHardwareStatus
+import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkBorderCyan
 import com.jarvislite.app.ui.theme.StarkCrimson
@@ -304,7 +305,7 @@ fun VoiceSecurityScreen(
                             color = StarkMarkGold
                         )
                         Text(
-                            text = "v9.1 · App Lock · Voice Lock · Noise Cancel · Patterns",
+                            text = "App Lock · Voice · Speed",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.5.sp,
                             color = StarkTextSecondary
@@ -536,12 +537,16 @@ private fun AppLockTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("App Lock (Fingerprint & Passcode)", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
-                Text(
-                    "Sirf aapka Fingerprint ya allowed logo ke Passcode se app khulega.",
-                    fontSize = 11.5.sp,
-                    color = StarkTextSecondary
+                AppleInfoIconButton(
+                    title = "App Lock",
+                    infoText = "Sirf aapka Fingerprint ya allowed logo ke Passcode se app khulega.",
+                    tint = StarkNeonCyan
                 )
             }
             Switch(checked = uiState.appLockEnabled, onCheckedChange = onToggleAppLock)
@@ -564,9 +569,9 @@ private fun AppLockTabContent(
                     Text("Fingerprint Unlock", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
                     Text(
                         when (uiState.biometricStatus) {
-                            BiometricHardwareStatus.READY -> "Ready — phone me registered fingerprints allowed hain"
-                            BiometricHardwareStatus.NOT_ENROLLED -> "Phone settings me pehle fingerprint add karein"
-                            BiometricHardwareStatus.UNAVAILABLE -> "Hardware unavailable — Passcode mode active"
+                            BiometricHardwareStatus.READY -> "Ready"
+                            BiometricHardwareStatus.NOT_ENROLLED -> "Add fingerprint in phone settings"
+                            BiometricHardwareStatus.UNAVAILABLE -> "Passcode mode active"
                         },
                         fontSize = 11.sp,
                         color = if (uiState.biometricStatus == BiometricHardwareStatus.READY) StarkEmerald else StarkMarkGold
@@ -616,12 +621,20 @@ private fun AppLockTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("Owner Passcode", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkMarkGold)
-                Text(
-                    if (owner != null) "Configured for ${owner.name} (Encrypted SHA-256)" else "Not set yet — recommended backup to Fingerprint",
-                    fontSize = 11.5.sp,
-                    color = StarkTextSecondary
+                AppleInfoIconButton(
+                    title = "Owner Passcode",
+                    infoText = if (owner != null) {
+                        "Configured for ${owner.name} (Encrypted SHA-256 backup to Fingerprint)."
+                    } else {
+                        "Not set yet — recommended encrypted SHA-256 backup to Fingerprint."
+                    },
+                    tint = StarkNeonCyan
                 )
             }
             Button(
@@ -640,9 +653,17 @@ private fun AppLockTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("Allowed People (${guests.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
-                Text("Apne family ya dost ko unka alag passcode allow karein.", fontSize = 11.sp, color = StarkTextSecondary)
+                AppleInfoIconButton(
+                    title = "Allowed People",
+                    infoText = "Apne family ya dost ko unka alag passcode allow karein.",
+                    tint = StarkNeonCyan
+                )
             }
             Button(
                 onClick = onOpenAddPersonDialog,
@@ -715,12 +736,16 @@ private fun VoiceLockTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("Voice Lock (Sirf Meri / Allowed Aawaz)", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
-                Text(
-                    "On-device voiceprint match hone par hi command Gemini ko jayega.",
-                    fontSize = 11.5.sp,
-                    color = StarkTextSecondary
+                AppleInfoIconButton(
+                    title = "Voice Lock",
+                    infoText = "On-device voiceprint match hone par hi command Gemini ko jayega.",
+                    tint = StarkNeonCyan
                 )
             }
             Switch(
@@ -841,7 +866,14 @@ private fun VoiceLockTabContent(
 
     // 3. Enrolled Profiles List
     SecurityCard {
-        Text("Enrolled Voices (${uiState.voiceProfiles.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Enrolled Voices (${uiState.voiceProfiles.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
+            AppleInfoIconButton(
+                title = "Enrolled Voices",
+                infoText = "Voice profiles encrypted on-device store hote hain. Upar se 3 voice samples record karke apni aawaz enroll karein.",
+                tint = StarkNeonCyan
+            )
+        }
         if (uiState.voiceProfiles.isEmpty()) {
             Text(
                 "Abhi koi voice enrolled nahi hai. Upar apni 3 voice samples record karein.",
@@ -875,15 +907,25 @@ private fun VoiceLockTabContent(
 
     // 4. Noise Cancellation + Wake-Word Guard
     SecurityCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = StarkMarkGold)
-            Text("Noise Cancellation & Stray-Voice Filter", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkMarkGold)
+            Text(
+                "Noise Cancellation & Stray-Voice Filter",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = StarkMarkGold,
+                modifier = Modifier.weight(1f)
+            )
+            AppleInfoIconButton(
+                title = "Noise Cancellation DSP",
+                infoText = "Safe Software DSP (120Hz High-Pass + FFT Spectral Subtraction — zero hardware HAL crash risk) fan/TV/background noise kaat deta hai.",
+                tint = StarkNeonCyan
+            )
         }
-        Text(
-            "Safe Software DSP (120Hz High-Pass + FFT Spectral Subtraction — zero hardware HAL crash risk) fan/TV/background noise kaat deta hai.",
-            fontSize = 11.5.sp,
-            color = StarkTextSecondary
-        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NoiseCancellationLevel.entries.forEach { lvl ->
                 FilterChip(
@@ -899,12 +941,16 @@ private fun VoiceLockTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("Wake-Word Guard (Auto-Listen)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
-                Text(
-                    "ON hone par background Auto-Listen sirf 'Jarvis' bolne par hi command lega.",
-                    fontSize = 11.sp,
-                    color = StarkTextSecondary
+                AppleInfoIconButton(
+                    title = "Wake-Word Guard",
+                    infoText = "ON hone par background Auto-Listen sirf 'Jarvis' bolne par hi command lega.",
+                    tint = StarkNeonCyan
                 )
             }
             Switch(checked = uiState.wakeWordAutoListenOnly, onCheckedChange = onSetWakeWordAutoListenOnly)
@@ -915,18 +961,29 @@ private fun VoiceLockTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("\"Hey Jarvis\" Always-Ready Wake Word", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
-                Text(
-                    "ON hone par 'Jarvis' / 'Hey Jarvis' bolte hi listening chalu ho jayegi (Voice Lock active hone par PCM verify karega).",
-                    fontSize = 11.sp,
-                    color = StarkTextSecondary
+                AppleInfoIconButton(
+                    title = "Hey Jarvis Wake Word",
+                    infoText = "ON hone par 'Jarvis' / 'Hey Jarvis' bolte hi listening chalu ho jayegi (Voice Lock active hone par PCM verify karega).",
+                    tint = StarkNeonCyan
                 )
             }
             Switch(checked = uiState.wakeWordAlwaysOn, onCheckedChange = onSetWakeWordAlwaysOn)
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-        Text("Speech Pause Patience (Long Commands)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Speech Pause Patience (Long Commands)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
+            AppleInfoIconButton(
+                title = "Speech Pause Patience",
+                infoText = "Lambi baat ya multi-step command bolte waqt rukne ke liye extra time deta hai.",
+                tint = StarkNeonCyan
+            )
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SpeechPauseMode.entries.forEach { mode ->
                 FilterChip(
@@ -964,14 +1021,12 @@ private fun PatternsAndSpeedTabContent(
         ) {
             Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Speed, contentDescription = null, tint = StarkNeonCyan)
-                Column {
-                    Text("Turbo Speed Mode", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
-                    Text(
-                        "Fast smart Screen Cast skip, keep-alive HTTP & instant pattern recall.",
-                        fontSize = 11.sp,
-                        color = StarkTextSecondary
-                    )
-                }
+                Text("Turbo Speed Mode", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
+                AppleInfoIconButton(
+                    title = "Turbo Speed Mode",
+                    infoText = "Fast smart Screen Cast skip, keep-alive HTTP & instant pattern recall.",
+                    tint = StarkNeonCyan
+                )
             }
             Switch(checked = uiState.turboSpeedMode, onCheckedChange = onSetTurboSpeedMode)
         }
@@ -981,12 +1036,16 @@ private fun PatternsAndSpeedTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("Personal Command Pattern Learning", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = StarkTextPrimary)
-                Text(
-                    "Baar-baar bole gaye commands ko yaad rakh kar <10 ms me chalaata hai (Safety check active rahta hai).",
-                    fontSize = 11.sp,
-                    color = StarkTextSecondary
+                AppleInfoIconButton(
+                    title = "Pattern Learning",
+                    infoText = "Baar-baar bole gaye commands ko yaad rakh kar <10 ms me chalaata hai (Safety check active rahta hai).",
+                    tint = StarkNeonCyan
                 )
             }
             Switch(checked = uiState.patternLearningEnabled, onCheckedChange = onSetPatternLearningEnabled)
@@ -1053,7 +1112,14 @@ private fun PatternsAndSpeedTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Learned Habits (${uiState.learnedPatterns.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Learned Habits (${uiState.learnedPatterns.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
+                AppleInfoIconButton(
+                    title = "Learned Habits & Safety",
+                    infoText = "Jaise-jaise aap commands denge, Jarvis aapke bolne ka pattern seekhta jayega.\n\nSafety: Learned patterns aur Voice Lock se Banking/UPI blocklist ya confirmation dialogs kabhi bypass nahi hote.",
+                    tint = StarkEmerald
+                )
+            }
             if (uiState.learnedPatterns.isNotEmpty()) {
                 TextButton(onClick = onClearLearnedPatterns) {
                     Text("Clear All", color = StarkCrimson, fontSize = 12.sp)
@@ -1062,7 +1128,7 @@ private fun PatternsAndSpeedTabContent(
         }
         if (uiState.learnedPatterns.isEmpty()) {
             Text(
-                "Jaise-jaise aap commands denge, Jarvis aapke bolne ka pattern yahan automatically seekhta jayega.",
+                "Abhi koi pattern learned nahi hai.",
                 fontSize = 11.5.sp,
                 color = StarkTextSecondary
             )
@@ -1105,27 +1171,6 @@ private fun PatternsAndSpeedTabContent(
                     }
                 }
             }
-        }
-    }
-
-    // Safety Note
-    Surface(
-        color = Color(0xFF062925),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, StarkEmerald.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(Icons.Rounded.Shield, contentDescription = null, tint = StarkEmerald, modifier = Modifier.size(18.dp))
-            Text(
-                "Safety: Learned patterns aur Voice Lock se Banking/UPI blocklist ya confirmation dialogs kabhi bypass nahi hote.",
-                fontSize = 11.sp,
-                color = StarkEmerald
-            )
         }
     }
 }

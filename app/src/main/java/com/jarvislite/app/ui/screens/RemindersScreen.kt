@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WarningAmber
 import com.jarvislite.app.ui.theme.AppleColors
+import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.rememberApplePalette
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -192,7 +193,7 @@ fun RemindersScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "Reminders",
@@ -212,14 +213,12 @@ fun RemindersScreen(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
+                    AppleInfoIconButton(
+                        title = "Reminders & Voice",
+                        infoText = "Voice + customizable alerts & repeat schedules.\n\nMic button dabakar bolein:\n• \"Kal 8 baje dawai ka reminder lagao\"\n• \"dawai reminder hatao\"",
+                        palette = palette
+                    )
                 }
-                Text(
-                    text = "Voice + customizable alerts & repeat schedules",
-                    fontSize = 11.5.sp,
-                    color = palette.labelSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
             Surface(
                 color = if (uiState.isListening) AppleColors.Red else AppleColors.Blue.copy(alpha = 0.16f),
@@ -270,36 +269,6 @@ fun RemindersScreen(
                         color = Color.White
                     )
                 }
-            }
-        }
-
-        // Apple-clean Voice Reminder helper hint
-        Surface(
-            color = palette.groupedCard,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(0.6.dp, palette.separator.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .clickable { onStartVoiceListening() }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = null,
-                    tint = if (uiState.isListening) AppleColors.Red else AppleColors.Blue,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = if (uiState.isListening) "Listening... बोलें: 'dawai reminder lagao' ya 'hatao'" else "Tap mic & say: \"Kal 8 baje dawai ka reminder lagao\" or \"dawai reminder hatao\"",
-                    fontSize = 11.2.sp,
-                    color = palette.labelSecondary,
-                    maxLines = 2
-                )
             }
         }
 

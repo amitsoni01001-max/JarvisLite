@@ -2,6 +2,7 @@ package com.jarvislite.app
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,21 +45,22 @@ class JarvisApplication : Application() {
             runCatching {
                 val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                 val summary = "[$timestamp] $tag: $message"
-                context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(KEY_LAST_CRASH, summary.take(900))
-                    .commit()
+                if (Looper.myLooper() == Looper.getMainLooper()) editor.apply() else editor.commit()
             }
         }
 
         fun markMicNativeAttempt(context: Context, stage: String) {
             runCatching {
-                context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_MIC_IN_PROGRESS, true)
                     .putString(KEY_MIC_STAGE, stage)
                     .putLong(KEY_MIC_TS, System.currentTimeMillis())
-                    .commit()
+                // Keep synchronous commit() only on background IO threads (survives native SIGABRT) without blocking UI.
+                if (Looper.myLooper() != Looper.getMainLooper()) editor.commit() else editor.apply()
             }
         }
 
@@ -68,7 +70,7 @@ class JarvisApplication : Application() {
                     .edit()
                     .putBoolean(KEY_MIC_IN_PROGRESS, false)
                     .remove(KEY_MIC_STAGE)
-                    .commit()
+                    .apply()
             }
         }
 

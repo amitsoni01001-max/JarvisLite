@@ -61,6 +61,7 @@ import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.InstalledAppCandidate
 import com.jarvislite.app.model.LinkedAppItem
 import com.jarvislite.app.model.LinkedAppMatcher
+import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkBorderCyan
 import com.jarvislite.app.ui.theme.StarkCrimson
@@ -182,6 +183,14 @@ fun LinkedAppsScreen(
                             color = StarkEmerald
                         )
                     }
+                },
+                actions = {
+                    AppleInfoIconButton(
+                        title = "Personal Linked Apps",
+                        infoText = "Apne personal Android apps ko yahan link karein. Voice se bolein \"<alias> se jankari lo\" ya \"<alias> khol kar ... karo\". Banking/UPI apps Safety Shield se hamesha blocked rahenge.",
+                        tint = StarkNeonCyan,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
                 }
             )
         }
@@ -194,33 +203,6 @@ fun LinkedAppsScreen(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Info card
-            Surface(
-                color = Color(0xFF0A1B29),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(13.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AddLink,
-                        contentDescription = null,
-                        tint = StarkNeonCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Apne personal Android apps ko yahan link karein. Voice se bolein \"<alias> se jankari lo\" ya \"<alias> khol kar ... karo\". Banking/UPI apps Safety Shield se hamesha blocked rahenge.",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = StarkTextSecondary
-                    )
-                }
-            }
-
             feedbackBanner?.let { banner ->
                 Surface(
                     color = StarkEmerald.copy(alpha = 0.14f),

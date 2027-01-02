@@ -1,9 +1,10 @@
 package com.jarvislite.app.voice
 
+import com.jarvislite.app.model.NoiseCancellationLevel
 import com.jarvislite.app.model.VoiceCaptureMode
 
 /**
- * Pure-Kotlin stability, throttling, and native-crash recovery policy for microphone capture.
+ * Pure-Kotlin stability, throttling, VAD calibration, and native-crash recovery policy for mic capture.
  * Kept free of Android framework imports so it is directly unit-testable offline and in JUnit.
  */
 object MicStabilityPolicy {
@@ -67,4 +68,53 @@ object MicStabilityPolicy {
         lastEmitMs: Long,
         minIntervalMs: Long = RMS_EMIT_INTERVAL_MS
     ): Boolean = lastEmitMs <= 0L || (nowMs - lastEmitMs) >= minIntervalMs
+
+    /**
+     * Capped exponential backoff so Auto-Listen recovers continuously without busy-looping
+     * and never silently stops while the toggle shows Continuous ON.
+     */
+    fun computeAutoListenBackoffMs(consecutiveErrors: Int): Long = when {
+        consecutiveErrors <= 1 -> 1_500L
+        consecutiveErrors == 2 -> 3_000L
+        consecutiveErrors == 3 -> 5_000L
+        consecutiveErrors == 4 -> 8_000L
+        else -> 12_000L
+    }
+
+    /**
+     * Alternates between explicit Google Speech service (avoiding buggy com.google.android.as)
+     * and system default SpeechRecognizer after a hard provider failure.
+     */
+    fun shouldUseExplicitGoogleRecognizerFirst(preferSystemDefault: Boolean): Boolean =
+        !preferSystemDefault
+
+    /**
+     * Speech onset RMS threshold calibrated for raw AudioSource.MIC (2x–3x quieter than VOICE_RECOGNITION).
+     */
+    fun speechOnsetThreshold(ambientRms: Float, level: NoiseCancellationLevel): Float {
+        val safeAmbient = ambientRms.coerceIn(0.005f, 0.12f)
+        return when (level) {
+            NoiseCancellationLevel.OFF ->
+                maxOf(0.022f, safeAmbient * 1.50f + 0.008f).coerceAtMost(0.18f)
+            NoiseCancellationLevel.STANDARD ->
+                maxOf(0.026f, safeAmbient * 1.58f + 0.010f).coerceAtMost(0.20f)
+            NoiseCancellationLevel.AGGRESSIVE ->
+                maxOf(0.045f, safeAmbient * 1.85f + 0.016f).coerceAtMost(0.24f)
+        }
+    }
+
+    /**
+     * Speech sustain RMS threshold calibrated for raw AudioSource.MIC so natural pauses stay open.
+     */
+    fun speechSustainThreshold(ambientRms: Float, level: NoiseCancellationLevel): Float {
+        val safeAmbient = ambientRms.coerceIn(0.005f, 0.12f)
+        return when (level) {
+            NoiseCancellationLevel.OFF ->
+                maxOf(0.011f, safeAmbient * 1.12f + 0.004f).coerceAtMost(0.10f)
+            NoiseCancellationLevel.STANDARD ->
+                maxOf(0.013f, safeAmbient * 1.15f + 0.005f).coerceAtMost(0.11f)
+            NoiseCancellationLevel.AGGRESSIVE ->
+                maxOf(0.020f, safeAmbient * 1.25f + 0.007f).coerceAtMost(0.13f)
+        }
+    }
 }

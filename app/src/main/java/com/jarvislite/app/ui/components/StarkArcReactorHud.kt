@@ -150,10 +150,10 @@ fun StarkGiantArcReactor(
     visualPhase: JarvisVisualPhase? = null,
     taskProgress: Float = 0f,
     isTaskActive: Boolean = false,
+    paused: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
     val resolvedPhase = visualPhase ?: JarvisVisualPhase.resolve(
         sensitiveAppActive = sensitiveAppActive,
         isStopped = isStopped,
@@ -162,20 +162,47 @@ fun StarkGiantArcReactor(
         isProcessing = isProcessing,
         isSpeaking = isSpeaking
     )
-    val targetPair = resolvedPhase.colors
-    val coreColor by animateColorAsState(
-        targetValue = Color(targetPair.coreArgb),
-        animationSpec = tween(durationMillis = 340),
-        label = "arc_core_color"
-    )
-    val accentColor by animateColorAsState(
-        targetValue = Color(targetPair.accentArgb),
-        animationSpec = tween(durationMillis = 340),
-        label = "arc_accent_color"
-    )
-    val whiteHot = remember(accentColor) { lerp(accentColor, Color.White, 0.70f) }
-    val deepGlow = remember(coreColor) { lerp(coreColor, Color(0xFF00060D), 0.78f) }
+    if (paused) {
+        StarkArcReactorCore(
+            resolvedPhase = resolvedPhase,
+            micGranted = micGranted,
+            screenCastEnabled = screenCastEnabled,
+            voiceRmsLevel = 0f,
+            taskProgress = taskProgress,
+            isTaskActive = isTaskActive,
+            dialSpinDeg = 0f,
+            outerSpinDeg = 0f,
+            boltAnimRad = 0f,
+            pulseWave01 = 0.5f,
+            coreBreath = 1.0f,
+            onClick = onClick,
+            modifier = modifier
+        )
+    } else {
+        AnimatedStarkArcReactor(
+            resolvedPhase = resolvedPhase,
+            micGranted = micGranted,
+            screenCastEnabled = screenCastEnabled,
+            voiceRmsLevel = voiceRmsLevel,
+            taskProgress = taskProgress,
+            isTaskActive = isTaskActive,
+            onClick = onClick,
+            modifier = modifier
+        )
+    }
+}
 
+@Composable
+private fun AnimatedStarkArcReactor(
+    resolvedPhase: JarvisVisualPhase,
+    micGranted: Boolean,
+    screenCastEnabled: Boolean,
+    voiceRmsLevel: Float,
+    taskProgress: Float,
+    isTaskActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
     val dialDurationMs = when (resolvedPhase) {
         JarvisVisualPhase.READY -> 26_000
         JarvisVisualPhase.LISTENING -> 9_000
@@ -274,6 +301,80 @@ fun StarkGiantArcReactor(
         label = "arc_rms"
     )
 
+    StarkArcReactorCore(
+        resolvedPhase = resolvedPhase,
+        micGranted = micGranted,
+        screenCastEnabled = screenCastEnabled,
+        voiceRmsLevel = rmsAnim,
+        taskProgress = taskProgress,
+        isTaskActive = isTaskActive,
+        dialSpinDeg = dialSpinDeg,
+        outerSpinDeg = outerSpinDeg,
+        boltAnimRad = boltAnimRad,
+        pulseWave01 = pulseWave01,
+        coreBreath = coreBreath,
+        onClick = onClick,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun StarkArcReactorCore(
+    resolvedPhase: JarvisVisualPhase,
+    micGranted: Boolean,
+    screenCastEnabled: Boolean,
+    voiceRmsLevel: Float,
+    taskProgress: Float,
+    isTaskActive: Boolean,
+    dialSpinDeg: Float,
+    outerSpinDeg: Float,
+    boltAnimRad: Float,
+    pulseWave01: Float,
+    coreBreath: Float,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val targetPair = resolvedPhase.colors
+    val coreColor by animateColorAsState(
+        targetValue = Color(targetPair.coreArgb),
+        animationSpec = tween(durationMillis = 340),
+        label = "arc_core_color"
+    )
+    val accentColor by animateColorAsState(
+        targetValue = Color(targetPair.accentArgb),
+        animationSpec = tween(durationMillis = 340),
+        label = "arc_accent_color"
+    )
+    val whiteHot = remember(accentColor) { lerp(accentColor, Color.White, 0.70f) }
+    val deepGlow = remember(coreColor) { lerp(coreColor, Color(0xFF00060D), 0.78f) }
+    val rmsAnim = voiceRmsLevel.coerceIn(0f, 1f)
+    val goldScale = if (resolvedPhase == JarvisVisualPhase.SHIELD_ALERT) 0.42f else 1.0f
+    val geminiViolet = remember { Color(0xFFA78BFA) }
+    val useGeminiSweep = resolvedPhase == JarvisVisualPhase.AI_THINKING ||
+        resolvedPhase == JarvisVisualPhase.EXECUTING ||
+        isTaskActive
+    val cachedSweepColors = remember(coreColor, accentColor, useGeminiSweep, goldScale) {
+        if (useGeminiSweep) {
+            listOf(
+                Color.Transparent,
+                coreColor.copy(alpha = 0.55f),
+                geminiViolet.copy(alpha = 0.72f),
+                StarkMarkGoldGlow.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f)),
+                Color.White.copy(alpha = 0.65f),
+                Color.Transparent
+            )
+        } else {
+            listOf(
+                Color.Transparent,
+                coreColor.copy(alpha = 0.42f),
+                accentColor.copy(alpha = 0.68f),
+                StarkMarkGold.copy(alpha = (0.50f * goldScale).coerceIn(0f, 1f)),
+                Color.Transparent
+            )
+        }
+    }
+
     val taskProgressAnim by animateFloatAsState(
         targetValue = taskProgress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 360),
@@ -312,7 +413,6 @@ fun StarkGiantArcReactor(
 
             val radius = minDim * 0.455f
             val energyPulse = computeSafeArcEnergyPulse(pulseWave01, 0f)
-            val goldScale = if (resolvedPhase == JarvisVisualPhase.SHIELD_ALERT) 0.42f else 1.0f
 
             // 1. Ambient radial halo + 3D volumetric glass sphere shading
             val ambientRadius = (minDim * 0.50f).coerceAtLeast(1f)
@@ -383,19 +483,14 @@ fun StarkGiantArcReactor(
                     style = Stroke(width = 0.75.dp.toPx())
                 )
 
-                // 144 precision graduation ticks every 2.5 degrees (major every 15 degrees in Stark Gold)
-                for (i in 0 until 144) {
-                    val deg = i * 2.5
-                    val isMajor = i % 6 == 0
-                    val isMid = i % 3 == 0
+                // 72 crisp graduation ticks every 5.0 degrees (major every 15 degrees in Stark Gold)
+                for (i in 0 until 72) {
+                    val deg = i * 5.0
+                    val isMajor = i % 3 == 0
                     val rad = Math.toRadians(deg)
                     val ca = cos(rad).toFloat()
                     val sa = sin(rad).toFloat()
-                    val tickOuter = when {
-                        isMajor -> radius * 0.928f
-                        isMid -> radius * 0.912f
-                        else -> radius * 0.905f
-                    }
+                    val tickOuter = if (isMajor) radius * 0.928f else radius * 0.908f
                     drawLine(
                         color = if (isMajor) {
                             StarkMarkGold.copy(alpha = (0.85f * goldScale).coerceIn(0f, 1f))
@@ -404,7 +499,7 @@ fun StarkGiantArcReactor(
                         },
                         start = Offset(cx + ca * rTickInner, cy + sa * rTickInner),
                         end = Offset(cx + ca * tickOuter, cy + sa * tickOuter),
-                        strokeWidth = (if (isMajor) 1.3f else 0.7f).dp.toPx(),
+                        strokeWidth = (if (isMajor) 1.3f else 0.75f).dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
@@ -609,19 +704,15 @@ fun StarkGiantArcReactor(
                 val nodeCenter = Offset(cx + ca * rNodeRing, cy + sa * rNodeRing)
                 val nodePulse = computeSafeArcEnergyPulse(pulseWave01, i * 0.42f)
                 if (isMainAxis) {
-                    val nodeGlowR = (7.5f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
+                    val nodeGlowR = (7.2f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.92f),
-                                accentColor.copy(alpha = (0.68f * nodePulse).coerceIn(0f, 1f)),
-                                coreColor.copy(alpha = (0.24f * nodePulse).coerceIn(0f, 1f)),
-                                Color.Transparent
-                            ),
-                            center = nodeCenter,
-                            radius = nodeGlowR
-                        ),
+                        color = coreColor.copy(alpha = (0.20f * nodePulse).coerceIn(0f, 1f)),
                         radius = nodeGlowR,
+                        center = nodeCenter
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = (0.52f * nodePulse).coerceIn(0f, 1f)),
+                        radius = nodeGlowR * 0.56f,
                         center = nodeCenter
                     )
                     drawCircle(
@@ -631,19 +722,15 @@ fun StarkGiantArcReactor(
                     )
                 } else {
                     // Warm golden energy pin nodes at intermediate 22.5-degree angles
-                    val goldGlowR = (5.6f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
+                    val goldGlowR = (5.4f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                StarkMarkGoldGlow.copy(alpha = (0.90f * goldScale).coerceIn(0f, 1f)),
-                                StarkMarkGold.copy(alpha = (0.68f * nodePulse * goldScale).coerceIn(0f, 1f)),
-                                StarkGoldMid.copy(alpha = (0.28f * nodePulse * goldScale).coerceIn(0f, 1f)),
-                                Color.Transparent
-                            ),
-                            center = nodeCenter,
-                            radius = goldGlowR
-                        ),
+                        color = StarkGoldMid.copy(alpha = (0.24f * nodePulse * goldScale).coerceIn(0f, 1f)),
                         radius = goldGlowR,
+                        center = nodeCenter
+                    )
+                    drawCircle(
+                        color = StarkMarkGold.copy(alpha = (0.58f * nodePulse * goldScale).coerceIn(0f, 1f)),
+                        radius = goldGlowR * 0.56f,
                         center = nodeCenter
                     )
                     drawCircle(
@@ -736,32 +823,10 @@ fun StarkGiantArcReactor(
                 )
             }
 
-            // 5a. Rotating liquid-plasma sweep shimmer on 0.81*R and 0.555*R
-            val geminiViolet = Color(0xFFA78BFA)
-            val useGeminiSweep = resolvedPhase == JarvisVisualPhase.AI_THINKING ||
-                resolvedPhase == JarvisVisualPhase.EXECUTING ||
-                isTaskActive
-            val sweepColors = if (useGeminiSweep) {
-                listOf(
-                    Color.Transparent,
-                    coreColor.copy(alpha = 0.55f),
-                    geminiViolet.copy(alpha = 0.72f),
-                    StarkMarkGoldGlow.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = 0.65f),
-                    Color.Transparent
-                )
-            } else {
-                listOf(
-                    Color.Transparent,
-                    coreColor.copy(alpha = 0.42f),
-                    accentColor.copy(alpha = 0.68f),
-                    StarkMarkGold.copy(alpha = (0.50f * goldScale).coerceIn(0f, 1f)),
-                    Color.Transparent
-                )
-            }
+            // 5a. Rotating liquid-plasma sweep shimmer on 0.81*R and 0.555*R (cached colors)
             rotate(degrees = dialSpinDeg * 1.15f, pivot = center) {
                 drawCircle(
-                    brush = Brush.sweepGradient(colors = sweepColors, center = center),
+                    brush = Brush.sweepGradient(colors = cachedSweepColors, center = center),
                     radius = radius * 0.81f,
                     center = center,
                     style = Stroke(width = 2.4.dp.toPx())
@@ -769,7 +834,7 @@ fun StarkGiantArcReactor(
             }
             rotate(degrees = -dialSpinDeg * 1.45f, pivot = center) {
                 drawCircle(
-                    brush = Brush.sweepGradient(colors = sweepColors, center = center),
+                    brush = Brush.sweepGradient(colors = cachedSweepColors, center = center),
                     radius = radius * 0.555f,
                     center = center,
                     style = Stroke(width = 2.8.dp.toPx())
@@ -950,26 +1015,22 @@ fun StarkGiantArcReactor(
                     auxPath = auxPath
                 )
 
-                // Localized starburst flares at the inner plasma ring and exact bolt docking tip
+                // Fast concentric starburst flares at the inner plasma ring and bolt docking tip
                 val flareRadii = floatArrayOf(rPlasma, boltLen)
                 for ((fIdx, fDist) in flareRadii.withIndex()) {
                     val fx = cx + dirX * fDist
                     val fy = cy + dirY * fDist
                     val fCenter = Offset(fx, fy)
                     val flarePulse = computeSafeArcEnergyPulse(pulseWave01, boltIdx * 0.7f + fIdx * 1.4f)
-                    val flareGlowR = ((if (isCardinal) 9.0f else 7.0f) * (0.85f + 0.25f * flarePulse)).dp.toPx().coerceAtLeast(1f)
+                    val flareGlowR = ((if (isCardinal) 8.5f else 6.8f) * (0.85f + 0.25f * flarePulse)).dp.toPx().coerceAtLeast(1f)
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.96f),
-                                accentColor.copy(alpha = (0.76f * flarePulse).coerceIn(0f, 1f)),
-                                coreColor.copy(alpha = (0.28f * flarePulse).coerceIn(0f, 1f)),
-                                Color.Transparent
-                            ),
-                            center = fCenter,
-                            radius = flareGlowR
-                        ),
+                        color = coreColor.copy(alpha = (0.22f * flarePulse).coerceIn(0f, 1f)),
                         radius = flareGlowR,
+                        center = fCenter
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = (0.56f * flarePulse).coerceIn(0f, 1f)),
+                        radius = flareGlowR * 0.56f,
                         center = fCenter
                     )
                     drawCircle(
@@ -1005,19 +1066,15 @@ fun StarkGiantArcReactor(
                     val bx = cx + cos(bt) * gyroMajor
                     val by = cy + sin(bt) * gyroMinor
                     val beadCenter = Offset(bx, by)
-                    val beadGlowR = 6.5.dp.toPx().coerceAtLeast(1f)
+                    val beadGlowR = 6.2.dp.toPx().coerceAtLeast(1f)
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White,
-                                StarkMarkGoldGlow.copy(alpha = (0.86f * goldScale).coerceIn(0f, 1f)),
-                                coreColor.copy(alpha = 0.28f),
-                                Color.Transparent
-                            ),
-                            center = beadCenter,
-                            radius = beadGlowR
-                        ),
+                        color = coreColor.copy(alpha = 0.24f),
                         radius = beadGlowR,
+                        center = beadCenter
+                    )
+                    drawCircle(
+                        color = StarkMarkGoldGlow.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f)),
+                        radius = beadGlowR * 0.56f,
                         center = beadCenter
                     )
                     drawCircle(

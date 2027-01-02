@@ -63,6 +63,7 @@ import com.jarvislite.app.ai.JarvisOperatingManual
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.ui.theme.AppleColors
+import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.StarkBgDeep
 import com.jarvislite.app.ui.theme.StarkBorderCyan
 import com.jarvislite.app.ui.theme.StarkCrimson
@@ -264,6 +265,16 @@ fun InstructionsScreen(
                     }
                 },
                 actions = {
+                    AppleInfoIconButton(
+                        title = if (selectedTab == 0) "Custom Instructions" else "Jarvis Operating Manual",
+                        infoText = if (selectedTab == 0) {
+                            "Aapke saved rules AES-256 + durable backup me save hote hain (kabhi apne aap delete nahi honge). Upar ke 2 rules permanently LOCKED hain (Boss / Sir / Mr. Amit + Female J.A.R.V.I.S. persona & strict rule obedience)."
+                        } else {
+                            "Money/Payment Apps & Sites Excluded: PhonePe, GPay, Paytm, BHIM, banking/trading apps AUR Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, NetBanking, UPI PIN, Card/CVV checkout pages hamesha hard-blocked rahengi."
+                        },
+                        tint = StarkNeonCyan,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
                     Switch(
                         checked = if (selectedTab == 0) uiState.customInstructionsEnabled else uiState.operatingManualEnabled,
                         onCheckedChange = { checked ->
@@ -360,33 +371,6 @@ fun InstructionsScreen(
             }
 
             if (selectedTab == 0) {
-                // Info card
-                Surface(
-                    color = Color(0xFF101B2D),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = StarkMarkGold,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Aapke saved rules AES-256 + durable backup me save hote hain (kabhi apne aap delete nahi honge). Upar ke 2 rules permanently LOCKED hain (Boss / Sir / Mr. Amit + Female J.A.R.V.I.S. persona & strict rule obedience).",
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = StarkTextSecondary
-                        )
-                    }
-                }
-
                 // Add new rule card
                 Surface(
                     color = Color(0xFF101B2D),
@@ -625,18 +609,22 @@ fun InstructionsScreen(
                                     onCheckedChange = onTogglePermanentHumor
                                 )
                             }
-                            Text(
-                                text = "Command & Topic Hansi-Majak Mode (Witty Banter)",
-                                fontSize = 12.6.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StarkTextPrimary
-                            )
-                            Text(
-                                text = CustomInstructionFormatter.PERMANENT_HUMOR_RULE_TEXT,
-                                fontSize = 11.8.sp,
-                                lineHeight = 17.sp,
-                                color = StarkTextSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Command & Topic Hansi-Majak Mode",
+                                    fontSize = 12.6.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StarkTextPrimary
+                                )
+                                AppleInfoIconButton(
+                                    title = "Hansi-Majak Mode",
+                                    infoText = CustomInstructionFormatter.PERMANENT_HUMOR_RULE_TEXT,
+                                    tint = AppleColors.Pink
+                                )
+                            }
                         }
                     }
                 }
@@ -753,7 +741,11 @@ fun InstructionsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = if (uiState.operatingManualEnabled) {
                                     "Operating Manual: ACTIVE"
@@ -764,47 +756,19 @@ fun InstructionsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = if (uiState.operatingManualEnabled) StarkEmerald else StarkTextPrimary
                             )
-                            Text(
-                                text = if (uiState.operatingManualEnabled) {
+                            AppleInfoIconButton(
+                                title = "Operating Manual",
+                                infoText = if (uiState.operatingManualEnabled) {
                                     "Full device & screen control (up to 12 steps) · Money/Payment apps & websites hard-excluded."
                                 } else {
                                     "Paused — manual rules are NOT sent to Gemini and UI taps ask confirmation unless Screen Cast is ON."
                                 },
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = StarkTextSecondary
+                                tint = StarkNeonCyan
                             )
                         }
                         Switch(
                             checked = uiState.operatingManualEnabled,
                             onCheckedChange = onToggleOperatingManual
-                        )
-                    }
-                }
-
-                // Mandatory Money & Payment Site Exclusion Shield Banner
-                Surface(
-                    color = Color(0xFF062925),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, StarkEmerald.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = StarkEmerald,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Money/Payment Apps & Sites Excluded: PhonePe, GPay, Paytm, BHIM, banking/trading apps AUR Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, NetBanking, UPI PIN, Card/CVV checkout pages hamesha hard-blocked rahengi.",
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = StarkEmerald
                         )
                     }
                 }
@@ -870,17 +834,22 @@ fun InstructionsScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Custom Manual Add-On Notes",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = StarkMarkGold
-                        )
-                        Text(
-                            text = "Apne extra operating rules yahan likhein — jab Manual ON hoga, Jarvis inhe bhi playbook ke saath follow karega.",
-                            fontSize = 11.5.sp,
-                            color = StarkTextSecondary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Custom Manual Add-On Notes",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = StarkMarkGold
+                            )
+                            AppleInfoIconButton(
+                                title = "Custom Manual Notes",
+                                infoText = "Apne extra operating rules yahan likhein — jab Manual ON hoga, Jarvis inhe bhi playbook ke saath follow karega.",
+                                tint = StarkNeonCyan
+                            )
+                        }
                         OutlinedTextField(
                             value = manualNotesDraft,
                             onValueChange = {

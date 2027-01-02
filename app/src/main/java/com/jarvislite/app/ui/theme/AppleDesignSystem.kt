@@ -13,14 +13,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +98,70 @@ fun rememberApplePalette(isDark: Boolean = LocalStarkHudTheme.current): ApplePal
             labelSecondary = Color(0xFF6C6C70),
             labelTertiary = Color(0xFF8E8E93),
             notesAccent = AppleColors.YellowDarkText
+        )
+    }
+}
+
+/**
+ * Compact circular Apple-style `ⓘ` info button that reveals explanatory text in a clean dialog
+ * instead of cluttering the main screen body.
+ */
+@Composable
+fun AppleInfoIconButton(
+    title: String,
+    infoText: String,
+    modifier: Modifier = Modifier,
+    tint: Color? = null,
+    palette: ApplePalette = rememberApplePalette()
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    val resolvedTint = tint ?: palette.labelSecondary.copy(alpha = 0.85f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .clickable { showDialog = true }
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Info,
+            contentDescription = "Info: $title",
+            tint = resolvedTint,
+            modifier = Modifier.size(15.dp)
+        )
+    }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            containerColor = palette.groupedCard,
+            title = {
+                Text(
+                    text = title,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.labelPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = infoText,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = palette.labelSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text(
+                        text = "OK",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppleColors.Blue
+                    )
+                }
+            }
         )
     }
 }
@@ -170,6 +242,7 @@ fun AppleGroupedRow(
     trailingText: String? = null,
     iconTint: Color = Color.White,
     showChevron: Boolean = true,
+    infoText: String? = null,
     palette: ApplePalette = rememberApplePalette(),
     trailingContent: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
@@ -185,14 +258,27 @@ fun AppleGroupedRow(
         AppleIconBadge(icon = icon, backgroundColor = badgeColor, iconTint = iconTint)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = title,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.labelPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.labelPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!infoText.isNullOrBlank()) {
+                    AppleInfoIconButton(
+                        title = title,
+                        infoText = infoText,
+                        palette = palette
+                    )
+                }
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,

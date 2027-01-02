@@ -2739,6 +2739,8 @@ class JarvisOverlayService : Service() {
             rebuildShaders(w, h)
         }
 
+        private var lastDrawTriggerMs: Long = 0L
+
         private fun startAnimationLoop() {
             if (animator != null) return
             animator = ValueAnimator.ofFloat(0f, 360f).apply {
@@ -2749,7 +2751,12 @@ class JarvisOverlayService : Service() {
                 addUpdateListener { va ->
                     spinDeg = va.animatedValue as Float
                     smoothedRms += (currentRms - smoothedRms) * 0.25f
-                    invalidate()
+                    val now = System.currentTimeMillis()
+                    val minFrameMs = if (currentPhase == JarvisVisualPhase.READY) 60L else 33L
+                    if (now - lastDrawTriggerMs >= minFrameMs) {
+                        lastDrawTriggerMs = now
+                        invalidate()
+                    }
                 }
                 start()
             }

@@ -82,9 +82,12 @@ class MyControlAccessibilityService : AccessibilityService() {
             val isWindowContent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             if (!isWindowState && !isWindowContent) return
 
-            if (isWindowState && !SensitiveAppBlocklist.isBrowserPackage(pkg)) {
+            // Banking/UPI apps are already hard-blocked in O(1) above.
+            // Only walk the AccessibilityNodeInfo tree for browsers to detect payment URLs.
+            if (!SensitiveAppBlocklist.isBrowserPackage(pkg)) {
                 _activePaymentSiteLabel.value = null
                 _isSensitiveAppActive.value = false
+                return
             }
 
             val now = System.currentTimeMillis()
@@ -1238,8 +1241,8 @@ class MyControlAccessibilityService : AccessibilityService() {
         private const val MAX_NODE_VISITS = 900
         private const val MAX_SNAPSHOT_NODES = 700
         private const val MAX_SNAPSHOT_ELEMENTS = 60
-        private const val MAX_PAYMENT_SCAN_NODES = 140
-        private const val PAYMENT_SITE_SCAN_INTERVAL_MS = 450L
+        private const val MAX_PAYMENT_SCAN_NODES = 90
+        private const val PAYMENT_SITE_SCAN_INTERVAL_MS = 1200L
         private const val MAX_ANCESTOR_HOPS = 6
 
         @Volatile

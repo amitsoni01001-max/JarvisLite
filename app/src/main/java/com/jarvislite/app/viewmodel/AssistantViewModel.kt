@@ -37,6 +37,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleHandsFreeMode(enabled: Boolean) = engine.toggleHandsFreeMode(enabled)
 
+    fun ensureAutoListenActiveIfIdle() = engine.ensureAutoListenActiveIfIdle()
+
     fun toggleMute() = engine.toggleMute()
 
     fun toggleStarkHudTheme(enabled: Boolean) = engine.toggleStarkHudTheme(enabled)

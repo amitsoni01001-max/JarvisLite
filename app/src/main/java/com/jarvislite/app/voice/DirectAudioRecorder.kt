@@ -12,18 +12,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Direct microphone recorder using Android AudioRecord (16kHz, 16-bit mono PCM -> WAV).
  *
- * v10.0.1 ZERO-CRASH MIC STABILITY:
+ * v10.0.2 ZERO-CRASH & RESPONSIVE AUTO-LISTEN:
  * - Removes hardware NoiseSuppressor/AcousticEchoCanceler JNI calls (major SIGABRT/SIGSEGV trigger on OEM HALs).
- *   Pure-Kotlin AudioDspProcessor (120Hz High-Pass + STFT Spectral Subtraction) handles denoising safely.
  * - Uses OEM-safe AudioSource priority (MIC -> VOICE_RECOGNITION -> DEFAULT, never VOICE_COMMUNICATION).
- * - Reports synchronous native-crash sentinel start/clear hooks and throttles RMS callbacks (~85ms).
+ * - Unblocks blocking read() immediately on cancel(), serializes recorder reopen, and uses raw-MIC VAD thresholds.
  */
 class DirectAudioRecorder(
     private val onListeningChanged: (Boolean) -> Unit,
@@ -49,11 +50,15 @@ class DirectAudioRecorder(
     }
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private var recordingJob: Job? = null
+    private val sessionSeq = AtomicLong(0L)
     private val stopRequested = AtomicBoolean(false)
     private val cancelRequested = AtomicBoolean(false)
 
     @Volatile
     private var isRecordingActive = false
+
+    @Volatile
+    private var activeRecorder: AudioRecord? = null
 
     fun isRecording(): Boolean = isRecordingActive
 
@@ -68,6 +73,8 @@ class DirectAudioRecorder(
         allowSoftSpeechFallback: Boolean = true
     ) {
         if (isRecordingActive) return
+        val previousJob = recordingJob
+        val mySession = sessionSeq.incrementAndGet()
         stopRequested.set(false)
         cancelRequested.set(false)
 
@@ -85,6 +92,9 @@ class DirectAudioRecorder(
             fun releaseRecorder() {
                 val target = recorder
                 recorder = null
+                if (activeRecorder === target) {
+                    activeRecorder = null
+                }
                 if (target != null) {
                     runCatching { target.stop() }
                     runCatching { target.release() }
@@ -92,6 +102,13 @@ class DirectAudioRecorder(
             }
 
             try {
+                if (previousJob != null && previousJob.isActive) {
+                    withTimeoutOrNull(300L) { previousJob.join() }
+                }
+                if (sessionSeq.get() != mySession || cancelRequested.get()) {
+                    return@launch
+                }
+
                 val sampleRate = WavEncoder.DEFAULT_SAMPLE_RATE
                 val channelConfig = AudioFormat.CHANNEL_IN_MONO
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
@@ -115,6 +132,7 @@ class DirectAudioRecorder(
                 }
 
                 recorder = created.first
+                activeRecorder = created.first
                 var activeSource = created.second
                 var retriedAlternateSource = false
 
@@ -159,7 +177,7 @@ class DirectAudioRecorder(
                 var lastRmsEmitMs = 0L
                 var calibRmsSum = 0f
                 var calibCount = 0
-                var ambientRms = 0.02f
+                var ambientRms = 0.015f
                 var maxPeakAbs = 0
                 var maxObservedRms = 0f
                 var speechLikeChunksTotal = 0
@@ -173,14 +191,14 @@ class DirectAudioRecorder(
                 var lastReportedSec = 0
                 var silencedByOs = false
 
-                while (!cancelRequested.get() && totalSamples < maxSamples) {
+                while (!cancelRequested.get() && sessionSeq.get() == mySession && totalSamples < maxSamples) {
                     val activeRec = recorder ?: break
                     val readCount = runCatching {
                         activeRec.read(rawChunk, 0, rawChunk.size)
                     }.getOrDefault(AudioRecord.ERROR_INVALID_OPERATION)
                     if (readCount < 0) {
                         clearNativeAttemptOnce()
-                        if (!stopRequested.get()) {
+                        if (!stopRequested.get() && !cancelRequested.get() && sessionSeq.get() == mySession) {
                             emitMain { onError("AudioRecord read error ($readCount). Switching to safe mic mode.") }
                             return@launch
                         }
@@ -241,6 +259,7 @@ class DirectAudioRecorder(
                         if (fallbackRec != null && fallbackRec.state == AudioRecord.STATE_INITIALIZED) {
                             releaseRecorder()
                             recorder = fallbackRec
+                            activeRecorder = fallbackRec
                             activeSource = fallbackSource
                             runCatching { fallbackRec.startRecording() }
                             hpFilter.reset()
@@ -269,10 +288,10 @@ class DirectAudioRecorder(
 
                     if (elapsedMs > STARTUP_SETTLE_MS) {
                         // Collect genuinely quiet frames ONLY for calibration so user speech never poisons ambientRms!
-                        if (!speechDetected && rms < 0.065f && calibSampleCount < calibSamples.size) {
+                        if (!speechDetected && rms < 0.055f && calibSampleCount < calibSamples.size) {
                             calibRmsSum += rms
                             calibCount++
-                            ambientRms = (calibRmsSum / calibCount.coerceAtLeast(1)).coerceIn(0.008f, 0.08f)
+                            ambientRms = (calibRmsSum / calibCount.coerceAtLeast(1)).coerceIn(0.005f, 0.08f)
                             val space = calibSamples.size - calibSampleCount
                             if (space > 0) {
                                 val toCopy = min(readCount, space)
@@ -281,22 +300,8 @@ class DirectAudioRecorder(
                             }
                         }
 
-                        val onsetThreshold: Float
-                        val sustainThreshold: Float
-                        when (noiseCancellationLevel) {
-                            NoiseCancellationLevel.AGGRESSIVE -> {
-                                onsetThreshold = max(0.068f, ambientRms * 2.05f + 0.024f).coerceAtMost(0.28f)
-                                sustainThreshold = max(0.026f, ambientRms * 1.32f + 0.009f).coerceAtMost(0.15f)
-                            }
-                            NoiseCancellationLevel.STANDARD -> {
-                                onsetThreshold = max(0.046f, ambientRms * 1.75f + 0.016f).coerceAtMost(0.22f)
-                                sustainThreshold = max(0.018f, ambientRms * 1.18f + 0.006f).coerceAtMost(0.12f)
-                            }
-                            NoiseCancellationLevel.OFF -> {
-                                onsetThreshold = max(0.040f, ambientRms * 1.65f + 0.014f).coerceAtMost(0.20f)
-                                sustainThreshold = max(0.016f, ambientRms * 1.15f + 0.005f).coerceAtMost(0.11f)
-                            }
-                        }
+                        val onsetThreshold = MicStabilityPolicy.speechOnsetThreshold(ambientRms, noiseCancellationLevel)
+                        val sustainThreshold = MicStabilityPolicy.speechSustainThreshold(ambientRms, noiseCancellationLevel)
 
                         if (!speechDetected) {
                             if (AudioDspProcessor.isSpeechLikeChunk(metrics, onsetThreshold, noiseCancellationLevel)) {
@@ -352,14 +357,16 @@ class DirectAudioRecorder(
                     }
                 }
 
-                isRecordingActive = false
-                emitMain {
-                    onRmsChanged(0f)
-                    onSpeechDetectedChanged(false)
-                    onListeningChanged(false)
+                if (sessionSeq.get() == mySession) {
+                    isRecordingActive = false
+                    emitMain {
+                        onRmsChanged(0f)
+                        onSpeechDetectedChanged(false)
+                        onListeningChanged(false)
+                    }
                 }
 
-                if (cancelRequested.get()) {
+                if (cancelRequested.get() || sessionSeq.get() != mySession) {
                     return@launch
                 }
 
@@ -374,13 +381,13 @@ class DirectAudioRecorder(
 
                 val durationMs = System.currentTimeMillis() - startTimeMs
                 val userStopped = stopRequested.get()
-                val hasManualSpeech = userStopped && totalSamples >= sampleRate / 4 && maxPeakAbs >= 500
+                val hasManualSpeech = userStopped && totalSamples >= sampleRate / 4 && maxPeakAbs >= 300
                 val hasSoftSpeechFallback = allowSoftSpeechFallback &&
                     !speechDetected &&
                     !userStopped &&
                     speechLikeChunksTotal >= 2 &&
-                    maxPeakAbs >= 600 &&
-                    maxObservedRms >= (ambientRms * 1.85f + 0.018f) &&
+                    maxPeakAbs >= 350 &&
+                    maxObservedRms >= (ambientRms * 1.6f + 0.012f) &&
                     totalSamples >= sampleRate / 3
 
                 if (!speechDetected && !hasManualSpeech && !hasSoftSpeechFallback) {
@@ -443,7 +450,9 @@ class DirectAudioRecorder(
                     onError("Mic capture error: ${e.message ?: e.javaClass.simpleName}")
                 }
             } finally {
-                isRecordingActive = false
+                if (sessionSeq.get() == mySession) {
+                    isRecordingActive = false
+                }
                 clearNativeAttemptOnce()
                 releaseRecorder()
             }
@@ -461,8 +470,14 @@ class DirectAudioRecorder(
      * Cancels recording immediately without submitting audio.
      */
     fun cancel() {
+        sessionSeq.incrementAndGet()
         cancelRequested.set(true)
         stopRequested.set(true)
+        val old = activeRecorder
+        activeRecorder = null
+        if (old != null) {
+            runCatching { old.stop() }
+        }
         recordingJob?.cancel()
         recordingJob = null
         isRecordingActive = false

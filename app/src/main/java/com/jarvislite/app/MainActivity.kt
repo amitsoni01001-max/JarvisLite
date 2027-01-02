@@ -693,6 +693,9 @@ class MainActivity : ComponentActivity() {
                                     assistantViewModel.setVoiceCaptureMode(
                                         com.jarvislite.app.model.VoiceCaptureMode.ANDROID_SPEECH
                                     )
+                                },
+                                onResumeAutoListenIfIdle = {
+                                    assistantViewModel.ensureAutoListenActiveIfIdle()
                                 }
                             )
                         }

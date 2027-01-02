@@ -38,6 +38,7 @@ class JarvisWakeWordManager(
     private var forceImmediateOnWake: Boolean = false
     private var isListeningNow: Boolean = false
     private var avoidOnDeviceRecognizer: Boolean = true
+    private var preferSystemDefault: Boolean = false
     private var currentUsingOnDevice: Boolean = false
     private var consecutiveHardErrors: Int = 0
     private var lastPartialWithWake: String = ""
@@ -134,6 +135,7 @@ class JarvisWakeWordManager(
                                 onStandbyStateChanged(false)
                             }
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                                preferSystemDefault = !preferSystemDefault
                                 consecutiveHardErrors++
                                 if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
                                     desiredRunning = false
@@ -152,6 +154,7 @@ class JarvisWakeWordManager(
                                     scheduleRestart(QUIET_RESTART_MS)
                                     return
                                 }
+                                preferSystemDefault = !preferSystemDefault
                                 consecutiveHardErrors++
                                 if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
                                     desiredRunning = false
@@ -270,6 +273,7 @@ class JarvisWakeWordManager(
                 scheduleRestart(QUIET_RESTART_MS)
                 return
             }
+            preferSystemDefault = !preferSystemDefault
             consecutiveHardErrors++
             if (consecutiveHardErrors >= MAX_HARD_ERRORS) {
                 desiredRunning = false
@@ -313,14 +317,23 @@ class JarvisWakeWordManager(
         if (!available) {
             return null
         }
-        return runCatching {
-            SpeechRecognizer.createSpeechRecognizer(appContext)
-        }.getOrNull() ?: run {
+        val preferExplicitGoogle = MicStabilityPolicy.shouldUseExplicitGoogleRecognizerFirst(preferSystemDefault)
+        return if (preferExplicitGoogle) {
             val preferred = selectPreferredRecognitionService()
-            if (preferred != null) {
+            val primary = if (preferred != null) {
                 runCatching { SpeechRecognizer.createSpeechRecognizer(appContext, preferred) }.getOrNull()
             } else {
                 null
+            }
+            primary ?: runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
+        } else {
+            runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull() ?: run {
+                val preferred = selectPreferredRecognitionService()
+                if (preferred != null) {
+                    runCatching { SpeechRecognizer.createSpeechRecognizer(appContext, preferred) }.getOrNull()
+                } else {
+                    null
+                }
             }
         }
     }

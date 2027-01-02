@@ -299,6 +299,7 @@ class JarvisEngine private constructor(context: Context) {
     private var speakingIndicatorJob: Job? = null
     private var listenStartJob: Job? = null
     private var stepQueueJob: Job? = null
+    private var statusRefreshJob: Job? = null
     private var activeAudioFocusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var consecutiveEmptyAutoListenCount: Int = 0
@@ -559,8 +560,7 @@ class JarvisEngine private constructor(context: Context) {
                         enrollmentStatusMessage = "Clear voice nahi aayi — phir se 'Record Sample' dabakar bolein."
                     )
                 }
-            } else if (!currentListenWasAutoRetry &&
-                _state.value.voiceCaptureMode == VoiceCaptureMode.AUTO &&
+            } else if (_state.value.voiceCaptureMode == VoiceCaptureMode.AUTO &&
                 !triedAndroidFallbackForCurrentTap &&
                 (errorMsg.contains("AudioRecord", ignoreCase = true) ||
                     errorMsg.contains("Microphone failed", ignoreCase = true) ||
@@ -688,7 +688,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "Jarvis v10.0.1 (Zero-Crash Mic, Auto-Heal Audio, Apple Design, Notes, 3D LiDAR & Voice Reminders) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "Jarvis v10.0.2 (Smooth UI, Responsive Auto-Listen, Zero-Duplicate Controls & Info Icons) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
         val crashedStage = JarvisApplication.consumePreviousMicNativeCrash(appContext)
         val recoveryDecision = crashedStage?.let { stage ->
@@ -702,7 +702,7 @@ class JarvisEngine private constructor(context: Context) {
         }
         observeAccessibilityState()
         observeScreenRecordState()
-        refreshSystemStatuses()
+        refreshSystemStatuses(synchronous = true)
         if (recoveryDecision != null) {
             _state.update {
                 it.copy(
@@ -1066,6 +1066,7 @@ class JarvisEngine private constructor(context: Context) {
         val wasForeground = isUiInForeground
         isUiInForeground = inForeground
         if (inForeground && !wasForeground) {
+            consecutiveAutoErrorCount = 0
             val cur = _state.value
             if ((cur.handsFreeMode || cur.wakeWordAlwaysOn) &&
                 !cur.isAppLocked &&
@@ -1075,13 +1076,39 @@ class JarvisEngine private constructor(context: Context) {
                 !cur.sensitiveAppActive &&
                 !MyControlAccessibilityService.emergencyStopped.get()
             ) {
-                resumeStandbyOrAutoListen(550L)
+                resumeStandbyOrAutoListen(350L)
             }
         } else if (!inForeground && !_state.value.isOverlayRunning) {
             wakeWordManager.pause()
             handsFreeJob?.cancel()
             handsFreeJob = null
         }
+    }
+
+    fun ensureAutoListenActiveIfIdle() {
+        val cur = _state.value
+        if ((cur.handsFreeMode || cur.wakeWordAlwaysOn) &&
+            cur.micPermissionGranted &&
+            !cur.isAppLocked &&
+            !cur.isListening &&
+            !cur.isProcessing &&
+            !cur.isSpeaking &&
+            !cur.sensitiveAppActive &&
+            !MyControlAccessibilityService.emergencyStopped.get()
+        ) {
+            consecutiveAutoErrorCount = 0
+            resumeStandbyOrAutoListen(250L)
+        }
+    }
+
+    private fun checkMicPermissionFast(): Boolean {
+        val micGranted = runCatching {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (_state.value.micPermissionGranted != micGranted) {
+            _state.update { it.copy(micPermissionGranted = micGranted) }
+        }
+        return micGranted
     }
 
     fun isUiVisible(): Boolean = isUiInForeground
@@ -1120,83 +1147,121 @@ class JarvisEngine private constructor(context: Context) {
 
     fun setOverlayDockedRight(right: Boolean) = prefs.setOverlayDockedRight(right)
 
-    fun refreshSystemStatuses() {
-        val micGranted = runCatching {
-            ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        val contactsGranted = runCatching {
-            ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching {
-                ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            }.getOrDefault(false)
-        } else {
-            true
-        }
-        val cameraGranted = runCatching {
-            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        val exactAlarmGranted = runCatching {
-            com.jarvislite.app.reminder.ReminderScheduler.canScheduleExactAlarms(appContext)
-        }.getOrDefault(false)
-        val overlayGranted = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
-        val batteryIgnored = runCatching { powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true }.getOrDefault(false)
-        val rawBattery = runCatching { batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1 }.getOrDefault(-1)
-        val batteryPct = if (rawBattery in 0..100) rawBattery else -1
-        val charging = runCatching { batteryManager?.isCharging == true }.getOrDefault(false)
-        val a11yEnabled = runCatching {
-            MyControlAccessibilityService.isServiceEnabledInSettings(appContext)
-        }.getOrDefault(false)
+    fun refreshSystemStatuses(synchronous: Boolean = false) {
+        val micGranted = checkMicPermissionFast()
         val a11yConnected = MyControlAccessibilityService.isConnected.value
-        val castEnabled = prefs.isScreenCastEnabled()
         val sensitive = MyControlAccessibilityService.isSensitiveAppActive.value
-        val mode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode())
-        val hasKey = prefs.getApiKey().isNotEmpty()
-        val bioStatus = BiometricAuthHelper.checkStatus(appContext)
-        val appleNotesList = prefs.getAppleNotes()
-
         _state.update { s ->
             s.copy(
                 micPermissionGranted = micGranted,
-                contactsPermissionGranted = contactsGranted,
-                notificationsPermissionGranted = notificationsGranted,
-                cameraPermissionGranted = cameraGranted,
-                exactAlarmPermissionGranted = exactAlarmGranted,
-                overlayPermissionGranted = overlayGranted,
-                batteryOptimizationIgnored = batteryIgnored,
-                batteryPercent = batteryPct,
-                isCharging = charging,
-                starkHudTheme = prefs.isStarkHudThemeEnabled(),
-                savedNotesCount = appleNotesList.size,
-                appleNotes = appleNotesList,
-                reminders = prefs.getReminders(),
-                reminderDefaults = prefs.getReminderDefaults(),
-                permanentHumorEnabled = prefs.isPermanentHumorEnabled(),
-                accessibilityEnabledInSettings = a11yEnabled,
                 accessibilityServiceConnected = a11yConnected,
-                screenCastEnabled = castEnabled,
-                screenCastVisionReady = castEnabled && a11yConnected && !sensitive,
-                apiKeyConfigured = hasKey,
-                savedApiKey = prefs.getApiKey(),
-                modelName = prefs.getModelName(),
-                confirmAllActions = prefs.isConfirmAllActionsEnabled(),
-                fastLocalMode = prefs.isFastLocalModeEnabled(),
-                handsFreeMode = prefs.isHandsFreeModeEnabled(),
-                showCancelCommandButton = prefs.isShowCancelCommandButton(),
-                speechPauseMode = SpeechPauseMode.fromId(prefs.getSpeechPauseMode()),
-                wakeWordAlwaysOn = prefs.isWakeWordAlwaysOn(),
-                customInstructions = prefs.getCustomInstructions(),
-                customInstructionsEnabled = prefs.isCustomInstructionsEnabled(),
-                operatingManualEnabled = prefs.isOperatingManualEnabled(),
-                operatingManualCustomText = prefs.getOperatingManualCustomText(),
-                linkedApps = prefs.getLinkedApps(),
-                orbHudConfig = prefs.getOrbHudConfig(),
-                isMuted = prefs.isMuted(),
-                voiceCaptureMode = mode,
-                activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
-                biometricStatus = bioStatus
+                screenCastVisionReady = s.screenCastEnabled && a11yConnected && !sensitive
             )
+        }
+
+        fun loadAndApplyFull() {
+            val contactsGranted = runCatching {
+                ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+            val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching {
+                    ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                }.getOrDefault(false)
+            } else {
+                true
+            }
+            val cameraGranted = runCatching {
+                ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+            val exactAlarmGranted = runCatching {
+                com.jarvislite.app.reminder.ReminderScheduler.canScheduleExactAlarms(appContext)
+            }.getOrDefault(false)
+            val overlayGranted = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
+            val batteryIgnored = runCatching { powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true }.getOrDefault(false)
+            val rawBattery = runCatching { batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1 }.getOrDefault(-1)
+            val batteryPct = if (rawBattery in 0..100) rawBattery else -1
+            val charging = runCatching { batteryManager?.isCharging == true }.getOrDefault(false)
+            val a11yEnabled = runCatching {
+                MyControlAccessibilityService.isServiceEnabledInSettings(appContext)
+            }.getOrDefault(false)
+            val liveA11yConnected = MyControlAccessibilityService.isConnected.value
+            val castEnabled = prefs.isScreenCastEnabled()
+            val liveSensitive = MyControlAccessibilityService.isSensitiveAppActive.value
+            val mode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode())
+            val apiKey = prefs.getApiKey()
+            val hasKey = apiKey.isNotEmpty()
+            val bioStatus = BiometricAuthHelper.checkStatus(appContext)
+            val appleNotesList = prefs.getAppleNotes()
+            val remindersList = prefs.getReminders()
+            val reminderDefs = prefs.getReminderDefaults()
+            val customRules = prefs.getCustomInstructions()
+            val linkedList = prefs.getLinkedApps()
+            val orbCfg = prefs.getOrbHudConfig()
+            val starkHud = prefs.isStarkHudThemeEnabled()
+            val humor = prefs.isPermanentHumorEnabled()
+            val model = prefs.getModelName()
+            val confirmAll = prefs.isConfirmAllActionsEnabled()
+            val fastLocal = prefs.isFastLocalModeEnabled()
+            val handsFree = prefs.isHandsFreeModeEnabled()
+            val showCancel = prefs.isShowCancelCommandButton()
+            val pauseMode = SpeechPauseMode.fromId(prefs.getSpeechPauseMode())
+            val wakeAlways = prefs.isWakeWordAlwaysOn()
+            val customEnabled = prefs.isCustomInstructionsEnabled()
+            val manualEnabled = prefs.isOperatingManualEnabled()
+            val manualText = prefs.getOperatingManualCustomText()
+            val muted = prefs.isMuted()
+
+            _state.update { s ->
+                s.copy(
+                    micPermissionGranted = micGranted,
+                    contactsPermissionGranted = contactsGranted,
+                    notificationsPermissionGranted = notificationsGranted,
+                    cameraPermissionGranted = cameraGranted,
+                    exactAlarmPermissionGranted = exactAlarmGranted,
+                    overlayPermissionGranted = overlayGranted,
+                    batteryOptimizationIgnored = batteryIgnored,
+                    batteryPercent = batteryPct,
+                    isCharging = charging,
+                    starkHudTheme = starkHud,
+                    savedNotesCount = appleNotesList.size,
+                    appleNotes = appleNotesList,
+                    reminders = remindersList,
+                    reminderDefaults = reminderDefs,
+                    permanentHumorEnabled = humor,
+                    accessibilityEnabledInSettings = a11yEnabled,
+                    accessibilityServiceConnected = liveA11yConnected,
+                    screenCastEnabled = castEnabled,
+                    screenCastVisionReady = castEnabled && liveA11yConnected && !liveSensitive,
+                    apiKeyConfigured = hasKey,
+                    savedApiKey = apiKey,
+                    modelName = model,
+                    confirmAllActions = confirmAll,
+                    fastLocalMode = fastLocal,
+                    handsFreeMode = handsFree,
+                    showCancelCommandButton = showCancel,
+                    speechPauseMode = pauseMode,
+                    wakeWordAlwaysOn = wakeAlways,
+                    customInstructions = customRules,
+                    customInstructionsEnabled = customEnabled,
+                    operatingManualEnabled = manualEnabled,
+                    operatingManualCustomText = manualText,
+                    linkedApps = linkedList,
+                    orbHudConfig = orbCfg,
+                    isMuted = muted,
+                    voiceCaptureMode = mode,
+                    activeVoiceEngineLabel = computeEngineLabel(mode, hasKey),
+                    biometricStatus = bioStatus
+                )
+            }
+        }
+
+        if (synchronous) {
+            loadAndApplyFull()
+            return
+        }
+        statusRefreshJob?.cancel()
+        statusRefreshJob = scope.launch(Dispatchers.IO) {
+            runCatching { loadAndApplyFull() }
         }
     }
 
@@ -1357,7 +1422,7 @@ class JarvisEngine private constructor(context: Context) {
 
     fun startVoiceListening(isAutoRetry: Boolean = false) {
         try {
-            refreshSystemStatuses()
+            checkMicPermissionFast()
             if (!_state.value.micPermissionGranted) {
                 val msg = "Microphone permission is inactive. Grant RECORD_AUDIO in the app first."
                 appendLog(LogLevel.ERROR, msg)
@@ -1587,6 +1652,9 @@ class JarvisEngine private constructor(context: Context) {
                         speechStatus = PipelineStageStatus.ERROR
                     )
                 )
+            }
+            if (_state.value.handsFreeMode || _state.value.wakeWordAlwaysOn) {
+                scheduleAutoRecoveryAfterError()
             }
         }
     }
@@ -4039,12 +4107,13 @@ class JarvisEngine private constructor(context: Context) {
         if (current.sensitiveAppActive || MyControlAccessibilityService.emergencyStopped.get()) return false
         if (!(isUiInForeground || current.isOverlayRunning)) return false
         consecutiveAutoErrorCount++
-        return consecutiveAutoErrorCount <= MAX_CONSECUTIVE_AUTO_ERRORS
+        return true
     }
 
     private fun scheduleAutoRecoveryAfterError() {
         if (shouldAutoFollowUpAfterError()) {
-            resumeStandbyOrAutoListen(2400L)
+            val backoffMs = MicStabilityPolicy.computeAutoListenBackoffMs(consecutiveAutoErrorCount)
+            resumeStandbyOrAutoListen(backoffMs)
         }
     }
 

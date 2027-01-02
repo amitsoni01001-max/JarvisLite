@@ -42,6 +42,7 @@ class SpeechRecognizerManager(
     private val sessionCounter = AtomicLong(0L)
     private var speechRecognizer: SpeechRecognizer? = null
     private var watchdogRunnable: Runnable? = null
+    private var preferSystemDefault: Boolean = false
 
     fun startListening(localeTag: String, silenceMs: Long = 2200L) {
         runOnMain {
@@ -60,25 +61,34 @@ class SpeechRecognizerManager(
                     return@runOnMain
                 }
 
-                // Prefer system default SpeechRecognizer first (most stable on Android 12–15 OEMs).
-                val recognizer = runCatching {
-                    onDiagnostic("Android Speech service: system default")
-                    SpeechRecognizer.createSpeechRecognizer(appContext)
-                }.getOrNull() ?: run {
-                    val chosenService = selectPreferredRecognitionService()
-                    onDiagnostic(
-                        if (chosenService != null) {
-                            "Android Speech service fallback: ${chosenService.flattenToShortString()}"
-                        } else {
-                            "Android Speech service fallback: unavailable"
-                        }
-                    )
-                    if (chosenService != null) {
-                        runCatching {
-                            SpeechRecognizer.createSpeechRecognizer(appContext, chosenService)
-                        }.getOrNull()
+                // Prefer exported Google Speech first (avoids flaky com.google.android.as);
+                // alternates cleanly with system default after any hard provider failure.
+                val preferExplicitGoogle = MicStabilityPolicy.shouldUseExplicitGoogleRecognizerFirst(preferSystemDefault)
+                val recognizer = if (preferExplicitGoogle) {
+                    val chosen = selectPreferredRecognitionService()
+                    val primary = if (chosen != null) {
+                        onDiagnostic("Android Speech service: ${chosen.flattenToShortString()}")
+                        runCatching { SpeechRecognizer.createSpeechRecognizer(appContext, chosen) }.getOrNull()
                     } else {
                         null
+                    }
+                    primary ?: run {
+                        onDiagnostic("Android Speech service fallback: system default")
+                        runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
+                    }
+                } else {
+                    val primary = run {
+                        onDiagnostic("Android Speech service: system default")
+                        runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
+                    }
+                    primary ?: run {
+                        val chosen = selectPreferredRecognitionService()
+                        if (chosen != null) {
+                            onDiagnostic("Android Speech service fallback: ${chosen.flattenToShortString()}")
+                            runCatching { SpeechRecognizer.createSpeechRecognizer(appContext, chosen) }.getOrNull()
+                        } else {
+                            null
+                        }
                     }
                 } ?: run {
                     onListeningChanged(false)
@@ -133,6 +143,13 @@ class SpeechRecognizerManager(
                             cancelWatchdog()
                             onRmsChanged(0f)
                             onListeningChanged(false)
+                            if (error == SpeechRecognizer.ERROR_CLIENT ||
+                                error == SpeechRecognizer.ERROR_SERVER ||
+                                error == SpeechRecognizer.ERROR_AUDIO ||
+                                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                            ) {
+                                preferSystemDefault = !preferSystemDefault
+                            }
                             scheduleDestroyRecognizer(recognizer)
                             val (msg, offerPopup) = mapError(error)
                             onError(msg, offerPopup)
@@ -196,6 +213,7 @@ class SpeechRecognizerManager(
 
                 val watchdog = Runnable {
                     if (mySessionId != sessionCounter.get()) return@Runnable
+                    preferSystemDefault = !preferSystemDefault
                     runCatching { onNativeAttemptClear() }
                     destroyCurrentRecognizer()
                     onRmsChanged(0f)
@@ -212,6 +230,7 @@ class SpeechRecognizerManager(
                 recognizer.startListening(intent)
                 onListeningChanged(true)
             } catch (e: Throwable) {
+                preferSystemDefault = !preferSystemDefault
                 runCatching { onNativeAttemptClear() }
                 cancelWatchdog()
                 destroyCurrentRecognizer()

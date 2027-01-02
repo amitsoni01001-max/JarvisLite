@@ -84,6 +84,7 @@ import com.jarvislite.app.model.SpeechPauseMode
 import com.jarvislite.app.model.VoiceCaptureMode
 import com.jarvislite.app.safety.SensitiveAppBlocklist
 import com.jarvislite.app.ui.theme.AppleColors
+import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.AppleSectionHeader
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
 import com.jarvislite.app.ui.theme.KillSwitchCrimsonBg
@@ -179,7 +180,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v10.0.1",
+                        text = "Settings · v10.0.2",
                         style = MaterialTheme.typography.titleLarge,
                         color = applePalette.labelPrimary
                     )
@@ -445,17 +446,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Live Screen Cast (Vision + Direct Tap)",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "Captures UI map + Android 11+ screenshot so J.A.R.V.I.S can see & tap any app on voice command. Banking/UPI apps remain hard-blocked; sensitive buttons always confirm.",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Live Screen Cast",
+                                infoText = "Captures UI map + Android 11+ screenshot so J.A.R.V.I.S can see & tap any app on voice command. Banking/UPI apps remain hard-blocked; sensitive buttons always confirm.",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -472,17 +477,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Iron Man Stark HUD Theme (Mr.Amit)",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "Dark holographic Arc-Reactor UI. Turn OFF for Clean Light mode.",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Stark HUD Theme",
+                                infoText = "Dark holographic Arc-Reactor UI. Turn OFF for Clean Light mode.",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -650,12 +659,19 @@ fun SettingsScreen(
                         HealthChip("Overlay", uiState.overlayPermissionGranted, okFg, okBg, warnFg, warnBg)
                     }
 
-                    Text(
-                        text = "Voice Recognition Engine",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Voice Recognition Engine",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        AppleInfoIconButton(
+                            title = "Voice Recognition Engine",
+                            infoText = "Gemini Direct Audio records 16kHz WAV via AudioRecord (MIC source + RMS VAD + auto-gain + AudioFocus) — best for Hindi/Hinglish and background Floating HUD.",
+                            palette = applePalette
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -673,11 +689,6 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Text(
-                        text = "Gemini Direct Audio records 16kHz WAV via AudioRecord (MIC source + RMS VAD + auto-gain + AudioFocus) — best for Hindi/Hinglish and background Floating HUD.",
-                        fontSize = 11.sp,
-                        color = colors.onSurfaceVariant
-                    )
 
                     HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
 
@@ -699,10 +710,15 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "J.A.R.V.I.S. Female Voice (Iron Man Style)",
+                                    text = "J.A.R.V.I.S. Female Voice",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colors.onSurface
+                                )
+                                AppleInfoIconButton(
+                                    title = "J.A.R.V.I.S. Female Voice",
+                                    infoText = "Prioritizes installed female Hindi/English TTS voices with calm, poised Iron Man phrasing ('जी सर', 'बिल्कुल सर').",
+                                    palette = applePalette
                                 )
                             }
                             Surface(
@@ -719,11 +735,6 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Text(
-                            text = "Prioritizes installed female Hindi/English TTS voices with calm, poised Iron Man phrasing ('जी सर', 'बिल्कुल सर').",
-                            fontSize = 11.sp,
-                            color = colors.onSurfaceVariant
-                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -765,17 +776,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Instant Local Fast-Path",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "Execute typed/Android-speech commands (<20ms) before calling Gemini.",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Instant Local Fast-Path",
+                                infoText = "Execute typed/Android-speech commands (<20ms) before calling Gemini.",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -790,17 +805,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Hands-Free Auto-Listen",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "Continuous hands-free listening with auto-recovery & background Orb support (no 5-try cutoff).",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Hands-Free Auto-Listen",
+                                infoText = "Continuous hands-free listening with auto-recovery & background Orb support (no 5-try cutoff).",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -815,17 +834,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "\"Hey Jarvis\" Wake-Word Standby",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "Sirf 'Jarvis' / 'Hey Jarvis' bolne par listening chalu karega.",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Hey Jarvis Standby",
+                                infoText = "Sirf 'Jarvis' / 'Hey Jarvis' bolne par listening chalu karega.",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -861,17 +884,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Show \"Cancel Command\" Button",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "OFF karne par Cancel Command button kahin bhi show nahi hoga (Home, Orb, HUD, Notification).",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Cancel Command Button",
+                                infoText = "OFF karne par Cancel Command button kahin bhi show nahi hoga (Home, Orb, HUD, Notification).",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -1349,17 +1376,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Strict mode: Confirm EVERY action",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
                             )
-                            Text(
-                                text = "Keep OFF (recommended). Smart Confirmation only asks when voice is unclear or for sensitive actions (calls, WhatsApp, clicks, banking/UPI apps).",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                            AppleInfoIconButton(
+                                title = "Strict Confirmation Mode",
+                                infoText = "Keep OFF (recommended). Smart Confirmation only asks when voice is unclear or for sensitive actions (calls, WhatsApp, clicks, banking/UPI apps).",
+                                palette = applePalette
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -1379,12 +1410,23 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Sensitive App Blocklist (${blockedApps.size} apps)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Sensitive App Blocklist (${blockedApps.size} apps)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface
+                            )
+                            AppleInfoIconButton(
+                                title = "Banking & Payment Blocklist",
+                                infoText = "PhonePe, Google Pay, Paytm, BHIM, Indian banking/trading apps AND payment/checkout/netbanking websites (Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, UPI PIN, Card/CVV pages) are hardcoded as blocked in AccessibilityService. Screen reading, screenshots, recording, and taps immediately abort whenever one is open.",
+                                palette = applePalette
+                            )
+                        }
                         TextButton(onClick = { showBlocklist = !showBlocklist }) {
                             Text(
                                 text = if (showBlocklist) "Hide" else "View List",
@@ -1393,12 +1435,6 @@ fun SettingsScreen(
                             )
                         }
                     }
-
-                    Text(
-                        text = "PhonePe, Google Pay, Paytm, BHIM, Indian banking/trading apps AND payment/checkout/netbanking websites (Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, UPI PIN, Card/CVV pages) are hardcoded as blocked in AccessibilityService. Screen reading, screenshots, recording, and taps immediately abort whenever one is open.",
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariant
-                    )
 
                     if (showBlocklist) {
                         Column(
