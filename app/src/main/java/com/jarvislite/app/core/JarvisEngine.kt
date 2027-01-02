@@ -6261,7 +6261,7 @@ class JarvisEngine private constructor(context: Context) {
                     customInstructionsReminder = activeCustomInstructionsReminder(honorific),
                     linkedAppsBlock = activeLinkedAppsBlock(),
                     savedNotesBlock = activeSavedNotesBlock(),
-                    replyMode = ChatReplyMode.SHORT,
+                    replyMode = com.jarvislite.app.model.ChatReplyMode.SHORT,
                     isTaskPlanning = false
                 )
             ) {
