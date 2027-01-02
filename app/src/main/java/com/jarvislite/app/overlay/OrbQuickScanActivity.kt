@@ -161,7 +161,7 @@ class OrbQuickScanActivity : ComponentActivity() {
                     countdownSec = 1
                     delay(900L)
                     countdownSec = 0
-                    if (!isCapturing) performCapture()
+                    if (!isCapturing) performCapture(0)
                 }
             }
 
@@ -326,7 +326,7 @@ class OrbQuickScanActivity : ComponentActivity() {
                                     Text("Full", fontSize = 12.sp, color = Color.White)
                                 }
                                 Button(
-                                    onClick = performCapture,
+                                    onClick = { performCapture(0) },
                                     enabled = hasCameraPerm && cameraError.isBlank() && !isCapturing,
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(

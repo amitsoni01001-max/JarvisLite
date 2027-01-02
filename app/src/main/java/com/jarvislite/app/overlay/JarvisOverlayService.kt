@@ -1316,7 +1316,7 @@ class JarvisOverlayService : Service() {
                     runCatching { startActivity(orbScanIntent) }
                 }.also { scanBtn ->
                     scanBtn.setOnLongClickListener {
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        scanBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         openMainAppRoute(MainActivity.ROUTE_SCANNER)
                         true
                     }

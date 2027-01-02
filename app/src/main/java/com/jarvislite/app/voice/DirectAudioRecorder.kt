@@ -45,7 +45,7 @@ class DirectAudioRecorder(
             onError("Mic capture error: ${throwable.message ?: throwable.javaClass.simpleName}")
         }
     }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private var recordingJob: Job? = null
     private val stopRequested = AtomicBoolean(false)
     private val cancelRequested = AtomicBoolean(false)
