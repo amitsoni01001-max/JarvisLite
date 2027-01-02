@@ -95,6 +95,15 @@ class MyControlAccessibilityService : AccessibilityService() {
             }
 
             val eventType = event.eventType
+            if (isTapRecordingActive &&
+                (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                    eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
+            ) {
+                if (!_isSensitiveAppActive.value && pkg != packageName && !SensitiveAppBlocklist.isBlockedPackage(pkg)) {
+                    recordLiveAccessibilityTap(event, pkg, isLongPress = eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
+                }
+                return
+            }
             val isWindowState = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             val isWindowContent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             if (MicStabilityPolicy.shouldIgnoreTransientAccessibilityPackage(pkg, isWindowState)) {
@@ -588,6 +597,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                 is ParsedScreenTarget.ClickText -> performClickTextMultiWindow(root, parsed.query, longPress = false)
                 is ParsedScreenTarget.LongPressText -> performClickTextMultiWindow(root, parsed.query, longPress = true)
                 is ParsedScreenTarget.TapId -> performTapId(root, parsed.id)
+                is ParsedScreenTarget.TrainedTap -> performTrainedTap(root, parsed)
                 is ParsedScreenTarget.TapXY -> performTapNormalized(parsed.xNorm, parsed.yNorm, "Tap", longPress = false)
                 is ParsedScreenTarget.LongPressXY -> performTapNormalized(parsed.xNorm, parsed.yNorm, "Hold", longPress = true)
                 is ParsedScreenTarget.TypeText -> performTypeText(root, parsed.text, parsed.pressEnter)
@@ -1536,6 +1546,159 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun performTrainedTap(
+        root: AccessibilityNodeInfo,
+        parsed: ParsedScreenTarget.TrainedTap
+    ): ExecutionResult {
+        val (screenW, screenH) = getFullScreenSize()
+        // Tier 1: Exact viewIdResourceName match (most resilient to dynamic text/layout shifts)
+        if (parsed.viewId.isNotBlank()) {
+            val found = runCatching { root.findAccessibilityNodeInfosByViewId(parsed.viewId) }.getOrNull().orEmpty()
+            try {
+                val best = found.firstOrNull { node ->
+                    val r = android.graphics.Rect()
+                    node.getBoundsInScreen(r)
+                    node.isVisibleToUser && !r.isEmpty
+                }
+                if (best != null) {
+                    val r = android.graphics.Rect()
+                    best.getBoundsInScreen(r)
+                    val cxNorm = ((r.exactCenterX() / screenW.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000)
+                    val cyNorm = ((r.exactCenterY() / screenH.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000)
+                    val label = parsed.labelHint.ifBlank { best.text?.toString()?.trim().orEmpty() }.ifBlank { "Trained Tap" }
+                    val res = performTapNormalized(cxNorm, cyNorm, label, longPress = parsed.longPress)
+                    if (res is ExecutionResult.Success) return res
+                    val clicked = best.performAction(
+                        if (parsed.longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+                    )
+                    if (clicked) return ExecutionResult.Success("Tapped '$label' via resource ID.")
+                }
+            } finally {
+                found.forEach { recycleSafely(it) }
+            }
+        }
+        // Tier 2: Semantic label / contentDesc fuzzy match across visible windows
+        if (parsed.labelHint.isNotBlank()) {
+            val byLabel = performClickTextMultiWindow(root, parsed.labelHint, longPress = parsed.longPress)
+            if (byLabel is ExecutionResult.Success) return byLabel
+        }
+        // Tier 3: Normalized coordinate fallback (0..1000)
+        return performTapNormalized(
+            parsed.xNorm,
+            parsed.yNorm,
+            parsed.labelHint.ifBlank { "Trained Tap" },
+            longPress = parsed.longPress
+        )
+    }
+
+    private fun recordLiveAccessibilityTap(event: AccessibilityEvent, pkg: String, isLongPress: Boolean) {
+        if (!com.jarvislite.app.model.TapTrainingMatcher.isSafeToRecordPackage(pkg, packageName)) return
+        val src = event.source
+        val (screenW, screenH) = getFullScreenSize()
+        val rect = android.graphics.Rect()
+        var nodeText = ""
+        var contentDesc = ""
+        var viewId = ""
+        try {
+            if (src != null) {
+                src.getBoundsInScreen(rect)
+                nodeText = src.text?.toString()?.trim().orEmpty().take(60)
+                contentDesc = src.contentDescription?.toString()?.trim().orEmpty().take(60)
+                viewId = src.viewIdResourceName?.trim().orEmpty().take(100)
+            }
+            if (nodeText.isEmpty()) {
+                nodeText = event.text?.firstOrNull()?.toString()?.trim().orEmpty().take(60)
+            }
+            if (contentDesc.isEmpty()) {
+                contentDesc = event.contentDescription?.toString()?.trim().orEmpty().take(60)
+            }
+        } finally {
+            recycleSafely(src)
+        }
+        if (rect.isEmpty && nodeText.isEmpty() && contentDesc.isEmpty() && viewId.isEmpty()) return
+        val xNorm = if (!rect.isEmpty) ((rect.exactCenterX() / screenW.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000) else 500
+        val yNorm = if (!rect.isEmpty) ((rect.exactCenterY() / screenH.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000) else 500
+        val now = System.currentTimeMillis()
+        val sig = "$pkg|$viewId|$nodeText|$xNorm,$yNorm|$isLongPress"
+        if (sig == lastRecordedTapSig && (now - lastRecordedTapMs) < 350L) return
+        lastRecordedTapSig = sig
+        lastRecordedTapMs = now
+        val appLabel = runCatching {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(info)?.toString().orEmpty()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+        val step = com.jarvislite.app.model.TrainedTapStep(
+            index = 0,
+            packageName = pkg,
+            appLabel = appLabel,
+            nodeText = nodeText,
+            contentDesc = contentDesc,
+            viewIdResourceName = viewId,
+            xNorm = xNorm,
+            yNorm = yNorm,
+            actionKind = if (isLongPress) "long_press" else "tap",
+            delayAfterMs = 1400L
+        )
+        tapRecordCallback?.invoke(step)
+    }
+
+    /**
+     * Captures the underlying accessibility node (if present) at normalized screen coordinates (0..1000)
+     * so the Floating Crosshair picker works even inside WebViews or custom canvases.
+     */
+    fun capturePointAtNormalized(
+        xNorm: Int,
+        yNorm: Int,
+        actionKind: String = "tap"
+    ): com.jarvislite.app.model.TrainedTapStep? {
+        val pkg = _foregroundPackage.value.orEmpty()
+        if (!com.jarvislite.app.model.TapTrainingMatcher.isSafeToRecordPackage(pkg, packageName)) return null
+        if (_isSensitiveAppActive.value) return null
+        val cx = xNorm.coerceIn(0, 1000)
+        val cy = yNorm.coerceIn(0, 1000)
+        var nodeText = ""
+        var contentDesc = ""
+        var viewId = ""
+        val root = getTargetAppRootNode()
+        if (root != null) {
+            try {
+                val (screenW, screenH) = getFullScreenSize()
+                val elements = extractScreenElements(root, screenW, screenH)
+                val nearest = elements
+                    .map { el ->
+                        val dx = el.centerXNorm - cx
+                        val dy = el.centerYNorm - cy
+                        el to (dx * dx + dy * dy)
+                    }
+                    .filter { it.second <= 95 * 95 }
+                    .minByOrNull { it.second }
+                    ?.first
+                if (nearest != null) {
+                    nodeText = nearest.label.take(60)
+                    viewId = nearest.resourceIdHint.take(100)
+                }
+            } finally {
+                recycleSafely(root)
+            }
+        }
+        val appLabel = runCatching {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(info)?.toString().orEmpty()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+        return com.jarvislite.app.model.TrainedTapStep(
+            index = 0,
+            packageName = pkg,
+            appLabel = appLabel,
+            nodeText = nodeText,
+            contentDesc = contentDesc,
+            viewIdResourceName = viewId,
+            xNorm = cx,
+            yNorm = cy,
+            actionKind = actionKind,
+            delayAfterMs = 1400L
+        )
+    }
+
     companion object {
         private const val MAX_NODE_VISITS = 1500
         private const val MAX_SNAPSHOT_NODES = 1200
@@ -1551,6 +1714,18 @@ class MyControlAccessibilityService : AccessibilityService() {
 
         @Volatile
         var instance: MyControlAccessibilityService? = null
+
+        @Volatile
+        var isTapRecordingActive: Boolean = false
+
+        @Volatile
+        var tapRecordCallback: ((com.jarvislite.app.model.TrainedTapStep) -> Unit)? = null
+
+        @Volatile
+        private var lastRecordedTapMs: Long = 0L
+
+        @Volatile
+        private var lastRecordedTapSig: String = ""
 
         @Volatile
         var passiveCachePackages: Set<String> = emptySet()
@@ -1675,6 +1850,29 @@ class MyControlAccessibilityService : AccessibilityService() {
                             )
                         }
                         ScreenTextMatcher.findBestMatch(parsed.fieldQuery, cands) != null
+                    }
+                    is ParsedScreenTarget.TrainedTap -> {
+                        val viewHit = parsed.viewId.isNotBlank() && runCatching {
+                            root.findAccessibilityNodeInfosByViewId(parsed.viewId)?.isNotEmpty() == true
+                        }.getOrDefault(false)
+                        if (viewHit) return true
+                        if (parsed.labelHint.isNotBlank()) {
+                            val cands = elements.mapIndexed { idx, el ->
+                                TapCandidate(
+                                    index = idx,
+                                    text = el.label,
+                                    contentDescription = "",
+                                    hintText = "",
+                                    clickableOrHasClickableAncestor = el.clickable,
+                                    visibleAndOnScreen = true,
+                                    areaPx = 100,
+                                    resourceIdHint = el.resourceIdHint,
+                                    centerYNorm = el.centerYNorm
+                                )
+                            }
+                            if (ScreenTextMatcher.findBestMatch(parsed.labelHint, cands) != null) return true
+                        }
+                        elements.size >= 2
                     }
                     is ParsedScreenTarget.TypeText -> elements.any { it.editable }
                     is ParsedScreenTarget.ReadScreen -> elements.count { it.label.isNotBlank() } >= 4

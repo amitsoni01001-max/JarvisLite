@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val CompactButtonPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)
+val CompactButtonPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp)
 
 /**
  * Compact scaled Material3 Switch to eliminate excessive row height across dense Apple/Stark cards.
@@ -61,8 +61,8 @@ fun CompactSwitch(
         onCheckedChange = onCheckedChange,
         enabled = enabled,
         modifier = modifier
-            .scale(0.78f)
-            .height(26.dp)
+            .scale(0.72f)
+            .height(22.dp)
     )
 }
 
@@ -200,11 +200,11 @@ fun AppleSectionHeader(
 ) {
     Text(
         text = title.uppercase(),
-        fontSize = 10.5.sp,
+        fontSize = 9.8.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.5.sp,
         color = palette.labelSecondary,
-        modifier = modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 1.dp)
+        modifier = modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 0.dp)
     )
 }
 
@@ -216,8 +216,8 @@ fun AppleGroupedCard(
 ) {
     Surface(
         color = palette.groupedCard,
-        shape = RoundedCornerShape(13.dp),
-        border = BorderStroke(0.6.dp, palette.separator.copy(alpha = if (palette.isDark) 0.72f else 0.55f)),
+        shape = RoundedCornerShape(11.dp),
+        border = BorderStroke(0.55.dp, palette.separator.copy(alpha = if (palette.isDark) 0.72f else 0.55f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -229,13 +229,13 @@ fun AppleIconBadge(
     icon: ImageVector,
     backgroundColor: Color,
     iconTint: Color = Color.White,
-    size: Dp = 25.dp
+    size: Dp = 22.dp
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(6.5.dp))
+            .clip(RoundedCornerShape(5.5.dp))
             .background(backgroundColor)
     ) {
         Icon(
@@ -250,11 +250,11 @@ fun AppleIconBadge(
 @Composable
 fun AppleInsetDivider(
     palette: ApplePalette = rememberApplePalette(),
-    startPadding: Dp = 44.dp
+    startPadding: Dp = 38.dp
 ) {
     HorizontalDivider(
         color = palette.separator.copy(alpha = if (palette.isDark) 0.65f else 0.55f),
-        thickness = 0.55.dp,
+        thickness = 0.5.dp,
         modifier = Modifier.padding(start = startPadding)
     )
 }
@@ -278,19 +278,19 @@ fun AppleGroupedRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(clickMod)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AppleIconBadge(icon = icon, backgroundColor = badgeColor, iconTint = iconTint)
-        Spacer(modifier = Modifier.width(9.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
+        Spacer(modifier = Modifier.width(7.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = title,
-                    fontSize = 13.sp,
+                    fontSize = 12.2.sp,
                     fontWeight = FontWeight.Medium,
                     color = palette.labelPrimary,
                     maxLines = 1,
@@ -308,7 +308,7 @@ fun AppleGroupedRow(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.8.sp,
                     color = palette.labelSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -316,25 +316,25 @@ fun AppleGroupedRow(
             }
         }
         if (trailingContent != null) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             trailingContent()
         } else {
             if (!trailingText.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = trailingText,
-                    fontSize = 11.5.sp,
+                    fontSize = 10.5.sp,
                     color = palette.labelSecondary,
                     maxLines = 1
                 )
             }
             if (showChevron) {
-                Spacer(modifier = Modifier.width(3.dp))
+                Spacer(modifier = Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
                     tint = palette.labelTertiary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }

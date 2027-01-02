@@ -247,18 +247,18 @@ fun LinkedAppsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Zero-Open Voice Bridge Status & Quick Actions Card
             Surface(
                 color = Color(0xFF071625),
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(0.9.dp, StarkMarkGold.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
@@ -375,7 +375,7 @@ fun LinkedAppsScreen(
                         fontSize = 11.sp,
                         color = StarkEmerald,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -399,7 +399,7 @@ fun LinkedAppsScreen(
                         text = "Koi app link nahi hai. Neeche '+ Link' tap karein ya upar '+ Live API Source' add karein.",
                         fontSize = 11.sp,
                         color = StarkTextSecondary,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier.padding(8.dp)
                     )
                 }
             } else {
@@ -470,7 +470,7 @@ fun LinkedAppsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(8.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -562,12 +562,12 @@ private fun LinkedAppCard(
 
     Surface(
         color = Color(0xFF0C1E2E),
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(11.dp),
         border = BorderStroke(0.9.dp, StarkNeonCyan.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
@@ -718,7 +718,7 @@ private fun InstalledAppRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

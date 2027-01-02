@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
@@ -176,7 +177,18 @@ fun HomeScreen(
     onToggleOperatingManual: (Boolean) -> Unit,
     onOpenLinkedApps: () -> Unit = {},
     onOpenOrbCustomizer: () -> Unit = {},
+    onOpenTapTraining: () -> Unit = {},
     onOpenVoiceSecurity: () -> Unit,
+    homeModalInitialMode: String? = null,
+    onConsumeModalInitialMode: () -> Unit = {},
+    onAskAboutLiveScreen: (String, Boolean) -> Unit = { _, _ -> },
+    onDismissScreenInsight: () -> Unit = {},
+    onSpeakScreenInsight: () -> Unit = {},
+    onSaveInsightAsNote: (String, String) -> Unit = { _, _ -> },
+    onReadLinkedAppInfo: (String) -> Unit = {},
+    onStartVoiceGuidedTask: () -> Unit = {},
+    onSendChatFromModal: (String) -> Unit = {},
+    onChatReplyModeSelected: (com.jarvislite.app.model.ChatReplyMode) -> Unit = {},
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
     onToggleScreenCast: () -> Unit,
@@ -218,8 +230,15 @@ fun HomeScreen(
     val clipboard = LocalClipboardManager.current
     var crashBannerText by remember { mutableStateOf(JarvisApplication.getLastCrashSummary(context)) }
     var controlCenterOpen by rememberSaveable { mutableStateOf(false) }
-    var taskDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var activeModalMode by rememberSaveable { mutableStateOf<String?>(null) }
     var taskCardExpanded by rememberSaveable(uiState.activeTaskPlan?.id) { mutableStateOf(true) }
+
+    androidx.compose.runtime.LaunchedEffect(homeModalInitialMode) {
+        if (!homeModalInitialMode.isNullOrBlank()) {
+            activeModalMode = homeModalInitialMode
+            onConsumeModalInitialMode()
+        }
+    }
 
     val closeControls: () -> Unit = {
         controlCenterOpen = false
@@ -559,6 +578,123 @@ fun HomeScreen(
                     }
                 }
 
+                // Compact Live Rule Engine Fired Banner (when an instruction fires)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiState.lastTriggeredRuleBanner.isNotBlank(),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
+                        color = StarkEmerald.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.8.dp, StarkEmerald.copy(alpha = 0.5f)),
+                        modifier = Modifier.padding(top = 6.dp)
+                    ) {
+                        Text(
+                            text = uiState.lastTriggeredRuleBanner,
+                            fontSize = 9.8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StarkEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                // In-App Gemini Screen Insight Card (mirrors Floating Orb Insight Card directly inside the App!)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiState.isAnalyzingScreenInsight || uiState.activeScreenInsight != null,
+                    enter = fadeIn() + slideInVertically { it / 3 },
+                    exit = fadeOut() + slideOutVertically { it / 3 }
+                ) {
+                    val insight = uiState.activeScreenInsight
+                    Surface(
+                        color = Color(0xEC061824),
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(0.9.dp, StarkMarkGold.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (uiState.isAnalyzingScreenInsight) "✦ Scanning with Gemini..."
+                                    else if (insight?.isCameraScan == true) "📷 3D LiDAR · Scan Insight"
+                                    else "✦ Gemini Screen Insight",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StarkMarkGold,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onDismissScreenInsight,
+                                    modifier = Modifier.size(20.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = StarkTextSecondary, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            Text(
+                                text = if (uiState.isAnalyzingScreenInsight) "Analyzing screen with Gemini Vision & Search..."
+                                else com.jarvislite.app.model.OrbChatDisplayHelper.cleanMarkdownForOrbDisplay(insight?.answer.orEmpty()),
+                                fontSize = 10.8.sp,
+                                lineHeight = 14.5.sp,
+                                color = StarkTextPrimary,
+                                maxLines = 7,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (insight != null && !uiState.isAnalyzingScreenInsight) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        color = Color(0xFF0A323A),
+                                        shape = RoundedCornerShape(7.dp),
+                                        modifier = Modifier.weight(1f).clickable { onSpeakScreenInsight() }
+                                    ) {
+                                        Text("🔊 Speak", fontSize = 9.5.sp, color = StarkNeonCyan, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 4.dp))
+                                    }
+                                    Surface(
+                                        color = Color(0xFF0A2A3A),
+                                        shape = RoundedCornerShape(7.dp),
+                                        modifier = Modifier.weight(1f).clickable { clipboard.setText(AnnotatedString(insight.answer)) }
+                                    ) {
+                                        Text("Copy", fontSize = 9.5.sp, color = StarkTextPrimary, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 4.dp))
+                                    }
+                                    Surface(
+                                        color = Color(0xFF28200A),
+                                        shape = RoundedCornerShape(7.dp),
+                                        modifier = Modifier.weight(1f).clickable {
+                                            onSaveInsightAsNote("Screen · ${insight.appLabel}", insight.answer)
+                                        }
+                                    ) {
+                                        Text("Save Note", fontSize = 9.5.sp, color = StarkMarkGold, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 4.dp))
+                                    }
+                                    Surface(
+                                        color = Color(0xFF0E2B1F),
+                                        shape = RoundedCornerShape(7.dp),
+                                        modifier = Modifier.weight(1f).clickable {
+                                            activeModalMode = com.jarvislite.app.ui.components.GeminiModalMode.ASK_SCREEN
+                                        }
+                                    ) {
+                                        Text("✦ Ask", fontSize = 9.5.sp, color = StarkEmerald, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isCommandBusy && uiState.showCancelCommandButton && uiState.activeTaskPlan?.isActive != true,
                     enter = fadeIn(),
@@ -686,17 +822,22 @@ fun HomeScreen(
             }
         }
 
-        // Inline Gemini Step-by-Step Task Quick Launcher Dialog
-        if (taskDialogOpen) {
-            QuickTaskLaunchDialog(
-                phaseColor = phaseColor,
-                accentColor = accentColor,
-                onDismiss = { taskDialogOpen = false },
+        // Shared 3-Tab Gemini Task / Ask Screen / Chat Modal (identical to Floating Orb!)
+        activeModalMode?.let { mode ->
+            com.jarvislite.app.ui.components.GeminiTaskAndAskScreenModal(
+                uiState = uiState,
+                initialMode = mode,
+                onDismiss = { activeModalMode = null },
                 onStartTask = { goal ->
-                    taskDialogOpen = false
                     taskCardExpanded = true
                     onStartGuidedTask(goal)
-                }
+                },
+                onStartVoiceTask = onStartVoiceGuidedTask,
+                onAskScreen = onAskAboutLiveScreen,
+                onSendChat = onSendChatFromModal,
+                onSelectReplyMode = onChatReplyModeSelected,
+                onReadLinkedApp = onReadLinkedAppInfo,
+                onRerunTask = onRerunTaskPlan
             )
         }
 
@@ -739,7 +880,15 @@ fun HomeScreen(
                 },
                 onOpenTaskDialog = {
                     controlCenterOpen = false
-                    taskDialogOpen = true
+                    activeModalMode = com.jarvislite.app.ui.components.GeminiModalMode.TASK
+                },
+                onOpenAskScreen = {
+                    controlCenterOpen = false
+                    activeModalMode = com.jarvislite.app.ui.components.GeminiModalMode.ASK_SCREEN
+                },
+                onOpenTapTraining = {
+                    controlCenterOpen = false
+                    onOpenTapTraining()
                 },
                 onOpenReminders = {
                     controlCenterOpen = false
@@ -813,6 +962,8 @@ private fun ControlCenterSheet(
     onOpenChat: () -> Unit,
     onOpenNotes: () -> Unit,
     onOpenTaskDialog: () -> Unit,
+    onOpenAskScreen: () -> Unit,
+    onOpenTapTraining: () -> Unit,
     onOpenReminders: () -> Unit,
     onOpenScanner: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -850,9 +1001,9 @@ private fun ControlCenterSheet(
 
     Surface(
         color = GlassSheetBg,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        border = BorderStroke(1.dp, GlassBorder),
-        shadowElevation = 20.dp,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        border = BorderStroke(0.9.dp, GlassBorder),
+        shadowElevation = 18.dp,
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.84f)
@@ -864,46 +1015,46 @@ private fun ControlCenterSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 11.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Apple drag handle
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .width(34.dp)
-                    .height(3.5.dp)
+                    .width(32.dp)
+                    .height(3.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.25f))
             )
 
-            // Clean Header: J.A.R.V.I.S. + Minimize pill only (no duplicate Task pill)
+            // Clean Header: J.A.R.V.I.S. + Minimize pill only
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "J.A.R.V.I.S.",
-                    fontSize = 16.sp,
+                    text = "J.A.R.V.I.S. · v10.0.6",
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.4.sp,
+                    letterSpacing = 0.3.sp,
                     color = StarkTextPrimary
                 )
                 Surface(
                     color = GlassCardBg,
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(0.9.dp, GlassBorder),
+                    border = BorderStroke(0.8.dp, GlassBorder),
                     modifier = Modifier.clickable { onMinimize() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = "Minimize",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = StarkTextPrimary
                         )
@@ -911,7 +1062,7 @@ private fun ControlCenterSheet(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Minimize Controls",
                             tint = StarkTextSecondary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -921,19 +1072,19 @@ private fun ControlCenterSheet(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Main 3x2 Apple Control Center Toggle Tiles (each appears ONCE in the menu)
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                // Ultra-compact 2×3 Apple Control Center Toggle Grid (cuts vertical bulk by ~40%)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         AppleToggleTile(
-                            title = "Screen Cast",
+                            title = "Cast",
                             subtitle = when {
-                                uiState.screenCastEnabled && uiState.sensitiveAppActive -> "Shield Paused"
-                                uiState.screenCastEnabled -> "Live Vision"
+                                uiState.screenCastEnabled && uiState.sensitiveAppActive -> "Shield"
+                                uiState.screenCastEnabled -> "Live"
                                 else -> "Off"
                             },
                             icon = if (uiState.screenCastEnabled) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
@@ -943,31 +1094,31 @@ private fun ControlCenterSheet(
                             modifier = Modifier.weight(1f)
                         )
                         AppleToggleTile(
-                            title = "Floating Orb",
-                            subtitle = if (uiState.isOverlayRunning) "Running" else "Off",
+                            title = "Orb",
+                            subtitle = if (uiState.isOverlayRunning) "ON" else "Off",
                             icon = Icons.Rounded.BubbleChart,
                             active = uiState.isOverlayRunning,
                             activeColor = PhaseGreen,
                             onClick = onToggleOverlay,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
                         AppleToggleTile(
-                            title = "Auto-Listen",
-                            subtitle = if (uiState.handsFreeMode) "Continuous ON" else "Tap Only",
+                            title = "Auto",
+                            subtitle = if (uiState.handsFreeMode) "ON" else "Tap",
                             icon = Icons.Rounded.Hearing,
                             active = uiState.handsFreeMode,
                             activeColor = StarkEmerald,
                             onClick = { onToggleHandsFree(!uiState.handsFreeMode) },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         AppleToggleTile(
-                            title = "Voice Sound",
-                            subtitle = if (uiState.isMuted) "Muted" else "On",
+                            title = "Sound",
+                            subtitle = if (uiState.isMuted) "Muted" else "ON",
                             icon = if (uiState.isMuted) {
                                 Icons.AutoMirrored.Rounded.VolumeOff
                             } else {
@@ -979,18 +1130,9 @@ private fun ControlCenterSheet(
                             onClick = onToggleMute,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
                         AppleToggleTile(
-                            title = "Hey Jarvis",
-                            subtitle = if (uiState.wakeWordAlwaysOn) {
-                                if (uiState.isWakeWordStandbyActive) "Listening" else "Active"
-                            } else {
-                                "Off"
-                            },
+                            title = "Jarvis",
+                            subtitle = if (uiState.wakeWordAlwaysOn) "ON" else "Off",
                             icon = Icons.Rounded.RecordVoiceOver,
                             active = uiState.wakeWordAlwaysOn,
                             activeColor = Color(0xFF5CFFE0),
@@ -998,8 +1140,8 @@ private fun ControlCenterSheet(
                             modifier = Modifier.weight(1f)
                         )
                         AppleToggleTile(
-                            title = "Cancel Button",
-                            subtitle = if (uiState.showCancelCommandButton) "Shown" else "Hidden",
+                            title = "Cancel",
+                            subtitle = if (uiState.showCancelCommandButton) "Show" else "Hide",
                             icon = Icons.Rounded.Close,
                             active = uiState.showCancelCommandButton,
                             activeColor = StarkMarkGold,
@@ -1018,9 +1160,20 @@ private fun ControlCenterSheet(
                     SpeechPauseMode.FAST -> "1.1s"
                 }
 
-                // Category 1: PRODUCTIVITY & AI
-                AppleSectionHeader(title = "Productivity & AI", palette = applePalette)
+                // Category 1: AI, TASKS & ASK SCREEN
+                AppleSectionHeader(title = "AI, Tasks & Ask Screen", palette = applePalette)
                 AppleGroupedCard(palette = applePalette) {
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        badgeColor = AppleColors.Yellow,
+                        iconTint = Color(0xFF1C1C1E),
+                        title = "Ask Screen · Gemini Live Q&A",
+                        subtitle = "Task | Ask Screen | Chat + Search Grounding",
+                        infoText = "Ab Orb jaisa hi Ask Screen, Task aur Chat feature seedha App ke andar bhi load hota hai!",
+                        palette = applePalette,
+                        onClick = onOpenAskScreen
+                    )
+                    AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
                         icon = Icons.Rounded.Forum,
                         badgeColor = AppleColors.Blue,
@@ -1032,13 +1185,23 @@ private fun ControlCenterSheet(
                     )
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
-                        icon = Icons.Rounded.AutoAwesome,
+                        icon = Icons.Rounded.PlayArrow,
                         badgeColor = AppleColors.Green,
                         title = "Step-by-Step Task",
                         subtitle = if (uiState.recentTasks.isNotEmpty()) "${uiState.recentTasks.size} recent · Run guided task" else "Multi-step guided tasks",
                         infoText = "Koi bhi multi-step kaam dein — Jarvis step-by-step screen dekh kar pura karegi.",
                         palette = applePalette,
                         onClick = onOpenTaskDialog
+                    )
+                    AppleInsetDivider(palette = applePalette)
+                    AppleGroupedRow(
+                        icon = Icons.Rounded.TouchApp,
+                        badgeColor = AppleColors.Purple,
+                        title = "Tap Training Studio",
+                        subtitle = "${uiState.trainedTapMacros.size} trained macros · 4-5 screens",
+                        infoText = "4-5 screens par tap karke train karein — voice bolne par Jarvis wahi steps auto-follow karegi!",
+                        palette = applePalette,
+                        onClick = onOpenTapTraining
                     )
                     AppleInsetDivider(palette = applePalette)
                     AppleGroupedRow(
@@ -1349,7 +1512,7 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.Settings,
                         badgeColor = AppleColors.Gray,
                         title = "Settings",
-                        trailingText = "v10.0.5",
+                        trailingText = "v10.0.6",
                         infoText = "Gemini API key, model selection, female voice aur engine settings.",
                         palette = applePalette,
                         onClick = onOpenSettings
@@ -1379,13 +1542,13 @@ private fun ControlCenterSheet(
                 Surface(
                     color = GlassCardBg,
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, GlassBorder),
+                    border = BorderStroke(0.8.dp, GlassBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1397,7 +1560,7 @@ private fun ControlCenterSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }
@@ -1421,21 +1584,21 @@ private fun AppleToggleTile(
 
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(13.dp),
-        border = BorderStroke(0.9.dp, borderColor),
+        shape = RoundedCornerShape(11.dp),
+        border = BorderStroke(0.8.dp, borderColor),
         modifier = modifier.clickable { onClick() }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(iconBg)
             ) {
@@ -1443,13 +1606,13 @@ private fun AppleToggleTile(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconFg,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(13.5.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 12.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = StarkTextPrimary,
                     maxLines = 1,
@@ -1457,7 +1620,7 @@ private fun AppleToggleTile(
                 )
                 Text(
                     text = subtitle,
-                    fontSize = 10.sp,
+                    fontSize = 8.8.sp,
                     color = if (active) activeColor else inactiveTint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

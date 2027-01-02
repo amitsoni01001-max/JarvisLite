@@ -533,8 +533,27 @@ class SecurePrefsManager(context: Context) {
                     val text = CustomInstructionFormatter.sanitizeRuleText(obj.optString("text"))
                     val enabled = obj.optBoolean("enabled", true)
                     val locked = obj.optBoolean("locked", false) || CustomInstructionFormatter.isLockedId(id)
+                    val category = com.jarvislite.app.model.InstructionCategory.fromId(obj.optString("category"))
+                    val triggerPhrase = obj.optString("triggerPhrase").trim().take(120)
+                    val actionDirective = obj.optString("actionDirective").trim().take(180)
+                    val priority = obj.optInt("priority", 1).coerceIn(1, 5)
+                    val hitCount = obj.optInt("hitCount", 0).coerceAtLeast(0)
+                    val lastTriggeredAtMs = obj.optLong("lastTriggeredAtMs", 0L).coerceAtLeast(0L)
                     if (id.isNotEmpty() && text.isNotEmpty()) {
-                        list.add(CustomInstructionItem(id = id, text = text, enabled = enabled, locked = locked))
+                        list.add(
+                            CustomInstructionItem(
+                                id = id,
+                                text = text,
+                                enabled = enabled,
+                                locked = locked,
+                                category = category,
+                                triggerPhrase = triggerPhrase,
+                                actionDirective = actionDirective,
+                                priority = priority,
+                                hitCount = hitCount,
+                                lastTriggeredAtMs = lastTriggeredAtMs
+                            )
+                        )
                     }
                 }
                 list
@@ -554,6 +573,12 @@ class SecurePrefsManager(context: Context) {
                     .put("text", item.text)
                     .put("enabled", if (item.locked) true else item.enabled)
                     .put("locked", item.locked)
+                    .put("category", item.category.id)
+                    .put("triggerPhrase", item.triggerPhrase)
+                    .put("actionDirective", item.actionDirective)
+                    .put("priority", item.priority.coerceIn(1, 5))
+                    .put("hitCount", item.hitCount.coerceAtLeast(0))
+                    .put("lastTriggeredAtMs", item.lastTriggeredAtMs.coerceAtLeast(0L))
             )
         }
         writeDurableString(KEY_CUSTOM_INSTRUCTIONS, arr.toString())
@@ -562,24 +587,98 @@ class SecurePrefsManager(context: Context) {
 
     @Synchronized
     fun addCustomInstruction(text: String): List<CustomInstructionItem> {
-        val clean = CustomInstructionFormatter.sanitizeRuleText(text)
-        if (clean.isEmpty()) return getCustomInstructions()
+        return addAdvancedCustomInstruction(text = text)
+    }
+
+    @Synchronized
+    fun addAdvancedCustomInstruction(
+        text: String,
+        category: com.jarvislite.app.model.InstructionCategory = com.jarvislite.app.model.InstructionCategory.BEHAVIOR,
+        triggerPhrase: String = "",
+        actionDirective: String = "",
+        priority: Int = 1
+    ): List<CustomInstructionItem> {
+        val cleanTrig = triggerPhrase.trim().take(120)
+        val cleanDir = actionDirective.trim().take(180)
+        val effectiveText = CustomInstructionFormatter.sanitizeRuleText(
+            text.ifBlank {
+                if (cleanTrig.isNotBlank() && cleanDir.isNotBlank()) "Jab $cleanTrig bolu to $cleanDir" else ""
+            }
+        )
+        if (effectiveText.isEmpty()) return getCustomInstructions()
         val current = getCustomInstructions()
-        if (current.any { it.text.equals(clean, ignoreCase = true) }) {
+        if (current.any { it.text.equals(effectiveText, ignoreCase = true) }) {
             return current
         }
         val id = "rule_${System.currentTimeMillis()}"
-        val updated = current + CustomInstructionItem(id = id, text = clean, enabled = true, locked = false)
-        return saveCustomInstructions(updated)
+        val draft = CustomInstructionItem(
+            id = id,
+            text = effectiveText,
+            enabled = true,
+            locked = false,
+            category = category,
+            triggerPhrase = cleanTrig,
+            actionDirective = cleanDir,
+            priority = priority.coerceIn(1, 5)
+        )
+        val compiled = com.jarvislite.app.ai.AdvancedInstructionEngine.compileRule(draft)
+        val enriched = draft.copy(
+            category = compiled.category,
+            triggerPhrase = compiled.trigger.ifBlank { cleanTrig },
+            actionDirective = compiled.directive.ifBlank { cleanDir }
+        )
+        return saveCustomInstructions(current + enriched)
     }
 
     @Synchronized
     fun updateCustomInstruction(id: String, newText: String): List<CustomInstructionItem> {
+        return updateAdvancedCustomInstruction(id = id, newText = newText)
+    }
+
+    @Synchronized
+    fun updateAdvancedCustomInstruction(
+        id: String,
+        newText: String,
+        category: com.jarvislite.app.model.InstructionCategory? = null,
+        triggerPhrase: String? = null,
+        actionDirective: String? = null,
+        priority: Int? = null
+    ): List<CustomInstructionItem> {
         if (CustomInstructionFormatter.isLockedId(id)) return getCustomInstructions()
         val clean = CustomInstructionFormatter.sanitizeRuleText(newText)
         if (clean.isEmpty()) return getCustomInstructions()
         val updated = getCustomInstructions().map { item ->
-            if (item.id == id && !item.locked) item.copy(text = clean) else item
+            if (item.id == id && !item.locked) {
+                val next = item.copy(
+                    text = clean,
+                    category = category ?: item.category,
+                    triggerPhrase = triggerPhrase?.trim()?.take(120) ?: item.triggerPhrase,
+                    actionDirective = actionDirective?.trim()?.take(180) ?: item.actionDirective,
+                    priority = priority?.coerceIn(1, 5) ?: item.priority
+                )
+                val compiled = com.jarvislite.app.ai.AdvancedInstructionEngine.compileRule(next)
+                next.copy(
+                    category = compiled.category,
+                    triggerPhrase = if (triggerPhrase != null) triggerPhrase.trim().take(120) else compiled.trigger,
+                    actionDirective = if (actionDirective != null) actionDirective.trim().take(180) else compiled.directive
+                )
+            } else {
+                item
+            }
+        }
+        return saveCustomInstructions(updated)
+    }
+
+    @Synchronized
+    fun incrementCustomInstructionHit(id: String): List<CustomInstructionItem> {
+        if (id.isBlank()) return getCustomInstructions()
+        val now = System.currentTimeMillis()
+        val updated = getCustomInstructions().map { item ->
+            if (item.id == id && !item.locked) {
+                item.copy(hitCount = item.hitCount + 1, lastTriggeredAtMs = now)
+            } else {
+                item
+            }
         }
         return saveCustomInstructions(updated)
     }
@@ -603,6 +702,136 @@ class SecurePrefsManager(context: Context) {
     @Synchronized
     fun clearCustomInstructions(): List<CustomInstructionItem> {
         return saveCustomInstructions(CustomInstructionFormatter.LOCKED_BUILTIN_RULES)
+    }
+
+    // --- v10.0.6 Trained Multi-Screen Tap Macros (durable encrypted storage) ---
+    @Synchronized
+    fun getTrainedTapMacros(): List<com.jarvislite.app.model.TrainedTapMacro> {
+        val raw = readDurableString(KEY_TRAINED_TAP_MACROS)
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val trigger = obj.optString("voiceTrigger").trim()
+                    if (id.isEmpty() || trigger.isEmpty()) continue
+                    val aliasesArr = obj.optJSONArray("aliases")
+                    val aliases = buildList {
+                        if (aliasesArr != null) {
+                            for (a in 0 until aliasesArr.length()) {
+                                val s = aliasesArr.optString(a).trim()
+                                if (s.isNotEmpty()) add(s)
+                            }
+                        }
+                    }
+                    val stepsArr = obj.optJSONArray("steps")
+                    val steps = buildList {
+                        if (stepsArr != null) {
+                            for (sIdx in 0 until stepsArr.length()) {
+                                val so = stepsArr.optJSONObject(sIdx) ?: continue
+                                add(
+                                    com.jarvislite.app.model.TrainedTapStep(
+                                        index = so.optInt("index", sIdx),
+                                        packageName = so.optString("packageName"),
+                                        appLabel = so.optString("appLabel"),
+                                        nodeText = so.optString("nodeText"),
+                                        contentDesc = so.optString("contentDesc"),
+                                        viewIdResourceName = so.optString("viewIdResourceName"),
+                                        xNorm = so.optInt("xNorm", 500).coerceIn(0, 1000),
+                                        yNorm = so.optInt("yNorm", 500).coerceIn(0, 1000),
+                                        actionKind = so.optString("actionKind", "tap"),
+                                        inputText = so.optString("inputText"),
+                                        delayAfterMs = so.optLong("delayAfterMs", 1400L).coerceIn(500L, 4500L)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (steps.isEmpty()) continue
+                    add(
+                        com.jarvislite.app.model.TrainedTapMacro(
+                            id = id,
+                            name = name.ifBlank { trigger },
+                            voiceTrigger = trigger,
+                            aliases = aliases,
+                            startPackageName = obj.optString("startPackageName"),
+                            startAppLabel = obj.optString("startAppLabel"),
+                            steps = steps.take(com.jarvislite.app.model.TapTrainingMatcher.MAX_STEPS_PER_MACRO),
+                            enabled = obj.optBoolean("enabled", true),
+                            createdAtMs = obj.optLong("createdAtMs", 0L),
+                            useCount = obj.optInt("useCount", 0).coerceAtLeast(0)
+                        )
+                    )
+                }
+            }.take(com.jarvislite.app.model.TapTrainingMatcher.MAX_MACROS)
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveTrainedTapMacros(macros: List<com.jarvislite.app.model.TrainedTapMacro>): List<com.jarvislite.app.model.TrainedTapMacro> {
+        val capped = macros
+            .filter { it.id.isNotBlank() && it.voiceTrigger.isNotBlank() && it.steps.isNotEmpty() }
+            .distinctBy { it.id }
+            .take(com.jarvislite.app.model.TapTrainingMatcher.MAX_MACROS)
+        val arr = JSONArray()
+        capped.forEach { m ->
+            val aliasesArr = JSONArray()
+            m.aliases.forEach { aliasesArr.put(it) }
+            val stepsArr = JSONArray()
+            m.steps.take(com.jarvislite.app.model.TapTrainingMatcher.MAX_STEPS_PER_MACRO).forEachIndexed { idx, step ->
+                stepsArr.put(
+                    JSONObject()
+                        .put("index", idx)
+                        .put("packageName", step.packageName)
+                        .put("appLabel", step.appLabel)
+                        .put("nodeText", step.nodeText)
+                        .put("contentDesc", step.contentDesc)
+                        .put("viewIdResourceName", step.viewIdResourceName)
+                        .put("xNorm", step.xNorm.coerceIn(0, 1000))
+                        .put("yNorm", step.yNorm.coerceIn(0, 1000))
+                        .put("actionKind", step.actionKind)
+                        .put("inputText", step.inputText)
+                        .put("delayAfterMs", step.delayAfterMs.coerceIn(500L, 4500L))
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("name", m.name)
+                    .put("voiceTrigger", m.voiceTrigger)
+                    .put("aliases", aliasesArr)
+                    .put("startPackageName", m.startPackageName)
+                    .put("startAppLabel", m.startAppLabel)
+                    .put("steps", stepsArr)
+                    .put("enabled", m.enabled)
+                    .put("createdAtMs", m.createdAtMs)
+                    .put("useCount", m.useCount.coerceAtLeast(0))
+            )
+        }
+        writeDurableString(KEY_TRAINED_TAP_MACROS, arr.toString())
+        return capped
+    }
+
+    @Synchronized
+    fun upsertTrainedTapMacro(macro: com.jarvislite.app.model.TrainedTapMacro): List<com.jarvislite.app.model.TrainedTapMacro> {
+        val current = getTrainedTapMacros().filterNot { it.id == macro.id }
+        return saveTrainedTapMacros(listOf(macro) + current)
+    }
+
+    @Synchronized
+    fun removeTrainedTapMacro(macroId: String): List<com.jarvislite.app.model.TrainedTapMacro> {
+        return saveTrainedTapMacros(getTrainedTapMacros().filterNot { it.id == macroId })
+    }
+
+    @Synchronized
+    fun incrementTrainedTapMacroUse(macroId: String): List<com.jarvislite.app.model.TrainedTapMacro> {
+        val updated = getTrainedTapMacros().map { m ->
+            if (m.id == macroId) m.copy(useCount = m.useCount + 1) else m
+        }
+        return saveTrainedTapMacros(updated)
     }
 
     // --- v9.7 Personal Linked Apps (non-secret durable mirror) ---
@@ -1308,5 +1537,6 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_WAKE_WORD_ALWAYS_ON = "wake_word_always_on"
         private const val KEY_OPERATING_MANUAL_ENABLED = "operating_manual_enabled"
         private const val KEY_OPERATING_MANUAL_CUSTOM_TEXT = "operating_manual_custom_text"
+        private const val KEY_TRAINED_TAP_MACROS = "trained_tap_macros_json"
     }
 }

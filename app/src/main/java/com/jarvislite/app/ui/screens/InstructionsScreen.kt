@@ -3,6 +3,7 @@ package com.jarvislite.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -97,10 +98,29 @@ fun InstructionsScreen(
     initialTab: Int = 0,
     onToggleOperatingManual: (Boolean) -> Unit = {},
     onSaveOperatingManualNotes: (String) -> Unit = {},
-    onTogglePermanentHumor: (Boolean) -> Unit = {}
+    onTogglePermanentHumor: (Boolean) -> Unit = {},
+    onAddAdvancedInstruction: (
+        text: String,
+        category: com.jarvislite.app.model.InstructionCategory,
+        triggerPhrase: String,
+        actionDirective: String,
+        priority: Int
+    ) -> Unit = { t, _, _, _, _ -> onAddInstruction(t) },
+    onUpdateAdvancedInstruction: (
+        id: String,
+        text: String,
+        category: com.jarvislite.app.model.InstructionCategory?,
+        triggerPhrase: String?,
+        actionDirective: String?,
+        priority: Int?
+    ) -> Unit = { id, t, _, _, _, _ -> onUpdateInstruction(id, t) },
+    onTestInstruction: (CustomInstructionItem) -> Unit = {}
 ) {
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var ruleCreatorMode by rememberSaveable { mutableIntStateOf(0) } // 0=Jab->To, 1=App Rule, 2=Style, 3=Guard
     var draftRule by rememberSaveable { mutableStateOf("") }
+    var draftTrigger by rememberSaveable { mutableStateOf("") }
+    var draftDirective by rememberSaveable { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<CustomInstructionItem?>(null) }
     var editingText by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -120,10 +140,10 @@ fun InstructionsScreen(
 
     val starterRules = remember {
         listOf(
-            "Hamesha saral Hindi me baat karo",
+            "Jab good morning bolu to Torch off karo aur Battery status batao",
             "Music ke liye hamesha Spotify kholo",
-            "Jab main office mode bolun to volume mute karo aur WhatsApp kholo",
-            "Har jawab polite aur chhota rakho"
+            "Kabhi Instagram mat kholo",
+            "Har jawab ke end me 'Ready Boss' bolo"
         )
     }
 
@@ -293,13 +313,13 @@ fun InstructionsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Apple-style 2-tab segmented switcher
             Surface(
                 color = Color(0xFF0A1424),
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -372,82 +392,200 @@ fun InstructionsScreen(
             }
 
             if (selectedTab == 0) {
-                // Add new rule card
+                if (uiState.lastTriggeredRuleBanner.isNotBlank()) {
+                    Surface(
+                        color = StarkEmerald.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(0.7.dp, StarkEmerald.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Last Fired: ${uiState.lastTriggeredRuleBanner}",
+                            fontSize = 10.sp,
+                            color = StarkEmerald,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                // Compact 4-mode Advanced Rule Creator
                 Surface(
                     color = Color(0xFF101B2D),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    shape = RoundedCornerShape(11.dp),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = "Add New Instruction",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = StarkNeonCyan
-                        )
-                        OutlinedTextField(
-                            value = draftRule,
-                            onValueChange = { draftRule = it.take(CustomInstructionFormatter.MAX_RULE_CHARS) },
-                            placeholder = {
-                                Text(
-                                    text = "e.g., Hamesha saral Hindi me jawab do ya Music ke liye Spotify kholo...",
-                                    fontSize = 12.5.sp,
-                                    color = StarkTextSecondary
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("⚡ Jab→To", "📱 App", "🗣️ Style", "🚫 Guard").forEachIndexed { idx, lbl ->
+                                val active = ruleCreatorMode == idx
+                                val accent = when (idx) {
+                                    0 -> StarkMarkGold
+                                    1 -> StarkNeonCyan
+                                    2 -> StarkEmerald
+                                    else -> StarkCrimson
+                                }
+                                Surface(
+                                    color = if (active) accent.copy(alpha = 0.22f) else StarkBgDeep,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.8.dp, if (active) accent else Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(26.dp)
+                                        .clickable { ruleCreatorMode = idx }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = lbl,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) accent else StarkTextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (ruleCreatorMode == 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = draftTrigger,
+                                    onValueChange = { draftTrigger = it.take(100) },
+                                    placeholder = { Text("Jab bolu: good morning", fontSize = 10.sp, color = StarkTextSecondary) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = StarkBgDeep,
+                                        unfocusedContainerColor = StarkBgDeep,
+                                        focusedBorderColor = StarkMarkGold,
+                                        unfocusedBorderColor = StarkBorderCyan.copy(alpha = 0.6f),
+                                        focusedTextColor = StarkTextPrimary,
+                                        unfocusedTextColor = StarkTextPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 )
-                            },
-                            maxLines = 3,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = StarkBgDeep,
-                                unfocusedContainerColor = StarkBgDeep,
-                                focusedBorderColor = StarkNeonCyan,
-                                unfocusedBorderColor = StarkBorderCyan,
-                                focusedTextColor = StarkTextPrimary,
-                                unfocusedTextColor = StarkTextPrimary,
-                                cursorColor = StarkNeonCyan
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                                OutlinedTextField(
+                                    value = draftDirective,
+                                    onValueChange = { draftDirective = it.take(140) },
+                                    placeholder = { Text("To: torch off / reply: ...", fontSize = 10.sp, color = StarkTextSecondary) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = StarkBgDeep,
+                                        unfocusedContainerColor = StarkBgDeep,
+                                        focusedBorderColor = StarkNeonCyan,
+                                        unfocusedBorderColor = StarkBorderCyan.copy(alpha = 0.6f),
+                                        focusedTextColor = StarkTextPrimary,
+                                        unfocusedTextColor = StarkTextPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else {
+                            val hint = when (ruleCreatorMode) {
+                                1 -> "e.g., Music ke liye hamesha Spotify kholo"
+                                2 -> "e.g., Har jawab ke end me 'Ready Boss' bolo"
+                                else -> "e.g., Kabhi Instagram mat kholo"
+                            }
+                            OutlinedTextField(
+                                value = draftRule,
+                                onValueChange = { draftRule = it.take(CustomInstructionFormatter.MAX_RULE_CHARS) },
+                                placeholder = { Text(hint, fontSize = 10.5.sp, color = StarkTextSecondary) },
+                                maxLines = 2,
+                                shape = RoundedCornerShape(9.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = StarkBgDeep,
+                                    unfocusedContainerColor = StarkBgDeep,
+                                    focusedBorderColor = StarkNeonCyan,
+                                    unfocusedBorderColor = StarkBorderCyan.copy(alpha = 0.6f),
+                                    focusedTextColor = StarkTextPrimary,
+                                    unfocusedTextColor = StarkTextPrimary,
+                                    cursorColor = StarkNeonCyan
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val canSave = if (ruleCreatorMode == 0) {
+                            draftTrigger.isNotBlank() && draftDirective.isNotBlank()
+                        } else {
+                            draftRule.isNotBlank()
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (showSavedBanner) "✓ Saved permanently!" else "${draftRule.length}/${CustomInstructionFormatter.MAX_RULE_CHARS}",
+                                text = if (showSavedBanner) "✓ Rule saved & active!" else when (ruleCreatorMode) {
+                                    0 -> "Voice trigger → instant action or reply:"
+                                    1 -> "App override (auto-rewrites domain)"
+                                    2 -> "Enforced on every reply (prefix/suffix/emoji)"
+                                    else -> "Hard guard — blocks opening target"
+                                },
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
+                                fontSize = 8.8.sp,
                                 color = if (showSavedBanner) StarkEmerald else StarkTextSecondary,
-                                fontWeight = if (showSavedBanner) FontWeight.Bold else FontWeight.Normal
+                                fontWeight = if (showSavedBanner) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f)
                             )
                             Button(
                                 onClick = {
-                                    if (draftRule.isNotBlank()) {
-                                        onAddInstruction(draftRule)
-                                        draftRule = ""
-                                        showSavedBanner = true
+                                    when (ruleCreatorMode) {
+                                        0 -> {
+                                            val trig = draftTrigger.trim()
+                                            val dir = draftDirective.trim()
+                                            if (trig.isNotEmpty() && dir.isNotEmpty()) {
+                                                onAddAdvancedInstruction(
+                                                    "Jab $trig bolu to $dir",
+                                                    com.jarvislite.app.model.InstructionCategory.TRIGGER_ACTION,
+                                                    trig,
+                                                    dir,
+                                                    3
+                                                )
+                                                draftTrigger = ""
+                                                draftDirective = ""
+                                                showSavedBanner = true
+                                            }
+                                        }
+                                        else -> {
+                                            val cat = when (ruleCreatorMode) {
+                                                1 -> com.jarvislite.app.model.InstructionCategory.APP_OVERRIDE
+                                                2 -> com.jarvislite.app.model.InstructionCategory.STYLE_PERSONA
+                                                else -> com.jarvislite.app.model.InstructionCategory.BLOCK_GUARD
+                                            }
+                                            if (draftRule.isNotBlank()) {
+                                                onAddAdvancedInstruction(draftRule, cat, "", "", 2)
+                                                draftRule = ""
+                                                showSavedBanner = true
+                                            }
+                                        }
                                     }
                                 },
-                                enabled = draftRule.isNotBlank(),
-                                shape = RoundedCornerShape(12.dp),
+                                enabled = canSave,
+                                contentPadding = com.jarvislite.app.ui.theme.CompactButtonPadding,
+                                shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = StarkNeonCyan,
                                     contentColor = StarkBgDeep,
                                     disabledContainerColor = StarkSurfaceElevated,
                                     disabledContentColor = StarkTextSecondary.copy(alpha = 0.5f)
-                                )
+                                ),
+                                modifier = Modifier.height(29.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Save,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save Instruction", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Save Rule", fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                             }
                         }
                     }
@@ -514,14 +652,14 @@ fun InstructionsScreen(
                     lockedRules.forEach { rule ->
                         Surface(
                             color = Color(0xFF1C1C1E),
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(11.dp),
                             border = BorderStroke(0.9.dp, AppleColors.Yellow.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
@@ -555,7 +693,7 @@ fun InstructionsScreen(
                     // Permanent Humor / Hansi-Majak Instruction with dedicated ON/OFF Switch
                     Surface(
                         color = if (uiState.permanentHumorEnabled) Color(0xFF28131A) else Color(0xFF1C1C1E),
-                        shape = RoundedCornerShape(13.dp),
+                        shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(
                             0.9.dp,
                             if (uiState.permanentHumorEnabled) AppleColors.Pink.copy(alpha = 0.72f)
@@ -566,7 +704,7 @@ fun InstructionsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
@@ -652,7 +790,7 @@ fun InstructionsScreen(
                 if (userRules.isEmpty()) {
                     Surface(
                         color = StarkSurface,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -660,64 +798,139 @@ fun InstructionsScreen(
                             text = "Abhi koi custom instruction saved nahi hai. Upar type karein ya starter example chip par tap karein. (2 locked rules hamesha active rehte hain.)",
                             fontSize = 12.sp,
                             color = StarkTextSecondary,
-                            modifier = Modifier.padding(10.dp)
+                            modifier = Modifier.padding(8.dp)
                         )
                     }
                 } else {
                     userRules.forEach { rule ->
                         val effectiveActive = uiState.customInstructionsEnabled && rule.enabled
+                        val compiled = com.jarvislite.app.ai.AdvancedInstructionEngine.compileRule(rule)
+                        val catColor = when (compiled.category) {
+                            com.jarvislite.app.model.InstructionCategory.TRIGGER_ACTION -> StarkMarkGold
+                            com.jarvislite.app.model.InstructionCategory.APP_OVERRIDE -> StarkNeonCyan
+                            com.jarvislite.app.model.InstructionCategory.BLOCK_GUARD -> StarkCrimson
+                            com.jarvislite.app.model.InstructionCategory.STYLE_PERSONA -> StarkEmerald
+                            else -> Color(0xFFA78BFA)
+                        }
                         Surface(
                             color = if (effectiveActive) StarkSurfaceElevated else StarkSurface,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(11.dp),
                             border = BorderStroke(
-                                1.dp,
-                                if (effectiveActive) StarkNeonCyan.copy(alpha = 0.55f)
-                                else StarkBorderCyan.copy(alpha = 0.45f)
+                                0.8.dp,
+                                if (effectiveActive) catColor.copy(alpha = 0.52f)
+                                else StarkBorderCyan.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                CompactSwitch(
-                                    checked = rule.enabled,
-                                    onCheckedChange = { onToggleInstruction(rule.id) }
-                                )
-                                Text(
-                                    text = rule.text,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    color = if (effectiveActive) StarkTextPrimary else StarkTextSecondary.copy(alpha = 0.65f),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = {
-                                        editingText = rule.text
-                                        editingItem = rule
-                                    },
-                                    modifier = Modifier.size(32.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Edit instruction",
-                                        tint = StarkMarkGold,
-                                        modifier = Modifier.size(18.dp)
+                                    Surface(
+                                        color = catColor.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = compiled.category.badge,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = catColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    if (rule.hitCount > 0) {
+                                        Surface(
+                                            color = StarkEmerald.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Fired ${rule.hitCount}x",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = StarkEmerald,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Surface(
+                                        color = Color(0xFF0A323A),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(0.6.dp, StarkNeonCyan.copy(alpha = 0.5f)),
+                                        modifier = Modifier.clickable { onTestInstruction(rule) }
+                                    ) {
+                                        Text(
+                                            text = "▶ Test",
+                                            fontSize = 8.8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StarkNeonCyan,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    CompactSwitch(
+                                        checked = rule.enabled,
+                                        onCheckedChange = { onToggleInstruction(rule.id) }
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onDeleteInstruction(rule.id) },
-                                    modifier = Modifier.size(32.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete instruction",
-                                        tint = StarkCrimson,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rule.text,
+                                            fontSize = 11.2.sp,
+                                            lineHeight = 14.5.sp,
+                                            color = if (effectiveActive) StarkTextPrimary else StarkTextSecondary.copy(alpha = 0.65f)
+                                        )
+                                        if (compiled.trigger.isNotBlank() && compiled.directive.isNotBlank()) {
+                                            Text(
+                                                text = "\"${compiled.trigger}\" → ${compiled.directive}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 8.8.sp,
+                                                color = StarkMarkGold.copy(alpha = 0.9f),
+                                                maxLines = 1
+                                            )
+                                        } else if (compiled.blockedTarget.isNotBlank()) {
+                                            Text(
+                                                text = "Blocks: ${compiled.blockedTarget}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 8.8.sp,
+                                                color = StarkCrimson.copy(alpha = 0.9f)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editingText = rule.text
+                                            editingItem = rule
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Edit instruction",
+                                            tint = StarkMarkGold,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteInstruction(rule.id) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete instruction",
+                                            tint = StarkCrimson,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -727,7 +940,7 @@ fun InstructionsScreen(
                 // TAB 1: Actionable Jarvis Operating Manual
                 Surface(
                     color = if (uiState.operatingManualEnabled) Color(0xFF072628) else Color(0xFF101B2D),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(11.dp),
                     border = BorderStroke(
                         1.dp,
                         if (uiState.operatingManualEnabled) StarkEmerald.copy(alpha = 0.6f)
@@ -738,7 +951,7 @@ fun InstructionsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(10.dp),
+                            .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
@@ -800,12 +1013,12 @@ fun InstructionsScreen(
                 JarvisOperatingManual.CHAPTERS.forEach { chapter ->
                     Surface(
                         color = Color(0xFF101B2D),
-                        shape = RoundedCornerShape(13.dp),
+                        shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
@@ -827,13 +1040,13 @@ fun InstructionsScreen(
                 // Custom Operating Manual Notes Editor
                 Surface(
                     color = Color(0xFF101B2D),
-                    shape = RoundedCornerShape(13.dp),
+                    shape = RoundedCornerShape(11.dp),
                     border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -931,7 +1144,7 @@ fun InstructionsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(11.dp),
+                    modifier = Modifier.padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

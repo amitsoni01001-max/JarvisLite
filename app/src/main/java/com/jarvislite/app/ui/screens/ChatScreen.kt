@@ -112,7 +112,8 @@ fun ChatScreen(
     onDismissTaskPlan: () -> Unit,
     onRerunTaskPlan: (String) -> Unit,
     onRetryFailedTaskStep: () -> Unit,
-    onSkipFailedTaskStep: () -> Unit
+    onSkipFailedTaskStep: () -> Unit,
+    onOpenAskScreen: () -> Unit = {}
 ) {
     val isStark = LocalStarkHudTheme.current
     val colors = MaterialTheme.colorScheme
@@ -223,6 +224,22 @@ fun ChatScreen(
                 },
                 actions = {
                     Surface(
+                        color = if (isStark) Color(0xFF1F1909) else colors.secondaryContainer,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.8.dp, StarkMarkGold.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .clickable { onOpenAskScreen() }
+                    ) {
+                        Text(
+                            text = "✦ Screen",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StarkMarkGold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
                         color = if (isStark) Color(0xFF0A2436) else colors.primaryContainer,
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(
@@ -230,15 +247,15 @@ fun ChatScreen(
                             if (uiState.chatReplyMode == ChatReplyMode.DETAILED) StarkMarkGold else StarkNeonCyan.copy(alpha = 0.6f)
                         ),
                         modifier = Modifier
-                            .padding(end = 4.dp)
+                            .padding(end = 3.dp)
                             .clickable { cycleReplyMode() }
                     ) {
                         Text(
                             text = uiState.chatReplyMode.shortTag,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (uiState.chatReplyMode == ChatReplyMode.DETAILED) StarkMarkGold else StarkNeonCyan,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                     IconButton(onClick = onToggleMute) {
@@ -283,11 +300,11 @@ fun ChatScreen(
                     border = BorderStroke(1.dp, Color(0xFFC084FC)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
                         .clickable { onStopSpeaking() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -324,7 +341,7 @@ fun ChatScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (uiState.chatHistory.isEmpty() && uiState.activeTaskPlan == null) {
                     item(key = "welcome") {
@@ -378,12 +395,12 @@ fun ChatScreen(
                     item(key = "live_status") {
                         Surface(
                             color = if (isStark) Color(0xFF0A1B2E) else colors.surfaceVariant,
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(11.dp),
                             border = BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth(0.82f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
@@ -415,7 +432,7 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
@@ -468,7 +485,7 @@ fun ChatScreen(
                             },
                             minLines = 1,
                             maxLines = 5,
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(11.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = if (runAsTask) StarkMarkGold else StarkNeonCyan,
                                 unfocusedBorderColor = if (isStark) Color.White.copy(alpha = 0.2f) else colors.outline,
@@ -534,13 +551,13 @@ private fun ChatWelcomeCard(
     val colors = MaterialTheme.colorScheme
     Surface(
         color = if (isStark) Color(0xFF09172A) else colors.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(11.dp),
         border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -639,7 +656,7 @@ private fun StarterPromptChip(text: String, onClick: () -> Unit) {
             text = text,
             fontSize = 12.sp,
             color = StarkTextPrimary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
         )
     }
 }
@@ -673,7 +690,7 @@ private fun ChatTurnItem(
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = if (isStark) StarkTextPrimary else colors.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -690,7 +707,7 @@ private fun ChatTurnItem(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(

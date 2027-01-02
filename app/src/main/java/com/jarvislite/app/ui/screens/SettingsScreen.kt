@@ -115,6 +115,7 @@ fun SettingsScreen(
     onToggleOperatingManual: (Boolean) -> Unit,
     onOpenLinkedApps: () -> Unit = {},
     onOpenOrbCustomizer: () -> Unit = {},
+    onOpenTapTraining: () -> Unit = {},
     onOpenReminders: () -> Unit = {},
     onOpenScanner: () -> Unit = {},
     onOpenVoiceSecurity: () -> Unit,
@@ -185,7 +186,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v10.0.5",
+                        text = "Settings · v10.0.6",
                         style = MaterialTheme.typography.titleLarge,
                         color = applePalette.labelPrimary
                     )
@@ -210,18 +211,18 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (lastCrashSummary.isNotBlank()) {
                 Surface(
                     color = errBg,
-                    shape = RoundedCornerShape(13.dp),
+                    shape = RoundedCornerShape(11.dp),
                     border = BorderStroke(1.dp, errFg.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -270,7 +271,7 @@ fun SettingsScreen(
             // Jarvis Operating Manual (with inline CompactSwitch)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(
                     0.8.dp,
                     if (uiState.operatingManualEnabled) okFg.copy(alpha = 0.55f)
@@ -283,7 +284,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
@@ -329,7 +330,7 @@ fun SettingsScreen(
             }
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(
                     0.8.dp,
                     if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
@@ -341,7 +342,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
@@ -386,7 +387,7 @@ fun SettingsScreen(
             // Voice Lock, App Lock & Patterns (v9.0)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(
                     0.8.dp,
                     if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
@@ -398,7 +399,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
@@ -439,12 +440,12 @@ fun SettingsScreen(
             // Screen Cast, HUD & Notes Card (compact)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(11.dp),
+                    modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -531,25 +532,20 @@ fun SettingsScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         OutlinedButton(
                             onClick = onOpenLinkedApps,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(9.dp),
                             contentPadding = CompactButtonPadding,
                             border = BorderStroke(0.9.dp, colors.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f).height(34.dp)
+                            modifier = Modifier.weight(1f).height(31.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = colors.primary, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "Linked Apps (${uiState.linkedApps.count { it.enabled }})",
-                                fontSize = 11.sp,
+                                text = "Apps (${uiState.linkedApps.count { it.enabled }})",
+                                fontSize = 10.sp,
                                 color = colors.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -557,22 +553,33 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             onClick = onOpenOrbCustomizer,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(9.dp),
                             contentPadding = CompactButtonPadding,
                             border = BorderStroke(0.9.dp, colors.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f).height(34.dp)
+                            modifier = Modifier.weight(0.9f).height(31.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.primary, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = "Orb HUD",
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 color = colors.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenTapTraining,
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, StarkMarkGold.copy(alpha = 0.6f)),
+                            modifier = Modifier.weight(1f).height(31.dp)
+                        ) {
+                            Text(
+                                text = "🎯 Tap Train",
+                                fontSize = 10.sp,
+                                color = StarkMarkGold,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -658,12 +665,12 @@ fun SettingsScreen(
             // Voice & Background Engine Card (compact)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(11.dp),
+                    modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1105,13 +1112,13 @@ fun SettingsScreen(
             // Gemini API Configuration Card
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(11.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = "Gemini REST API",
@@ -1476,12 +1483,12 @@ fun SettingsScreen(
             // Safety Guardrails Card
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(11.dp),
+                    modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

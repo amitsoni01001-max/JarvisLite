@@ -265,13 +265,37 @@ data class TapVisualEvent(
 )
 
 /**
- * Gemini-style user-defined instruction ("Saved Rule") persisted locally and injected into Gemini prompts.
+ * Category for Gemini-style and rule-engine Custom Instructions.
+ */
+enum class InstructionCategory(val id: String, val badge: String) {
+    TRIGGER_ACTION("trigger_action", "⚡ TRIGGER"),
+    APP_OVERRIDE("app_override", "📱 APP"),
+    STYLE_PERSONA("style_persona", "🗣️ STYLE"),
+    BLOCK_GUARD("block_guard", "🚫 GUARD"),
+    BEHAVIOR("behavior", "✦ RULE");
+
+    companion object {
+        fun fromId(raw: String?): InstructionCategory {
+            if (raw.isNullOrBlank()) return BEHAVIOR
+            return entries.firstOrNull { it.id.equals(raw.trim(), ignoreCase = true) } ?: BEHAVIOR
+        }
+    }
+}
+
+/**
+ * Gemini-style user-defined instruction ("Saved Rule") persisted locally and enforced deterministically + via Gemini prompts.
  */
 data class CustomInstructionItem(
     val id: String,
     val text: String,
     val enabled: Boolean = true,
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    val category: InstructionCategory = InstructionCategory.BEHAVIOR,
+    val triggerPhrase: String = "",
+    val actionDirective: String = "",
+    val priority: Int = 1,
+    val hitCount: Int = 0,
+    val lastTriggeredAtMs: Long = 0L
 )
 
 /**

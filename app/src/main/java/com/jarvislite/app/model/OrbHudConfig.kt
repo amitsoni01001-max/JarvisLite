@@ -21,6 +21,7 @@ enum class OrbHudButtonId(
     TYPE_TASK("type_task", "✦ Type Task", "Tasks & Apps", isWide = true),
     ASK_SCREEN("ask_screen", "✦ Ask Screen", "Tasks & Apps", isWide = true),
     CHAT("chat", "💬 Chat", "Tasks & Apps", isWide = true),
+    TAP_TRAIN("tap_train", "🎯 Tap Train", "Tasks & Apps", isWide = true),
     LINKED_APPS("linked_apps", "Linked Apps", "Tasks & Apps", isWide = true),
 
     // Quick controls row

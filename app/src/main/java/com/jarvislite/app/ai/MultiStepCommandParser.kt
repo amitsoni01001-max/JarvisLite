@@ -81,6 +81,11 @@ object MultiStepCommandParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val KHOL_KAR_SPLIT_REGEX = Regex(
+        "^(.+?)\\s+(?:khol\\s*kar|kholke|khol\\s+ke|खोलकर|खोल\\s+कर)\\s+(.+)$",
+        RegexOption.IGNORE_CASE
+    )
+
     fun looksMultiStep(rawInput: String): Boolean {
         val cleaned = preprocess(rawInput)
         if (cleaned.isEmpty()) return false
@@ -220,6 +225,20 @@ object MultiStepCommandParser {
             if (subParts.size >= 2 && subParts.none { it.length < 3 }) {
                 expanded.addAll(subParts)
             } else {
+                val participleMatch = KHOL_KAR_SPLIT_REGEX.find(part)
+                if (participleMatch != null) {
+                    val left = participleMatch.groupValues[1].trim()
+                    val right = participleMatch.groupValues[2].trim()
+                    val leftCmd = "$left kholo"
+                    if (left.length >= 2 && right.length >= 3 &&
+                        LocalCommandParser.parse(leftCmd) != null &&
+                        LocalCommandParser.parse(right) != null
+                    ) {
+                        expanded.add(leftCmd)
+                        expanded.add(right)
+                        continue
+                    }
+                }
                 expanded.add(part)
             }
         }

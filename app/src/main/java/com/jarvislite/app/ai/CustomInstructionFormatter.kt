@@ -139,7 +139,7 @@ object CustomInstructionFormatter {
 
         if (activeRules.isEmpty()) return ""
 
-        return buildString {
+        val baseBlock = buildString {
             appendLine(
                 "HIGHEST PRIORITY — USER CUSTOM INSTRUCTIONS (Saved Info — FOLLOW STRICTLY on every turn for user's name, persona, language, " +
                     "preferred apps, shortcuts, triggers, and reply style; NEVER override banking/UPI blocklist, payment website shield, or mandatory safety confirmations):"
@@ -153,6 +153,8 @@ object CustomInstructionFormatter {
                 }
             }
         }
+        val structured = AdvancedInstructionEngine.buildStructuredRulesPromptBlock(instructions, enabled)
+        return if (structured.isNotBlank()) "$baseBlock\n\n$structured" else baseBlock
     }
 
     fun formatTurnReminder(
@@ -277,6 +279,12 @@ object CustomInstructionFormatter {
             .map { sanitizeRuleText(it.text).lowercase() }
             .filter { it.isNotEmpty() }
         if (activeRules.isEmpty()) return false
+        if (AdvancedInstructionEngine.evaluateBeforeExecution(command, instructions, enabled) !is InstructionMatchResult.NoDirectMatch) {
+            return true
+        }
+        if (AdvancedInstructionEngine.hasActiveOverrideForDomain(instructions, enabled, command)) {
+            return true
+        }
         if (localAction == null) return true
 
         if (localAction.action in setOf(

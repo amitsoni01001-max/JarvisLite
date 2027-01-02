@@ -141,7 +141,7 @@ fun AppLockScreen(
             // Top Shield + Title
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Box(
@@ -184,7 +184,7 @@ fun AppLockScreen(
                         modifier = Modifier.clickable { onTriggerFingerprint() }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -208,7 +208,7 @@ fun AppLockScreen(
             // Center PIN dots + feedback
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (hasAnyPasscode) {
                     val dotsCount = maxOf(4, enteredPin.length).coerceAtMost(AppLockManager.MAX_PIN_LENGTH)
@@ -268,7 +268,7 @@ fun AppLockScreen(
             // Bottom Circular Apple-Style Keypad
             if (hasAnyPasscode) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     listOf(

@@ -231,14 +231,14 @@ fun ScannerLensScreen(
                 ) {
                     Surface(
                         color = Color(0xCC0D1829),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(1.dp, AppleBlue.copy(alpha = 0.5f)),
                         modifier = Modifier.padding(horizontal = 28.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Surface(
                                 color = AppleBlue.copy(alpha = 0.16f),
@@ -338,7 +338,7 @@ fun ScannerLensScreen(
                     }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -423,7 +423,7 @@ fun ScannerLensScreen(
                     )
                     .padding(top = 18.dp, bottom = 24.dp, start = 14.dp, end = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -449,7 +449,7 @@ fun ScannerLensScreen(
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 color = if (active) Color.Black else Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -572,7 +572,7 @@ fun ScannerLensScreen(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -597,7 +597,7 @@ fun ScannerLensScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { showReviewSheet = false }) {
@@ -622,7 +622,7 @@ fun ScannerLensScreen(
                         modifier = Modifier.clickable { showReviewSheet = false }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
@@ -637,7 +637,7 @@ fun ScannerLensScreen(
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Main preview image
                     filteredPreview?.let { previewBmp ->
@@ -645,9 +645,9 @@ fun ScannerLensScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(290.dp)
-                                .clip(RoundedCornerShape(13.dp))
+                                .clip(RoundedCornerShape(11.dp))
                                 .background(Color(0xFF0D1320))
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(13.dp)),
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(11.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
@@ -661,7 +661,7 @@ fun ScannerLensScreen(
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .padding(10.dp),
+                                    .padding(8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Surface(
@@ -770,7 +770,7 @@ fun ScannerLensScreen(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -795,7 +795,7 @@ fun ScannerLensScreen(
                                 }
                             },
                             enabled = pages.isNotEmpty(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(11.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = AppleBlue, contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -818,7 +818,7 @@ fun ScannerLensScreen(
                                 }
                             },
                             enabled = filteredPreview != null,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(11.dp),
                             border = BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.6f)),
                             modifier = Modifier.weight(0.9f)
                         ) {
@@ -839,7 +839,7 @@ fun ScannerLensScreen(
                                 text = statusBanner,
                                 fontSize = 11.5.sp,
                                 color = Color(0xFF9DFDF1),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -847,13 +847,13 @@ fun ScannerLensScreen(
                     // Gemini Visual Search & Ask AI Card
                     Surface(
                         color = Color(0xFF0B1426),
-                        shape = RoundedCornerShape(13.dp),
+                        shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -930,7 +930,7 @@ fun ScannerLensScreen(
                                             text = chipLabel,
                                             fontSize = 11.sp,
                                             color = StarkNeonCyan,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                         )
                                     }
                                 }
@@ -999,13 +999,13 @@ fun ScannerLensScreen(
                             uiState.lastVisualResult?.let { result ->
                                 Surface(
                                     color = Color(0xFF07111F),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(11.dp),
                                     border = BorderStroke(0.8.dp, StarkNeonCyan.copy(alpha = 0.25f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Text(
                                             text = result.answerText,

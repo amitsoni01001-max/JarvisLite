@@ -26,6 +26,14 @@ sealed class ParsedScreenTarget {
         val pressEnter: Boolean
     ) : ParsedScreenTarget()
 
+    data class TrainedTap(
+        val xNorm: Int,
+        val yNorm: Int,
+        val labelHint: String,
+        val viewId: String,
+        val longPress: Boolean
+    ) : ParsedScreenTarget()
+
     data object ScrollDown : ParsedScreenTarget()
     data object ScrollUp : ParsedScreenTarget()
     data object SwipeLeft : ParsedScreenTarget()
@@ -61,6 +69,17 @@ object ScreenActionTargetParser {
 
         if (lower.startsWith("read_screen:")) {
             return ParsedScreenTarget.ReadScreen(raw.substringAfter(':').trim())
+        }
+
+        if (lower.startsWith("trained_tap:") || lower.startsWith("trained_long_press:")) {
+            val isLong = lower.startsWith("trained_long_press:")
+            val payload = raw.substringAfter(':')
+            val parts = payload.split('|')
+            val coords = parseNormalizedPair(parts.getOrNull(0).orEmpty())
+                ?: return ParsedScreenTarget.Unsupported(raw)
+            val labelHint = parts.getOrNull(1)?.trim().orEmpty()
+            val viewId = parts.getOrNull(2)?.trim().orEmpty()
+            return ParsedScreenTarget.TrainedTap(coords.first, coords.second, labelHint, viewId, isLong)
         }
 
         if (lower.startsWith("tap_xy:")) {
@@ -184,6 +203,7 @@ object ScreenActionTargetParser {
             is ParsedScreenTarget.ClickText -> parsed.query
             is ParsedScreenTarget.LongPressText -> parsed.query
             is ParsedScreenTarget.TypeIntoLabel -> parsed.fieldQuery
+            is ParsedScreenTarget.TrainedTap -> parsed.labelHint.ifBlank { nearestLabelAt(elements, parsed.xNorm, parsed.yNorm) }
             is ParsedScreenTarget.TapXY -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)
             is ParsedScreenTarget.LongPressXY -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)
             is ParsedScreenTarget.TypeInto -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)

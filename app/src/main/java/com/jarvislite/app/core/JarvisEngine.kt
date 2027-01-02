@@ -209,7 +209,11 @@ data class AssistantUiState(
     val appleNotes: List<com.jarvislite.app.model.AppleNoteItem> = emptyList(),
     val activeNoteDictationId: String? = null,
     val pendingConfirmation: PendingConfirmation? = null,
-    val killSwitchBanner: String? = null
+    val killSwitchBanner: String? = null,
+    val trainedTapMacros: List<com.jarvislite.app.model.TrainedTapMacro> = emptyList(),
+    val tapTrainingSession: com.jarvislite.app.model.TapTrainingSessionState = com.jarvislite.app.model.TapTrainingSessionState(),
+    val lastTriggeredRuleBanner: String = "",
+    val orbChatExpanded: Boolean = false
 )
 
 /**
@@ -344,6 +348,9 @@ class JarvisEngine private constructor(context: Context) {
     private var pendingAutoListenUtteranceId: String? = null
 
     @Volatile
+    private var lastExecutedVoiceCommand: String = ""
+
+    @Volatile
     private var isUiInForeground: Boolean = false
 
     @Volatile
@@ -402,6 +409,7 @@ class JarvisEngine private constructor(context: Context) {
                 operatingManualEnabled = prefs.isOperatingManualEnabled(),
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
                 linkedApps = prefs.getLinkedApps(),
+                trainedTapMacros = prefs.getTrainedTapMacros(),
                 orbHudConfig = prefs.getOrbHudConfig(),
                 reminders = prefs.getReminders(),
                 reminderDefaults = prefs.getReminderDefaults(),
@@ -718,8 +726,11 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "Jarvis v10.0.5 (Golden Astrolabe Orb, Sci-Fi Chat Pill, Compact UI & Zero-Open Linked Apps) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "Jarvis v10.0.6 (In-App Ask Screen, Gemini Orb Chat, Tap Training Studio & Advanced Rules/Voice) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
+        MyControlAccessibilityService.tapRecordCallback = { step ->
+            onRecordedTapCaptured(step)
+        }
         com.jarvislite.app.linked.LinkedAppDataVault.init(appContext)
         syncPassiveCachePackages(_state.value.linkedApps)
         scope.launch {
@@ -1242,6 +1253,7 @@ class JarvisEngine private constructor(context: Context) {
             val reminderDefs = prefs.getReminderDefaults()
             val customRules = prefs.getCustomInstructions()
             val linkedList = prefs.getLinkedApps()
+            val trainedMacros = prefs.getTrainedTapMacros()
             syncPassiveCachePackages(linkedList)
             val notifListenerOn = com.jarvislite.app.linked.JarvisNotificationListenerService.isNotificationListenerEnabled(appContext)
             val vaultSummaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(linkedList)
@@ -1295,6 +1307,7 @@ class JarvisEngine private constructor(context: Context) {
                     operatingManualEnabled = manualEnabled,
                     operatingManualCustomText = manualText,
                     linkedApps = linkedList,
+                    trainedTapMacros = trainedMacros,
                     notificationListenerEnabled = notifListenerOn,
                     linkedAppVaultSummaries = vaultSummaries,
                     orbHudConfig = orbCfg,
@@ -1993,7 +2006,7 @@ class JarvisEngine private constructor(context: Context) {
                         return@launch
                     }
 
-                    val rawTranscript = action.transcript
+                    val rawTranscript = com.jarvislite.app.voice.VoiceCommandNormalizer.normalizeVoiceTranscript(action.transcript)
                     val heardText = rawTranscript.ifBlank { "(Voice command)" }
 
                     // Optional Auto-Listen wake-word guard rejects stray room speech.
@@ -2007,6 +2020,35 @@ class JarvisEngine private constructor(context: Context) {
                         VoiceprintEngine.extractCommandAfterWakeWord(rawTranscript).ifBlank { rawTranscript }
                     } else {
                         rawTranscript
+                    }
+
+                    // v10.0.6 Unified Voice Meta-Command, Tap Training Macro & Advanced Instruction interception
+                    if (strippedTranscript.isNotBlank()) {
+                        val meta = com.jarvislite.app.voice.VoiceCommandNormalizer.detectMetaCommand(strippedTranscript)
+                        if (meta != null) {
+                            handleVoiceMetaCommand(meta)
+                            return@launch
+                        }
+                        val matchedMacro = com.jarvislite.app.model.TapTrainingMatcher.findBestMacro(
+                            strippedTranscript,
+                            _state.value.trainedTapMacros
+                        )
+                        if (matchedMacro != null) {
+                            appendLog(LogLevel.INFO, "Voice matched Trained Tap Macro: '${matchedMacro.name}'")
+                            runTrainedTapMacro(matchedMacro.id)
+                            return@launch
+                        }
+                        val ruleMatch = com.jarvislite.app.ai.AdvancedInstructionEngine.evaluateBeforeExecution(
+                            command = strippedTranscript,
+                            instructions = _state.value.customInstructions,
+                            enabled = _state.value.customInstructionsEnabled
+                        )
+                        if (ruleMatch !is com.jarvislite.app.ai.InstructionMatchResult.NoDirectMatch) {
+                            if (handleAdvancedInstructionMatch(strippedTranscript, ruleMatch)) {
+                                return@launch
+                            }
+                        }
+                        lastExecutedVoiceCommand = strippedTranscript
                     }
 
                     // Upgrade to local multi-step plan when Gemini missed compound steps on a clean transcript.
@@ -2371,23 +2413,55 @@ class JarvisEngine private constructor(context: Context) {
     private fun processUserCommand(
         command: String,
         allowLocalFastPath: Boolean = true,
-        forceTaskTracker: Boolean = false
+        forceTaskTracker: Boolean = false,
+        skipTriggerRuleRecursion: Boolean = false
     ) {
         activeCommandJob?.cancel()
 
+        val normalizedInput = com.jarvislite.app.voice.VoiceCommandNormalizer.normalizeVoiceTranscript(command).ifBlank { command }
         val apiKey = prefs.getApiKey()
         val customRulesBlock = activeCustomInstructionsBlock()
         val customRulesReminder = activeCustomInstructionsReminder(nextDynamicHonorific())
         val linkedAppsBlock = activeLinkedAppsBlock()
         val operatingManualBlock = activeOperatingManualBlock()
         val learnedBlock = activeLearnedPatternsBlock()
-        val wakeStripped = if (VoiceprintEngine.containsWakeWord(command)) {
-            VoiceprintEngine.extractCommandAfterWakeWord(command).ifBlank { command }
+        val wakeStripped = if (VoiceprintEngine.containsWakeWord(normalizedInput)) {
+            VoiceprintEngine.extractCommandAfterWakeWord(normalizedInput).ifBlank { normalizedInput }
         } else {
-            command
+            normalizedInput
         }
         val trackAsTask = forceTaskTracker || TaskPlanFormatter.looksLikeTaskRequest(wakeStripped)
         val cleanCmd = TaskPlanFormatter.stripTaskPrefix(wakeStripped)
+
+        // 0a. v10.0.6 Voice Meta-Commands, Trained Tap Macros & Deterministic Rule Engine
+        if (!skipTriggerRuleRecursion) {
+            val meta = com.jarvislite.app.voice.VoiceCommandNormalizer.detectMetaCommand(cleanCmd)
+            if (meta != null) {
+                handleVoiceMetaCommand(meta)
+                return
+            }
+            val matchedMacro = com.jarvislite.app.model.TapTrainingMatcher.findBestMacro(
+                cleanCmd,
+                _state.value.trainedTapMacros
+            )
+            if (matchedMacro != null) {
+                appendLog(LogLevel.INFO, "Matched Trained Tap Macro: '${matchedMacro.name}'")
+                runTrainedTapMacro(matchedMacro.id)
+                return
+            }
+            val ruleMatch = com.jarvislite.app.ai.AdvancedInstructionEngine.evaluateBeforeExecution(
+                command = cleanCmd,
+                instructions = _state.value.customInstructions,
+                enabled = _state.value.customInstructionsEnabled
+            )
+            if (ruleMatch !is com.jarvislite.app.ai.InstructionMatchResult.NoDirectMatch) {
+                if (handleAdvancedInstructionMatch(cleanCmd, ruleMatch)) {
+                    return
+                }
+            }
+            if (cleanCmd.isNotBlank()) lastExecutedVoiceCommand = cleanCmd
+        }
+
         val isMultiStepCandidate = MultiStepCommandParser.looksMultiStep(cleanCmd)
         val isLongChatPrompt = apiKey.isNotEmpty() &&
             com.jarvislite.app.model.ConversationReplyHelper.looksLikeLongConversationPrompt(cleanCmd)
@@ -2802,14 +2876,33 @@ class JarvisEngine private constructor(context: Context) {
         forceTaskTracker: Boolean = false
     ) {
         val localeTag = _state.value.selectedLocale.tag
-        if (action.steps.size >= 2) {
+        val (effectiveAction, appOverrideRule) = if (action.steps.size < 2) {
+            com.jarvislite.app.ai.AdvancedInstructionEngine.applyAppOverrides(
+                action = action,
+                instructions = _state.value.customInstructions,
+                enabled = _state.value.customInstructionsEnabled
+            )
+        } else {
+            action to null
+        }
+        if (appOverrideRule != null) {
+            val updatedRules = prefs.incrementCustomInstructionHit(appOverrideRule.id)
+            _state.update {
+                it.copy(
+                    customInstructions = updatedRules,
+                    lastTriggeredRuleBanner = "📱 Rule: ${appOverrideRule.text.take(40)}"
+                )
+            }
+            appendLog(LogLevel.INFO, "App override rule fired: ${appOverrideRule.text} -> ${effectiveAction.target}")
+        }
+        if (effectiveAction.steps.size >= 2) {
             clearStepQueue()
-            val limitedSteps = action.steps.take(MultiStepCommandParser.MAX_STEPS)
+            val limitedSteps = effectiveAction.steps.take(MultiStepCommandParser.MAX_STEPS)
             pendingStepQueue.addAll(limitedSteps)
             totalStepsInCurrentPlan = pendingStepQueue.size
             activeQueueUserCommand = userCommand
             activeQueueFromGemini = fromGemini
-            activeQueueGeminiReply = if (fromGemini) action.spokenReply else ""
+            activeQueueGeminiReply = if (fromGemini) effectiveAction.spokenReply else ""
             currentTaskForceTracked = false
 
             val existingPlanning = _state.value.activeTaskPlan?.takeIf { it.status == TaskRunStatus.PLANNING }
@@ -2822,7 +2915,7 @@ class JarvisEngine private constructor(context: Context) {
             val resolvedTitle = TaskPlanFormatter.buildTaskTitle(
                 goal = userCommand,
                 steps = limitedSteps,
-                explicitTitle = action.taskTitle,
+                explicitTitle = effectiveAction.taskTitle,
                 localeTag = localeTag
             )
             val populated = TaskPlanFormatter.populatePlan(basePlan, resolvedTitle, limitedSteps, localeTag)
@@ -2833,15 +2926,15 @@ class JarvisEngine private constructor(context: Context) {
         } else {
             val planningExisting = _state.value.activeTaskPlan?.takeIf { it.status == TaskRunStatus.PLANNING }
             if (forceTaskTracker || planningExisting != null) {
-                if (action.action != ActionType.NONE) {
+                if (effectiveAction.action != ActionType.NONE) {
                     val singleStep = PlannedStep(
-                        action = action.action,
-                        rawActionName = action.rawActionName,
-                        target = action.target,
-                        spokenReply = action.spokenReply,
-                        isSensitiveScreenTarget = action.isSensitiveScreenTarget,
+                        action = effectiveAction.action,
+                        rawActionName = effectiveAction.rawActionName,
+                        target = effectiveAction.target,
+                        spokenReply = effectiveAction.spokenReply,
+                        isSensitiveScreenTarget = effectiveAction.isSensitiveScreenTarget,
                         delayAfterMs = 0L,
-                        title = action.taskTitle
+                        title = effectiveAction.taskTitle
                     )
                     val basePlan = planningExisting ?: TaskPlanFormatter.createPlanning(
                         id = taskIdCounter.incrementAndGet(),
@@ -2852,7 +2945,7 @@ class JarvisEngine private constructor(context: Context) {
                     val resolvedTitle = TaskPlanFormatter.buildTaskTitle(
                         goal = userCommand,
                         steps = listOf(singleStep),
-                        explicitTitle = action.taskTitle,
+                        explicitTitle = effectiveAction.taskTitle,
                         localeTag = localeTag
                     )
                     val runningPlan = TaskPlanFormatter.markStepRunning(
@@ -2871,7 +2964,7 @@ class JarvisEngine private constructor(context: Context) {
             } else {
                 currentTaskForceTracked = false
             }
-            evaluateAndDispatch(userCommand, action, allowVisionRetry = allowVisionRetry, fromGemini = fromGemini)
+            evaluateAndDispatch(userCommand, effectiveAction, allowVisionRetry = allowVisionRetry, fromGemini = fromGemini)
         }
     }
 
@@ -4033,7 +4126,7 @@ class JarvisEngine private constructor(context: Context) {
                         action.action == ActionType.NAVIGATE_MAPS ||
                         action.action == ActionType.QUICK_NOTE ||
                         action.spokenReply.split(' ').count { it.isNotBlank() } <= 14)
-                val naturalSpoken = if (preserveFullChat) {
+                val rawNaturalSpoken = if (preserveFullChat) {
                     com.jarvislite.app.model.ConversationReplyHelper.formatConversationalReply(
                         rawReply = action.spokenReply,
                         preferredAddress = preferredAddr,
@@ -4057,6 +4150,18 @@ class JarvisEngine private constructor(context: Context) {
                         humorSeed = replyHonorificTurn.get()
                     )
                 }
+                val naturalSpoken = com.jarvislite.app.ai.AdvancedInstructionEngine.enforceReplyRules(
+                    reply = rawNaturalSpoken,
+                    instructions = _state.value.customInstructions,
+                    enabled = _state.value.customInstructionsEnabled
+                )
+                val isActionTurn = action.action != ActionType.NONE
+                val shouldExpandOrbChat = !isUiInForeground &&
+                    com.jarvislite.app.model.OrbChatDisplayHelper.shouldShowExpandedOrbChat(
+                        reply = naturalSpoken,
+                        isTaskOrAction = isActionTurn,
+                        replyMode = _state.value.chatReplyMode
+                    )
                 if (currentTaskForceTracked) {
                     val donePlan = updateActiveTaskPlan {
                         val completed = TaskPlanFormatter.markStepCompleted(
@@ -4078,7 +4183,7 @@ class JarvisEngine private constructor(context: Context) {
                     assistantReply = naturalSpoken,
                     actionSummary = summary,
                     timestamp = shortTimeFormatter.format(Date()),
-                    isTaskOrAction = action.action != ActionType.NONE,
+                    isTaskOrAction = isActionTurn,
                     modelUsed = if (fromGemini) resolveActiveModelForRequest() else "Local"
                 )
                 val updatedPatterns = if (_state.value.patternLearningEnabled &&
@@ -4109,6 +4214,7 @@ class JarvisEngine private constructor(context: Context) {
                         latestActionSummary = outcome.message,
                         chatHistory = updatedHistory,
                         learnedPatterns = updatedPatterns,
+                        orbChatExpanded = if (shouldExpandOrbChat) true else s.orbChatExpanded,
                         pipeline = s.pipeline.copy(
                             executionResult = outcome.message,
                             executionStatus = PipelineStageStatus.SUCCESS
@@ -4119,7 +4225,15 @@ class JarvisEngine private constructor(context: Context) {
                 val isStopRec = action.action == ActionType.SCREEN_RECORD &&
                     action.target.trim().equals("stop", ignoreCase = true)
                 postActionAutoDelayMs = if (action.action in APP_LAUNCH_DELAY_ACTIONS) 1350L else 550L
-                speakReply(naturalSpoken, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
+                val spokenForTts = if (shouldExpandOrbChat) {
+                    com.jarvislite.app.model.OrbChatDisplayHelper.buildSpokenDigestForLongReply(
+                        fullReply = naturalSpoken,
+                        isDetailedMode = _state.value.chatReplyMode == com.jarvislite.app.model.ChatReplyMode.DETAILED
+                    )
+                } else {
+                    naturalSpoken
+                }
+                speakReply(spokenForTts, autoFollowUp = shouldAutoContinue(action.action, isStopRec))
             }
 
             is ExecutionResult.Blocked -> {
@@ -4665,6 +4779,422 @@ class JarvisEngine private constructor(context: Context) {
         val updated = prefs.clearCustomInstructions()
         _state.update { it.copy(customInstructions = updated) }
         appendLog(LogLevel.INFO, "Cleared unlocked custom instructions (${updated.size} locked rules preserved).")
+    }
+
+    // --- v10.0.6 Advanced Rules, Voice Meta-Commands, Multi-Screen Tap Training & Orb Chat ---
+    fun addAdvancedCustomInstruction(
+        text: String,
+        category: com.jarvislite.app.model.InstructionCategory = com.jarvislite.app.model.InstructionCategory.BEHAVIOR,
+        triggerPhrase: String = "",
+        actionDirective: String = "",
+        priority: Int = 1
+    ) {
+        val updated = prefs.addAdvancedCustomInstruction(
+            text = text,
+            category = category,
+            triggerPhrase = triggerPhrase,
+            actionDirective = actionDirective,
+            priority = priority
+        )
+        _state.update { it.copy(customInstructions = updated) }
+        appendLog(LogLevel.INFO, "Saved advanced instruction (${updated.size} total).")
+    }
+
+    fun updateAdvancedCustomInstruction(
+        id: String,
+        newText: String,
+        category: com.jarvislite.app.model.InstructionCategory? = null,
+        triggerPhrase: String? = null,
+        actionDirective: String? = null,
+        priority: Int? = null
+    ) {
+        val updated = prefs.updateAdvancedCustomInstruction(
+            id = id,
+            newText = newText,
+            category = category,
+            triggerPhrase = triggerPhrase,
+            actionDirective = actionDirective,
+            priority = priority
+        )
+        _state.update { it.copy(customInstructions = updated) }
+        appendLog(LogLevel.INFO, "Updated advanced instruction.")
+    }
+
+    fun testCustomInstruction(item: CustomInstructionItem) {
+        val compiled = com.jarvislite.app.ai.AdvancedInstructionEngine.compileRule(item)
+        when {
+            compiled.trigger.isNotBlank() && compiled.directive.isNotBlank() -> {
+                processUserCommand(compiled.trigger, allowLocalFastPath = true, forceTaskTracker = false)
+            }
+            compiled.category == com.jarvislite.app.model.InstructionCategory.BLOCK_GUARD && compiled.blockedTarget.isNotBlank() -> {
+                processUserCommand("open ${compiled.blockedTarget}", allowLocalFastPath = true, forceTaskTracker = false)
+            }
+            else -> {
+                val sample = com.jarvislite.app.ai.AdvancedInstructionEngine.enforceReplyRules(
+                    reply = "Ji Boss, aapka instruction '${item.text.take(40)}' active hai! 🚀",
+                    instructions = listOf(item.copy(enabled = true)),
+                    enabled = true
+                )
+                _state.update {
+                    it.copy(
+                        latestAssistantReply = sample,
+                        latestReplyId = nextReplyId(),
+                        lastTriggeredRuleBanner = "✓ Tested: ${item.text.take(36)}"
+                    )
+                }
+                speakReply(sample, autoFollowUp = false)
+            }
+        }
+    }
+
+    private fun handleVoiceMetaCommand(meta: com.jarvislite.app.voice.VoiceMetaCommand) {
+        when (meta) {
+            com.jarvislite.app.voice.VoiceMetaCommand.CancelOrStop -> {
+                cancelCurrentCommand()
+                speakReply("Ji Sir, rok diya.", autoFollowUp = false)
+            }
+            com.jarvislite.app.voice.VoiceMetaCommand.RepeatLastCommand -> {
+                val last = lastExecutedVoiceCommand.trim()
+                if (last.isNotEmpty()) {
+                    appendLog(LogLevel.INFO, "Voice Repeat -> '$last'")
+                    processUserCommand(last, allowLocalFastPath = true, forceTaskTracker = false)
+                } else {
+                    speakReply("Abhi koi pichhli command saved nahi hai, Boss.", autoFollowUp = false)
+                }
+            }
+            is com.jarvislite.app.voice.VoiceMetaCommand.SaveVoiceInstruction -> {
+                addAdvancedCustomInstruction(meta.ruleText)
+                val msg = "Instruction save kar diya, Boss: ${meta.ruleText.take(60)}"
+                _state.update {
+                    it.copy(
+                        isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        latestAssistantReply = msg,
+                        latestReplyId = nextReplyId(),
+                        lastTriggeredRuleBanner = "✓ Rule Saved by Voice"
+                    )
+                }
+                speakReply("Instruction save kar diya, Boss.", autoFollowUp = false)
+            }
+            is com.jarvislite.app.voice.VoiceMetaCommand.StartTapTraining -> {
+                val trigger = meta.triggerHint.ifBlank { "My Tap Command" }
+                startTapTrainingRecording(name = trigger, voiceTrigger = trigger)
+                speakReply("Tap Training shuru hai! Ab 4-5 screens par tap karke Orb par Save dabayein.", autoFollowUp = false)
+            }
+            is com.jarvislite.app.voice.VoiceMetaCommand.SetReplyDepth -> {
+                setChatReplyMode(meta.mode)
+                val label = when (meta.mode) {
+                    com.jarvislite.app.model.ChatReplyMode.DETAILED -> "Detailed long chat"
+                    com.jarvislite.app.model.ChatReplyMode.SHORT -> "Short reply"
+                    com.jarvislite.app.model.ChatReplyMode.AUTO -> "Auto Gemini"
+                }
+                speakReply("$label mode active hai, Sir.", autoFollowUp = false)
+            }
+            is com.jarvislite.app.voice.VoiceMetaCommand.AskScreenCommand -> {
+                askAboutLiveScreen(meta.question, useGoogleSearch = true, speakSummary = true)
+            }
+        }
+    }
+
+    private fun handleAdvancedInstructionMatch(
+        command: String,
+        match: com.jarvislite.app.ai.InstructionMatchResult
+    ): Boolean {
+        return when (match) {
+            is com.jarvislite.app.ai.InstructionMatchResult.BlockCommand -> {
+                val updated = prefs.incrementCustomInstructionHit(match.rule.id)
+                val msg = com.jarvislite.app.ai.AdvancedInstructionEngine.enforceReplyRules(
+                    match.reason, updated, _state.value.customInstructionsEnabled
+                )
+                val turn = ChatTurn(
+                    userText = command,
+                    assistantReply = msg,
+                    actionSummary = "Rule Guard",
+                    timestamp = shortTimeFormatter.format(Date()),
+                    isTaskOrAction = false,
+                    modelUsed = "Rule Engine"
+                )
+                _state.update { s ->
+                    val hist = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                    prefs.saveChatHistory(hist)
+                    s.copy(
+                        isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        customInstructions = updated,
+                        lastTriggeredRuleBanner = "🚫 Guard: ${match.rule.text.take(36)}",
+                        chatHistory = hist,
+                        latestAssistantReply = msg,
+                        latestReplyId = nextReplyId(),
+                        latestActionSummary = "Blocked by Rule"
+                    )
+                }
+                appendLog(LogLevel.SAFETY, "Blocked by user rule '${match.rule.text}': $command")
+                speakReply(msg, autoFollowUp = false)
+                true
+            }
+            is com.jarvislite.app.ai.InstructionMatchResult.DirectReply -> {
+                val updated = prefs.incrementCustomInstructionHit(match.rule.id)
+                val reply = com.jarvislite.app.ai.AdvancedInstructionEngine.enforceReplyRules(
+                    match.replyText, updated, _state.value.customInstructionsEnabled
+                )
+                val turn = ChatTurn(
+                    userText = command,
+                    assistantReply = reply,
+                    actionSummary = "⚡ Trigger Rule",
+                    timestamp = shortTimeFormatter.format(Date()),
+                    isTaskOrAction = false,
+                    modelUsed = "Rule Engine"
+                )
+                _state.update { s ->
+                    val hist = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                    prefs.saveChatHistory(hist)
+                    s.copy(
+                        isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        customInstructions = updated,
+                        lastTriggeredRuleBanner = "⚡ Rule: ${match.rule.text.take(36)}",
+                        chatHistory = hist,
+                        latestAssistantReply = reply,
+                        latestReplyId = nextReplyId(),
+                        latestActionSummary = "Rule Reply"
+                    )
+                }
+                appendLog(LogLevel.INFO, "Direct reply rule fired: '${match.rule.text}'")
+                speakReply(reply, autoFollowUp = false)
+                true
+            }
+            is com.jarvislite.app.ai.InstructionMatchResult.RewriteToCommand -> {
+                val updated = prefs.incrementCustomInstructionHit(match.rule.id)
+                _state.update {
+                    it.copy(
+                        customInstructions = updated,
+                        lastTriggeredRuleBanner = "⚡ Rule: ${match.rule.text.take(36)}"
+                    )
+                }
+                appendLog(LogLevel.INFO, "Rule rewrite: '$command' -> '${match.rewrittenCommand}'")
+                processUserCommand(
+                    command = match.rewrittenCommand,
+                    allowLocalFastPath = true,
+                    forceTaskTracker = match.runAsTask,
+                    skipTriggerRuleRecursion = true
+                )
+                true
+            }
+            com.jarvislite.app.ai.InstructionMatchResult.NoDirectMatch -> false
+        }
+    }
+
+    fun startTapTrainingRecording(
+        name: String,
+        voiceTrigger: String,
+        startPackageName: String = "",
+        startAppLabel: String = ""
+    ) {
+        val cleanPkg = startPackageName.trim()
+        if (cleanPkg.isNotBlank() && !com.jarvislite.app.model.TapTrainingMatcher.isSafeToRecordPackage(cleanPkg, appContext.packageName)) {
+            appendLog(LogLevel.SAFETY, "Tap training blocked on sensitive package: $cleanPkg")
+            speakReply("Banking ya sensitive app par tap training allowed nahi hai, Sir.", autoFollowUp = false)
+            return
+        }
+        val cleanTrig = voiceTrigger.trim().ifBlank { name.trim() }.ifBlank { "Trained Tap" }
+        val cleanName = name.trim().ifBlank { cleanTrig }
+        MyControlAccessibilityService.isTapRecordingActive = true
+        _state.update {
+            it.copy(
+                tapTrainingSession = com.jarvislite.app.model.TapTrainingSessionState(
+                    isRecording = true,
+                    macroName = cleanName,
+                    voiceTrigger = cleanTrig,
+                    startPackageName = cleanPkg,
+                    startAppLabel = startAppLabel.trim(),
+                    recordedSteps = emptyList(),
+                    lastStepTimestampMs = System.currentTimeMillis(),
+                    statusMessage = "Recording ON — 4-5 screens par tap karein!"
+                )
+            )
+        }
+        appendLog(LogLevel.INFO, "Tap training started: '$cleanName' (trigger='$cleanTrig')")
+    }
+
+    fun onRecordedTapCaptured(step: com.jarvislite.app.model.TrainedTapStep) {
+        val now = System.currentTimeMillis()
+        _state.update { s ->
+            val cur = s.tapTrainingSession
+            if (!cur.isRecording) return@update s
+            if (cur.recordedSteps.size >= com.jarvislite.app.model.TapTrainingMatcher.MAX_STEPS_PER_MACRO) return@update s
+            val gapMs = if (cur.recordedSteps.isEmpty() || cur.lastStepTimestampMs <= 0L) {
+                1400L
+            } else {
+                (now - cur.lastStepTimestampMs).coerceIn(700L, 4000L)
+            }
+            val updatedSteps = cur.recordedSteps.toMutableList()
+            if (updatedSteps.isNotEmpty()) {
+                val lastIdx = updatedSteps.lastIndex
+                updatedSteps[lastIdx] = updatedSteps[lastIdx].copy(delayAfterMs = gapMs)
+            }
+            val newStep = step.copy(index = updatedSteps.size, delayAfterMs = 1400L)
+            updatedSteps.add(newStep)
+            val resolvedStartPkg = cur.startPackageName.ifBlank { step.packageName }
+            val resolvedStartLabel = cur.startAppLabel.ifBlank { step.appLabel }
+            s.copy(
+                tapTrainingSession = cur.copy(
+                    startPackageName = resolvedStartPkg,
+                    startAppLabel = resolvedStartLabel,
+                    recordedSteps = updatedSteps,
+                    lastStepTimestampMs = now,
+                    statusMessage = "Captured ${updatedSteps.size}: ${newStep.displayLabel}"
+                )
+            )
+        }
+    }
+
+    fun addManualTapTrainingStep(
+        actionKind: String,
+        xNorm: Int = 500,
+        yNorm: Int = 500,
+        label: String = "",
+        inputText: String = ""
+    ) {
+        val kind = actionKind.lowercase().trim()
+        val now = System.currentTimeMillis()
+        val capturedFromA11y = if (kind == "tap" || kind == "long_press") {
+            MyControlAccessibilityService.instance?.capturePointAtNormalized(xNorm, yNorm, kind)
+        } else {
+            null
+        }
+        val step = capturedFromA11y ?: com.jarvislite.app.model.TrainedTapStep(
+            index = 0,
+            packageName = _state.value.tapTrainingSession.startPackageName,
+            appLabel = _state.value.tapTrainingSession.startAppLabel,
+            nodeText = label.trim().take(60),
+            xNorm = xNorm.coerceIn(0, 1000),
+            yNorm = yNorm.coerceIn(0, 1000),
+            actionKind = kind,
+            inputText = inputText.trim().take(120),
+            delayAfterMs = 1400L
+        )
+        _state.update { s ->
+            val cur = s.tapTrainingSession
+            val list = cur.recordedSteps
+            if (list.size >= com.jarvislite.app.model.TapTrainingMatcher.MAX_STEPS_PER_MACRO) return@update s
+            val newStep = step.copy(index = list.size)
+            s.copy(
+                tapTrainingSession = cur.copy(
+                    recordedSteps = list + newStep,
+                    lastStepTimestampMs = now,
+                    statusMessage = "Added ${list.size + 1}: ${newStep.displayLabel}"
+                )
+            )
+        }
+    }
+
+    fun undoLastRecordedTapStep() {
+        _state.update { s ->
+            val cur = s.tapTrainingSession
+            if (cur.recordedSteps.isEmpty()) return@update s
+            val trimmed = cur.recordedSteps.dropLast(1)
+            s.copy(
+                tapTrainingSession = cur.copy(
+                    recordedSteps = trimmed,
+                    statusMessage = if (trimmed.isEmpty()) "Steps cleared" else "${trimmed.size} steps left"
+                )
+            )
+        }
+    }
+
+    fun removeRecordedTapStepAt(index: Int) {
+        _state.update { s ->
+            val cur = s.tapTrainingSession
+            if (index !in cur.recordedSteps.indices) return@update s
+            val trimmed = cur.recordedSteps.filterIndexed { i, _ -> i != index }
+                .mapIndexed { i, st -> st.copy(index = i) }
+            s.copy(tapTrainingSession = cur.copy(recordedSteps = trimmed))
+        }
+    }
+
+    fun updateRecordedTapStepDelay(index: Int, delayMs: Long) {
+        _state.update { s ->
+            val cur = s.tapTrainingSession
+            if (index !in cur.recordedSteps.indices) return@update s
+            val updated = cur.recordedSteps.mapIndexed { i, st ->
+                if (i == index) st.copy(delayAfterMs = delayMs.coerceIn(500L, 4500L)) else st
+            }
+            s.copy(tapTrainingSession = cur.copy(recordedSteps = updated))
+        }
+    }
+
+    fun stopTapTrainingRecordingAndSave(): Pair<Boolean, String> {
+        MyControlAccessibilityService.isTapRecordingActive = false
+        val session = _state.value.tapTrainingSession
+        if (session.recordedSteps.isEmpty()) {
+            _state.update { it.copy(tapTrainingSession = com.jarvislite.app.model.TapTrainingSessionState()) }
+            return false to "Koi tap step record nahi hua."
+        }
+        val trig = session.voiceTrigger.trim().ifBlank { session.macroName.trim() }.ifBlank { "Custom Tap Macro" }
+        val macro = com.jarvislite.app.model.TrainedTapMacro(
+            id = "tap_${System.currentTimeMillis()}",
+            name = session.macroName.trim().ifBlank { trig },
+            voiceTrigger = trig,
+            startPackageName = session.startPackageName,
+            startAppLabel = session.startAppLabel,
+            steps = session.recordedSteps.mapIndexed { i, st -> st.copy(index = i) },
+            enabled = true,
+            createdAtMs = System.currentTimeMillis(),
+            useCount = 0
+        )
+        val saved = prefs.upsertTrainedTapMacro(macro)
+        _state.update {
+            it.copy(
+                trainedTapMacros = saved,
+                tapTrainingSession = com.jarvislite.app.model.TapTrainingSessionState(),
+                latestAssistantReply = "Trained '${macro.name}' (${macro.steps.size} steps)! Ab bas bolen: \"${macro.voiceTrigger}\"",
+                latestReplyId = nextReplyId()
+            )
+        }
+        appendLog(LogLevel.INFO, "Saved Trained Tap Macro '${macro.name}' (${macro.steps.size} steps, trigger='${macro.voiceTrigger}')")
+        speakReply("${macro.name} train ho gaya! Ab voice se bol kar chalayein.", autoFollowUp = false)
+        return true to "Saved '${macro.name}' (${macro.steps.size} steps)!"
+    }
+
+    fun cancelTapTrainingRecording() {
+        MyControlAccessibilityService.isTapRecordingActive = false
+        _state.update { it.copy(tapTrainingSession = com.jarvislite.app.model.TapTrainingSessionState()) }
+        appendLog(LogLevel.INFO, "Tap training cancelled.")
+    }
+
+    fun runTrainedTapMacro(macroId: String) {
+        val macro = _state.value.trainedTapMacros.firstOrNull { it.id == macroId } ?: return
+        if (!macro.enabled || macro.steps.isEmpty()) return
+        MyControlAccessibilityService.emergencyStopped.set(false)
+        val updatedMacros = prefs.incrementTrainedTapMacroUse(macro.id)
+        _state.update { it.copy(trainedTapMacros = updatedMacros) }
+        val action = com.jarvislite.app.model.TapTrainingMatcher.toExecutableAssistantAction(
+            macro = macro,
+            localeTag = _state.value.selectedLocale.tag
+        )
+        appendLog(LogLevel.INFO, "Executing Trained Tap Macro '${macro.name}' (${action.steps.size} steps).")
+        dispatchActionOrQueue(macro.voiceTrigger, action, fromGemini = false, forceTaskTracker = true)
+    }
+
+    fun toggleTrainedTapMacro(macroId: String) {
+        val cur = _state.value.trainedTapMacros.firstOrNull { it.id == macroId } ?: return
+        val updated = prefs.upsertTrainedTapMacro(cur.copy(enabled = !cur.enabled))
+        _state.update { it.copy(trainedTapMacros = updated) }
+    }
+
+    fun deleteTrainedTapMacro(macroId: String) {
+        val updated = prefs.removeTrainedTapMacro(macroId)
+        _state.update { it.copy(trainedTapMacros = updated) }
+        appendLog(LogLevel.INFO, "Deleted Trained Tap Macro $macroId")
+    }
+
+    fun updateTrainedTapMacro(macro: com.jarvislite.app.model.TrainedTapMacro) {
+        val updated = prefs.upsertTrainedTapMacro(macro)
+        _state.update { it.copy(trainedTapMacros = updated) }
+    }
+
+    fun setOrbChatExpanded(expanded: Boolean) {
+        _state.update { it.copy(orbChatExpanded = expanded) }
     }
 
     // --- v9.7 Personal Linked Apps ---

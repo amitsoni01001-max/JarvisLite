@@ -127,6 +127,19 @@ class JarvisOverlayService : Service() {
     private var insightMetaTv: TextView? = null
     private var insightBodyTv: TextView? = null
     private var lastInsightRenderKey: String = ""
+    private var orbChatCard: LinearLayout? = null
+    private var orbChatMetaTv: TextView? = null
+    private var orbChatDepthBtn: TextView? = null
+    private var orbChatMessagesBox: LinearLayout? = null
+    private var orbChatScroll: ScrollView? = null
+    private var orbChatSpeakBtn: TextView? = null
+    private var lastOrbChatRenderKey: String = ""
+    private var tapTrainCard: LinearLayout? = null
+    private var tapTrainHeaderTv: TextView? = null
+    private var tapTrainLastStepTv: TextView? = null
+    private var lastTapTrainRenderKey: String = ""
+    private var crosshairView: View? = null
+    private var crosshairParams: WindowManager.LayoutParams? = null
     private var btnSpeak: TextView? = null
     private var btnCast: TextView? = null
     private var btnAuto: TextView? = null
@@ -308,6 +321,7 @@ class JarvisOverlayService : Service() {
         snapAnimator = null
         orbView?.stopAnimationLoop()
         detachTapReticle()
+        detachCrosshairPicker()
         scope.cancel()
         detachOverlayView()
         if (::engine.isInitialized) {
@@ -599,8 +613,10 @@ class JarvisOverlayService : Service() {
 
         // Floating Gemini Live Screen Cast Insight Card (v9.9)
         val sInsightCard = buildFloatingInsightCard()
+        val oChatCard = buildFloatingOrbChatCard()
+        val tTrainCard = buildTapTrainingBar()
 
-        // Tappable Sci-Fi Metallic Neon-Cyan Chat Bubble (matches Image 2 reference)
+        // Tappable Sci-Fi Metallic Neon-Cyan Chat Bubble (matches Image 2 reference; tap opens full Gemini Orb Chat!)
         val pill = TextView(this).apply {
             visibility = View.GONE
             maxWidth = dp(290)
@@ -618,7 +634,11 @@ class JarvisOverlayService : Service() {
                 density = resources.displayMetrics.density
             )
             elevation = dp(10).toFloat()
-            setOnClickListener { toggleHudExpanded() }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (hudExpanded) toggleHudExpanded()
+                engine.setOrbChatExpanded(true)
+            }
         }
 
         // Docked Golden Stark Astrolabe Orb (70dp, matches Image 1 reference) + golden pill badge
@@ -769,6 +789,16 @@ class JarvisOverlayService : Service() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(6) }
 
+        val orbChatCardParams = LinearLayout.LayoutParams(
+            dp(306),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
+
+        val tapTrainCardParams = LinearLayout.LayoutParams(
+            dp(292),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
+
         val pillParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -783,6 +813,8 @@ class JarvisOverlayService : Service() {
         container.addView(panel, panelParams)
         container.addView(tCard, taskCardParams)
         container.addView(sInsightCard, insightCardParams)
+        container.addView(oChatCard, orbChatCardParams)
+        container.addView(tTrainCard, tapTrainCardParams)
         container.addView(pill, pillParams)
         container.addView(orbHolder, orbColParams)
 
@@ -1384,6 +1416,7 @@ class JarvisOverlayService : Service() {
             OrbHudButtonId.TYPE_TASK,
             OrbHudButtonId.ASK_SCREEN,
             OrbHudButtonId.CHAT,
+            OrbHudButtonId.TAP_TRAIN,
             OrbHudButtonId.LINKED_APPS
         ).filter { config.isBuiltInEnabled(it) }.map { id ->
             when (id) {
@@ -1398,7 +1431,11 @@ class JarvisOverlayService : Service() {
                     launchOrbTaskInput(OrbTaskInputActivity.MODE_ASK_SCREEN)
                 }
                 OrbHudButtonId.CHAT -> makeChamferedBtn("💬 Chat", taskFill, Color.parseColor("#6CF5FF"), "#E4FBFF", 9.4f) {
-                    openMainAppRoute(MainActivity.ROUTE_CHAT)
+                    if (hudExpanded) toggleHudExpanded()
+                    engine.setOrbChatExpanded(true)
+                }
+                OrbHudButtonId.TAP_TRAIN -> makeChamferedBtn("🎯 Tap Train", taskFill, Color.parseColor("#F3CE7A"), "#FFF3CD", 9.2f) {
+                    openMainAppRoute(MainActivity.ROUTE_TAP_TRAINING)
                 }
                 else -> makeChamferedBtn("Linked Apps", taskFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 9.4f) {
                     openMainAppRoute(MainActivity.ROUTE_LINKED_APPS)
@@ -2159,6 +2196,448 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    private fun buildFloatingOrbChatCard(): LinearLayout {
+        val cfg = engine.state.value.orbHudConfig
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(11), dp(9), dp(11), dp(9))
+            background = SciFiHudFrameDrawable(
+                bgAlpha = cfg.computePanelBgAlpha().coerceAtLeast(224),
+                density = resources.displayMetrics.density,
+                drawCornerReticles = true
+            )
+            elevation = dp(14).toFloat()
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val titleTv = TextView(this).apply {
+            text = "✦ J.A.R.V.I.S. · Gemini"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F3CE7A"))
+        }
+        val metaTv = TextView(this).apply {
+            text = "Long Chat"
+            textSize = 8.4f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#4CEEFF"))
+            maxLines = 1
+        }
+        titleCol.addView(titleTv)
+        titleCol.addView(metaTv)
+        header.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val depthBtn = TextView(this).apply {
+            text = "AUTO"
+            textSize = 8.2f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFE8A8"))
+            setPadding(dp(7), dp(3), dp(7), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC1C1408"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#AAFFE8A8"))
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                val next = when (engine.state.value.chatReplyMode) {
+                    com.jarvislite.app.model.ChatReplyMode.AUTO -> com.jarvislite.app.model.ChatReplyMode.DETAILED
+                    com.jarvislite.app.model.ChatReplyMode.DETAILED -> com.jarvislite.app.model.ChatReplyMode.SHORT
+                    com.jarvislite.app.model.ChatReplyMode.SHORT -> com.jarvislite.app.model.ChatReplyMode.AUTO
+                }
+                engine.setChatReplyMode(next)
+            }
+        }
+        header.addView(depthBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+
+        val expandBtn = TextView(this).apply {
+            text = "⤢"
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#6CF5FF"))
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.setOrbChatExpanded(false)
+                openMainAppRoute(MainActivity.ROUTE_CHAT)
+            }
+        }
+        header.addView(expandBtn)
+
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#94C7DC"))
+            setPadding(dp(5), 0, dp(1), 0)
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.setOrbChatExpanded(false)
+            }
+        }
+        header.addView(closeBtn)
+        card.addView(header)
+
+        val maxScrollH = (resources.displayMetrics.heightPixels * 0.42f).toInt().coerceIn(dp(180), dp(340))
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val msgBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), dp(2), dp(6))
+        }
+        scroll.addView(msgBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        card.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(5)
+        })
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val fill = Color.argb(195, 6, 42, 54)
+        val stroke = Color.parseColor("#4CEEFF")
+        footer.addView(
+            makeChamferedBtn("🎙", fill, Color.parseColor("#10F088"), "#DCFFF0", 10.5f) {
+                engine.toggleVoiceListening()
+            },
+            weightParams(endMargin = 3)
+        )
+        footer.addView(
+            makeChamferedBtn("⌨ Type", fill, stroke, "#E4FBFF", 8.8f) {
+                launchOrbTaskInput(OrbTaskInputActivity.MODE_CHAT)
+            },
+            weightParams(weight = 1.2f, endMargin = 3)
+        )
+        val speakBtn = makeChamferedBtn("🔊", fill, Color.parseColor("#A78BFA"), "#F0E9FF", 10.0f) {
+            val st = engine.state.value
+            if (st.isSpeaking) engine.stopSpeakingNow()
+            else if (st.latestAssistantReply.isNotBlank()) engine.speakTextNow(st.latestAssistantReply)
+        }
+        footer.addView(speakBtn, weightParams(endMargin = 3))
+        footer.addView(
+            makeChamferedBtn("Copy", fill, stroke, "#E4FBFF", 8.6f) {
+                val txt = engine.state.value.latestAssistantReply
+                if (txt.isNotBlank()) {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis Chat", txt))
+                    showTemporaryStatus("Copied!", isError = false, autoHide = true, durationMs = 1800L)
+                }
+            },
+            weightParams(endMargin = 3)
+        )
+        footer.addView(
+            makeChamferedBtn("✦ Screen", fill, Color.parseColor("#F3CE7A"), "#FFF3CD", 8.6f) {
+                launchOrbTaskInput(OrbTaskInputActivity.MODE_ASK_SCREEN)
+            },
+            weightParams(weight = 1.25f, endMargin = 0)
+        )
+        card.addView(footer)
+
+        orbChatCard = card
+        orbChatMetaTv = metaTv
+        orbChatDepthBtn = depthBtn
+        orbChatMessagesBox = msgBox
+        orbChatScroll = scroll
+        orbChatSpeakBtn = speakBtn
+        return card
+    }
+
+    private fun formatMarkdownSpannable(raw: String): CharSequence {
+        val cleaned = com.jarvislite.app.model.OrbChatDisplayHelper.cleanMarkdownForOrbDisplay(raw)
+        val ssb = android.text.SpannableStringBuilder()
+        var idx = 0
+        while (idx < cleaned.length) {
+            val start = cleaned.indexOf("**", idx)
+            if (start < 0) {
+                ssb.append(cleaned.substring(idx))
+                break
+            }
+            val end = cleaned.indexOf("**", start + 2)
+            if (end < 0) {
+                ssb.append(cleaned.substring(idx))
+                break
+            }
+            ssb.append(cleaned.substring(idx, start))
+            val boldStart = ssb.length
+            ssb.append(cleaned.substring(start + 2, end))
+            ssb.setSpan(
+                android.text.style.StyleSpan(Typeface.BOLD),
+                boldStart,
+                ssb.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            idx = end + 2
+        }
+        return ssb
+    }
+
+    private fun renderOrbChatCard(state: AssistantUiState) {
+        val card = orbChatCard ?: return
+        val msgBox = orbChatMessagesBox ?: return
+        val uiVisible = engine.isUiVisible()
+        if (!state.orbChatExpanded || uiVisible) {
+            if (lastOrbChatRenderKey != "HIDDEN") {
+                lastOrbChatRenderKey = "HIDDEN"
+                card.visibility = View.GONE
+            }
+            return
+        }
+        val tail = state.chatHistory.takeLast(8)
+        val key = "${state.modelName}|${state.chatHistory.size}|${state.chatReplyMode}|${state.isListening}|${state.isProcessing}|${state.isSpeaking}|${state.partialTranscript}|${tail.lastOrNull()?.assistantReply?.hashCode()}"
+        if (key == lastOrbChatRenderKey) return
+        lastOrbChatRenderKey = key
+
+        card.visibility = View.VISIBLE
+        orbChatMetaTv?.text = "${state.modelName} · ${state.chatHistory.size} turns"
+        orbChatDepthBtn?.text = when (state.chatReplyMode) {
+            com.jarvislite.app.model.ChatReplyMode.DETAILED -> "DETAIL"
+            com.jarvislite.app.model.ChatReplyMode.SHORT -> "SHORT"
+            com.jarvislite.app.model.ChatReplyMode.AUTO -> "AUTO"
+        }
+        orbChatSpeakBtn?.text = if (state.isSpeaking) "■" else "🔊"
+
+        msgBox.removeAllViews()
+        if (tail.isEmpty() && !state.isListening && !state.isProcessing) {
+            msgBox.addView(
+                TextView(this).apply {
+                    text = "✦ Namaste Mr. Amit! Koi bhi lamba sawal bolein ya '⌨ Type' dabakar Gemini chat shuru karein."
+                    textSize = 11.2f
+                    setTextColor(Color.parseColor("#B8E6F2"))
+                    setPadding(dp(6), dp(10), dp(6), dp(10))
+                }
+            )
+        } else {
+            tail.forEach { turn ->
+                if (turn.userText.isNotBlank()) {
+                    val uWrap = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                    }
+                    val uTv = TextView(this).apply {
+                        text = turn.userText
+                        textSize = 10.6f
+                        setTextColor(Color.parseColor("#E6FAFF"))
+                        maxWidth = dp(228)
+                        setPadding(dp(9), dp(5), dp(9), dp(5))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#CC0A3242"))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(1), Color.parseColor("#773CE4FF"))
+                        }
+                    }
+                    uWrap.addView(uTv)
+                    msgBox.addView(uWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+                }
+                if (turn.assistantReply.isNotBlank()) {
+                    val aTv = TextView(this).apply {
+                        text = formatMarkdownSpannable("✦ " + turn.assistantReply)
+                        textSize = 11.2f
+                        setLineSpacing(dp(2).toFloat(), 1.20f)
+                        setTextColor(Color.parseColor("#F4FDFF"))
+                        setTextIsSelectable(false)
+                        setPadding(dp(9), dp(6), dp(9), dp(6))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#BB06131E"))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(1), Color.parseColor("#44F3CE7A"))
+                        }
+                    }
+                    msgBox.addView(aTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) })
+                }
+            }
+        }
+        if (state.isListening || state.isProcessing) {
+            val liveTv = TextView(this).apply {
+                text = when {
+                    state.isListening -> "🎙 " + state.partialTranscript.ifBlank { "Sun rahi हूँ..." }
+                    else -> "✦ Gemini soch rahi hai..."
+                }
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#4CEEFF"))
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#AA062430"))
+                    cornerRadius = dp(9).toFloat()
+                    setStroke(dp(1), Color.parseColor("#884CEEFF"))
+                }
+            }
+            msgBox.addView(liveTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        orbChatScroll?.post { orbChatScroll?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun buildTapTrainingBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EE1A0B12"))
+                cornerRadius = dp(12).toFloat()
+                setStroke((1.3f * resources.displayMetrics.density).toInt().coerceAtLeast(1), Color.parseColor("#FF5263"))
+            }
+            elevation = dp(14).toFloat()
+        }
+        val hdr = TextView(this).apply {
+            text = "🔴 REC TAP · 0 steps"
+            textSize = 10.5f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFD1D9"))
+        }
+        val sub = TextView(this).apply {
+            text = "Target screens par tap karein..."
+            textSize = 9.2f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(Color.parseColor("#FFE8A8"))
+        }
+        bar.addView(hdr)
+        bar.addView(sub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) })
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val darkFill = Color.parseColor("#CC26121A")
+        row.addView(makeChamferedBtn("+Point", darkFill, Color.parseColor("#F3CE7A"), "#FFF3CD", 8.2f) { toggleCrosshairPicker() }, weightParams(endMargin = 3))
+        row.addView(makeChamferedBtn("↓Scr", darkFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 8.2f) { engine.addManualTapTrainingStep("scroll_down") }, weightParams(endMargin = 3))
+        row.addView(makeChamferedBtn("←Bk", darkFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 8.2f) { engine.addManualTapTrainingStep("go_back") }, weightParams(endMargin = 3))
+        row.addView(makeChamferedBtn("↩", darkFill, Color.parseColor("#94A3B8"), "#E2E8F0", 9.0f) { engine.undoLastRecordedTapStep() }, weightParams(weight = 0.7f, endMargin = 3))
+        row.addView(makeChamferedBtn("✓Save", Color.parseColor("#CC0A4D38"), Color.parseColor("#30D158"), "#D7FFE5", 8.4f) {
+            detachCrosshairPicker()
+            engine.stopTapTrainingRecordingAndSave()
+            openMainAppRoute(MainActivity.ROUTE_TAP_TRAINING)
+        }, weightParams(endMargin = 3))
+        row.addView(makeChamferedBtn("✕", darkFill, Color.parseColor("#FF453A"), "#FFD1D9", 9.0f) {
+            detachCrosshairPicker()
+            engine.cancelTapTrainingRecording()
+        }, weightParams(weight = 0.65f, endMargin = 0))
+        bar.addView(row)
+
+        tapTrainCard = bar
+        tapTrainHeaderTv = hdr
+        tapTrainLastStepTv = sub
+        return bar
+    }
+
+    private fun renderTapTrainingBar(state: AssistantUiState) {
+        val bar = tapTrainCard ?: return
+        val session = state.tapTrainingSession
+        if (!session.isRecording) {
+            if (lastTapTrainRenderKey != "HIDDEN") {
+                lastTapTrainRenderKey = "HIDDEN"
+                bar.visibility = View.GONE
+                detachCrosshairPicker()
+            }
+            return
+        }
+        val key = "${session.recordedSteps.size}|${session.statusMessage}"
+        if (key == lastTapTrainRenderKey) return
+        lastTapTrainRenderKey = key
+        bar.visibility = View.VISIBLE
+        tapTrainHeaderTv?.text = "🔴 REC TAP · ${session.recordedSteps.size} steps"
+        tapTrainLastStepTv?.text = session.statusMessage.ifBlank { "Tap 4-5 screens or use +Point!" }
+    }
+
+    private fun toggleCrosshairPicker() {
+        if (crosshairView != null) {
+            detachCrosshairPicker()
+            return
+        }
+        val wm = windowManager ?: return
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val boxW = dp(104)
+        val boxH = dp(122)
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val target = TextView(this).apply {
+            text = "⊕"
+            textSize = 36f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#FFE8A8"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#331C1408"))
+                setStroke(dp(2), Color.parseColor("#F3CE7A"))
+            }
+        }
+        val lockBtn = TextView(this).apply {
+            text = "✓ Lock"
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#04141A"))
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F3CE7A"))
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        wrap.addView(target, LinearLayout.LayoutParams(dp(58), dp(58)))
+        wrap.addView(lockBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+
+        val lp = WindowManager.LayoutParams(
+            boxW,
+            boxH,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (screenW - boxW) / 2
+            y = (screenH - boxH) / 2
+        }
+
+        var sx = 0f; var sy = 0f; var wx = 0; var wy = 0
+        target.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> { sx = ev.rawX; sy = ev.rawY; wx = lp.x; wy = lp.y; true }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = (wx + (ev.rawX - sx).toInt()).coerceIn(0, (screenW - boxW).coerceAtLeast(0))
+                    lp.y = (wy + (ev.rawY - sy).toInt()).coerceIn(dp(20), (screenH - boxH).coerceAtLeast(dp(20)))
+                    runCatching { wm.updateViewLayout(wrap, lp) }
+                    true
+                }
+                else -> false
+            }
+        }
+        lockBtn.setOnClickListener {
+            val centerX = lp.x + boxW * 0.5f
+            val centerY = lp.y + dp(29).toFloat()
+            val xNorm = ((centerX / screenW.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000)
+            val yNorm = ((centerY / screenH.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000)
+            engine.addManualTapTrainingStep("tap", xNorm, yNorm, "Crosshair")
+            lockBtn.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            showTemporaryStatus("Locked ($xNorm,$yNorm)", isError = false, autoHide = true, durationMs = 1500L)
+        }
+        if (runCatching { wm.addView(wrap, lp) }.isSuccess) {
+            crosshairView = wrap
+            crosshairParams = lp
+        }
+    }
+
+    private fun detachCrosshairPicker() {
+        val v = crosshairView ?: return
+        crosshairView = null
+        crosshairParams = null
+        runCatching { windowManager?.removeView(v) }
+    }
+
     private fun renderState(state: AssistantUiState) {
         val orb = orbView ?: return
         val hasOverlayErr = state.lastOverlayError.isNotBlank() && !engine.isUiVisible()
@@ -2191,6 +2670,8 @@ class JarvisOverlayService : Service() {
         )
         renderFloatingTaskCard(state)
         renderScreenInsightCard(state)
+        renderOrbChatCard(state)
+        renderTapTrainingBar(state)
         val showLiveCast = state.screenCastEnabled && !state.sensitiveAppActive
         if (lastLiveCastVisible != showLiveCast) {
             lastLiveCastVisible = showLiveCast
@@ -2456,8 +2937,8 @@ class JarvisOverlayService : Service() {
             return
         }
 
-        // Status pill when HUD collapsed (never overlap JarvisLite's own Home screen Orb)
-        if (uiVisible) {
+        // Status pill when HUD collapsed (never overlap JarvisLite's own Home screen Orb, open Orb Chat Card, or Tap Trainer bar)
+        if (uiVisible || state.orbChatExpanded || state.tapTrainingSession.isRecording) {
             mainHandler.removeCallbacks(hideStatusRunnable)
             if (statusPill?.visibility != View.GONE) {
                 statusPill?.visibility = View.GONE
@@ -2538,14 +3019,24 @@ class JarvisOverlayService : Service() {
             state.latestReplyId > lastDisplayedReplyId && state.latestAssistantReply.isNotBlank() -> {
                 lastDisplayedReplyId = state.latestReplyId
                 lastShownText = state.latestAssistantReply
-                showTemporaryStatus(
-                    text = state.latestAssistantReply,
-                    isError = false,
-                    autoHide = true,
-                    borderHex = "#3CE4FF",
-                    bgHex = "#EE020814",
-                    durationMs = 3800L
-                )
+                val lastTurnIsAction = state.chatHistory.lastOrNull()?.isTaskOrAction == true
+                if (com.jarvislite.app.model.OrbChatDisplayHelper.shouldShowExpandedOrbChat(
+                        reply = state.latestAssistantReply,
+                        isTaskOrAction = lastTurnIsAction,
+                        replyMode = state.chatReplyMode
+                    )
+                ) {
+                    engine.setOrbChatExpanded(true)
+                } else {
+                    showTemporaryStatus(
+                        text = state.latestAssistantReply,
+                        isError = false,
+                        autoHide = true,
+                        borderHex = "#3CE4FF",
+                        bgHex = "#EE020814",
+                        durationMs = 3800L
+                    )
+                }
             }
         }
     }

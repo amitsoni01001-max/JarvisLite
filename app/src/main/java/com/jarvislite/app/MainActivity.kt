@@ -45,6 +45,7 @@ import com.jarvislite.app.ui.screens.OrbCustomizerScreen
 import com.jarvislite.app.ui.screens.RemindersScreen
 import com.jarvislite.app.ui.screens.ScannerLensScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
+import com.jarvislite.app.ui.screens.TapTrainingScreen
 import com.jarvislite.app.ui.screens.UserGuideScreen
 import com.jarvislite.app.ui.screens.VoiceSecurityScreen
 import com.jarvislite.app.ui.theme.JarvisLiteTheme
@@ -61,7 +62,8 @@ private enum class AppRoute {
     INSTRUCTIONS,
     VOICE_SECURITY,
     LINKED_APPS,
-    ORB_CUSTOMIZER
+    ORB_CUSTOMIZER,
+    TAP_TRAINING
 }
 
 class MainActivity : ComponentActivity() {
@@ -103,6 +105,7 @@ class MainActivity : ComponentActivity() {
             JarvisLiteTheme(starkHud = uiState.starkHudTheme) {
                 var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
                 var instructionsInitialTab by rememberSaveable { mutableStateOf(0) }
+                var homeModalInitialMode by rememberSaveable { mutableStateOf<String?>(null) }
                 var pendingAutoStartOverlay by rememberSaveable { mutableStateOf(false) }
                 var suppressNextAutoLock by remember { mutableStateOf(false) }
 
@@ -130,6 +133,10 @@ class MainActivity : ComponentActivity() {
                         }
                         ROUTE_ORB_CUSTOMIZER -> {
                             currentRoute = AppRoute.ORB_CUSTOMIZER
+                            pendingIntentRoute = null
+                        }
+                        ROUTE_TAP_TRAINING -> {
+                            currentRoute = AppRoute.TAP_TRAINING
                             pendingIntentRoute = null
                         }
                     }
@@ -383,9 +390,16 @@ class MainActivity : ComponentActivity() {
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onToggleEnabled = { assistantViewModel.setCustomInstructionsEnabled(it) },
                                 onAddInstruction = { assistantViewModel.addCustomInstruction(it) },
+                                onAddAdvancedInstruction = { text, cat, trig, dir, prio ->
+                                    assistantViewModel.addAdvancedCustomInstruction(text, cat, trig, dir, prio)
+                                },
                                 onUpdateInstruction = { id, text ->
                                     assistantViewModel.updateCustomInstruction(id, text)
                                 },
+                                onUpdateAdvancedInstruction = { id, text, cat, trig, dir, prio ->
+                                    assistantViewModel.updateAdvancedCustomInstruction(id, text, cat, trig, dir, prio)
+                                },
+                                onTestInstruction = { assistantViewModel.testCustomInstruction(it) },
                                 onToggleInstruction = { assistantViewModel.toggleCustomInstruction(it) },
                                 onDeleteInstruction = { assistantViewModel.deleteCustomInstruction(it) },
                                 onClearAll = { assistantViewModel.clearCustomInstructions() },
@@ -473,6 +487,45 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppRoute.TAP_TRAINING -> {
+                            TapTrainingScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onLoadInstalledApps = { assistantViewModel.loadInstalledAppsForLinking() },
+                                onOpenAccessibilitySettings = {
+                                    suppressNextAutoLock = true
+                                    openAccessibilitySettings()
+                                },
+                                onStartRecording = { name, trigger, pkg, appLabel ->
+                                    assistantViewModel.startTapTrainingRecording(name, trigger, pkg, appLabel)
+                                    if (!uiState.isOverlayRunning && Settings.canDrawOverlays(this@MainActivity)) {
+                                        startOverlayService(assistantViewModel)
+                                    }
+                                    if (pkg.isNotBlank()) {
+                                        assistantViewModel.openLinkedApp(pkg)
+                                    } else {
+                                        suppressNextAutoLock = true
+                                        runCatching { moveTaskToBack(true) }
+                                    }
+                                },
+                                onStopAndSave = { assistantViewModel.stopTapTrainingRecordingAndSave() },
+                                onCancelRecording = { assistantViewModel.cancelTapTrainingRecording() },
+                                onAddManualStep = { kind, x, y, label, text ->
+                                    assistantViewModel.addManualTapTrainingStep(kind, x, y, label, text)
+                                },
+                                onUndoStep = { assistantViewModel.undoLastRecordedTapStep() },
+                                onRemoveStepAt = { assistantViewModel.removeRecordedTapStepAt(it) },
+                                onUpdateStepDelay = { idx, ms -> assistantViewModel.updateRecordedTapStepDelay(idx, ms) },
+                                onRunMacro = {
+                                    suppressNextAutoLock = true
+                                    assistantViewModel.runTrainedTapMacro(it)
+                                },
+                                onToggleMacro = { assistantViewModel.toggleTrainedTapMacro(it) },
+                                onDeleteMacro = { assistantViewModel.deleteTrainedTapMacro(it) },
+                                onUpdateMacro = { assistantViewModel.updateTrainedTapMacro(it) }
+                            )
+                        }
+
                         AppRoute.ORB_CUSTOMIZER -> {
                             OrbCustomizerScreen(
                                 uiState = uiState,
@@ -504,7 +557,11 @@ class MainActivity : ComponentActivity() {
                                 onDismissTaskPlan = { assistantViewModel.dismissActiveTaskPlan() },
                                 onRerunTaskPlan = { assistantViewModel.rerunTaskPlan(it) },
                                 onRetryFailedTaskStep = { assistantViewModel.retryFailedTaskStep() },
-                                onSkipFailedTaskStep = { assistantViewModel.skipFailedTaskStep() }
+                                onSkipFailedTaskStep = { assistantViewModel.skipFailedTaskStep() },
+                                onOpenAskScreen = {
+                                    homeModalInitialMode = com.jarvislite.app.ui.components.GeminiModalMode.ASK_SCREEN
+                                    currentRoute = AppRoute.HOME
+                                }
                             )
                         }
 
@@ -577,6 +634,7 @@ class MainActivity : ComponentActivity() {
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onOpenGuide = { currentRoute = AppRoute.GUIDE },
                                 onOpenNotes = { currentRoute = AppRoute.NOTES },
+                                onOpenTapTraining = { currentRoute = AppRoute.TAP_TRAINING },
                                 onOpenInstructions = {
                                     instructionsInitialTab = 0
                                     currentRoute = AppRoute.INSTRUCTIONS
@@ -652,7 +710,29 @@ class MainActivity : ComponentActivity() {
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
                                 onOpenLinkedApps = { currentRoute = AppRoute.LINKED_APPS },
                                 onOpenOrbCustomizer = { currentRoute = AppRoute.ORB_CUSTOMIZER },
+                                onOpenTapTraining = { currentRoute = AppRoute.TAP_TRAINING },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
+                                homeModalInitialMode = homeModalInitialMode,
+                                onConsumeModalInitialMode = { homeModalInitialMode = null },
+                                onAskAboutLiveScreen = { q, useSearch ->
+                                    assistantViewModel.askAboutLiveScreen(q, useSearch, speakSummary = true)
+                                },
+                                onDismissScreenInsight = { assistantViewModel.dismissScreenInsight() },
+                                onSpeakScreenInsight = { assistantViewModel.speakScreenInsightNow() },
+                                onSaveInsightAsNote = { title, body ->
+                                    assistantViewModel.saveTextAsAppleNote(
+                                        title = title,
+                                        body = body,
+                                        folder = com.jarvislite.app.model.NoteFolder.SCANS
+                                    )
+                                },
+                                onReadLinkedAppInfo = { assistantViewModel.readLinkedAppInfo(it) },
+                                onStartVoiceGuidedTask = { assistantViewModel.startVoiceGuidedTask() },
+                                onSendChatFromModal = { msg ->
+                                    currentRoute = AppRoute.CHAT
+                                    assistantViewModel.sendChatMessage(msg, forceTask = false)
+                                },
+                                onChatReplyModeSelected = { assistantViewModel.setChatReplyMode(it) },
                                 onLockNow = { assistantViewModel.lockAppNow() },
                                 onToggleOverlay = requestOverlayToggle,
                                 onToggleScreenCast = toggleScreenCast,
@@ -852,5 +932,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_SCANNER = "scanner"
         const val ROUTE_LINKED_APPS = "linked_apps"
         const val ROUTE_ORB_CUSTOMIZER = "orb_customizer"
+        const val ROUTE_TAP_TRAINING = "tap_training"
     }
 }

@@ -253,7 +253,7 @@ fun RemindersScreen(
                 }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -277,14 +277,14 @@ fun RemindersScreen(
         if (!uiState.exactAlarmPermissionGranted || !uiState.notificationsPermissionGranted) {
             Surface(
                 color = Color(0xFF281A08),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -330,7 +330,7 @@ fun RemindersScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             filters.forEach { (id, label) ->
@@ -363,7 +363,7 @@ fun RemindersScreen(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Surface(
                         color = StarkNeonCyan.copy(alpha = 0.12f),
@@ -397,7 +397,7 @@ fun RemindersScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 items(filtered, key = { it.id }) { item ->
                     ReminderCard(
@@ -435,7 +435,7 @@ private fun ReminderCard(
 
     Surface(
         color = RemCard,
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(11.dp),
         border = BorderStroke(
             width = 1.dp,
             color = if (item.enabled && !item.completed) catColor.copy(alpha = 0.35f) else RemCardBorder
@@ -447,7 +447,7 @@ private fun ReminderCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(8.dp),
             verticalAlignment = Alignment.Top
         ) {
             // Category accent bar
@@ -672,7 +672,7 @@ private fun ReminderEditorDialog(
     ) {
         Surface(
             color = Color(0xFF0A1222),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(11.dp),
             border = BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
@@ -681,8 +681,8 @@ private fun ReminderEditorDialog(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -763,7 +763,7 @@ private fun ReminderEditorDialog(
                                 text = label,
                                 fontSize = 11.5.sp,
                                 color = StarkNeonCyan,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -986,14 +986,14 @@ private fun ReminderDefaultsDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             color = Color(0xFF0A1222),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(11.dp),
             border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.45f))
         ) {
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("Customize Reminder Defaults", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
                 Text("Applied automatically to voice & new reminders.", fontSize = 11.5.sp, color = StarkTextSecondary)

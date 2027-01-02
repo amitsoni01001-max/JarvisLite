@@ -172,7 +172,7 @@ fun VoiceSecurityScreen(
                 Text("Set Owner Passcode", color = StarkMarkGold, fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     OutlinedTextField(
                         value = ownerNameDraft,
                         onValueChange = { ownerNameDraft = it.take(30) },
@@ -227,7 +227,7 @@ fun VoiceSecurityScreen(
                 Text("Allow Person (Passcode)", color = StarkMarkGold, fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         text = "Is vyakti ka alag 4–8 digit passcode banayein. Aap kabhi bhi toggle ya delete kar sakte hain.",
                         fontSize = 11.5.sp,
@@ -323,13 +323,13 @@ fun VoiceSecurityScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Apple-style 3-tab segmented control
             Surface(
                 color = Color(0xFF0D1829),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -378,7 +378,7 @@ fun VoiceSecurityScreen(
                         text = statusBanner,
                         fontSize = 12.sp,
                         color = if (statusIsError) Color(0xFFFCA5A5) else StarkEmerald,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -387,7 +387,7 @@ fun VoiceSecurityScreen(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (needsOwnerGate) {
                     SecurityCard {
@@ -1180,13 +1180,13 @@ private fun PatternsAndSpeedTabContent(
 private fun SecurityCard(content: @Composable () -> Unit) {
     Surface(
         color = Color(0xFF101B2D),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(11.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             content()
         }

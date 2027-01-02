@@ -186,8 +186,8 @@ fun OrbCustomizerScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Live translucent preview card
             val previewBgAlpha = (cfg.computePanelBgAlpha() / 255f).coerceIn(0.35f, 0.96f)
@@ -195,18 +195,18 @@ fun OrbCustomizerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF0F2633), RoundedCornerShape(13.dp))
+                    .background(Color(0xFF0F2633), RoundedCornerShape(11.dp))
                     .padding(12.dp)
             ) {
                 Surface(
                     color = Color(0xFF041822).copy(alpha = previewBgAlpha),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(11.dp),
                     border = BorderStroke(1.5.dp, Color(0xE652F5FF)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -284,13 +284,13 @@ fun OrbCustomizerScreen(
             // Transparency slider & toggles
             Surface(
                 color = StarkSurface,
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -373,12 +373,12 @@ fun OrbCustomizerScreen(
                 val items = OrbHudButtonId.entries.filter { it.category == category }
                 Surface(
                     color = Color(0xFF0A1726),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(11.dp),
                     border = BorderStroke(0.8.dp, StarkBorderCyan.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
@@ -485,7 +485,7 @@ fun OrbCustomizerScreen(
                         text = "Koi custom button nahi hai. '+ Add Button' tap karke koi bhi command ya task button Orb me jodein.",
                         fontSize = 12.sp,
                         color = StarkTextSecondary,
-                        modifier = Modifier.padding(12.dp)
+                        modifier = Modifier.padding(8.dp)
                     )
                 }
             } else {
@@ -499,7 +499,7 @@ fun OrbCustomizerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -543,7 +543,7 @@ private fun AddCustomOrbButtonDialog(
         containerColor = StarkSurface,
         title = { Text("Add Orb HUD Button", color = StarkMarkGold, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it.take(24) },

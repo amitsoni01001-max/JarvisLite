@@ -334,5 +334,61 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         body: String,
         folder: com.jarvislite.app.model.NoteFolder = com.jarvislite.app.model.NoteFolder.SCANS
     ): com.jarvislite.app.model.AppleNoteItem = engine.saveTextAsAppleNote(title, body, folder)
+
+    // --- v10.0.6 Advanced Instructions, Tap Training Macros & Gemini Orb Chat ---
+    fun addAdvancedCustomInstruction(
+        text: String,
+        category: com.jarvislite.app.model.InstructionCategory = com.jarvislite.app.model.InstructionCategory.BEHAVIOR,
+        triggerPhrase: String = "",
+        actionDirective: String = "",
+        priority: Int = 1
+    ) = engine.addAdvancedCustomInstruction(text, category, triggerPhrase, actionDirective, priority)
+
+    fun updateAdvancedCustomInstruction(
+        id: String,
+        newText: String,
+        category: com.jarvislite.app.model.InstructionCategory? = null,
+        triggerPhrase: String? = null,
+        actionDirective: String? = null,
+        priority: Int? = null
+    ) = engine.updateAdvancedCustomInstruction(id, newText, category, triggerPhrase, actionDirective, priority)
+
+    fun testCustomInstruction(item: com.jarvislite.app.model.CustomInstructionItem) =
+        engine.testCustomInstruction(item)
+
+    fun startTapTrainingRecording(
+        name: String,
+        voiceTrigger: String,
+        startPackageName: String = "",
+        startAppLabel: String = ""
+    ) = engine.startTapTrainingRecording(name, voiceTrigger, startPackageName, startAppLabel)
+
+    fun stopTapTrainingRecordingAndSave(): Pair<Boolean, String> = engine.stopTapTrainingRecordingAndSave()
+
+    fun cancelTapTrainingRecording() = engine.cancelTapTrainingRecording()
+
+    fun addManualTapTrainingStep(
+        actionKind: String,
+        xNorm: Int = 500,
+        yNorm: Int = 500,
+        label: String = "",
+        inputText: String = ""
+    ) = engine.addManualTapTrainingStep(actionKind, xNorm, yNorm, label, inputText)
+
+    fun undoLastRecordedTapStep() = engine.undoLastRecordedTapStep()
+
+    fun removeRecordedTapStepAt(index: Int) = engine.removeRecordedTapStepAt(index)
+
+    fun updateRecordedTapStepDelay(index: Int, delayMs: Long) = engine.updateRecordedTapStepDelay(index, delayMs)
+
+    fun runTrainedTapMacro(macroId: String) = engine.runTrainedTapMacro(macroId)
+
+    fun toggleTrainedTapMacro(macroId: String) = engine.toggleTrainedTapMacro(macroId)
+
+    fun deleteTrainedTapMacro(macroId: String) = engine.deleteTrainedTapMacro(macroId)
+
+    fun updateTrainedTapMacro(macro: com.jarvislite.app.model.TrainedTapMacro) = engine.updateTrainedTapMacro(macro)
+
+    fun setOrbChatExpanded(expanded: Boolean) = engine.setOrbChatExpanded(expanded)
 }
 
