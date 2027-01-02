@@ -227,40 +227,54 @@ fun OrbCustomizerScreen(
                                 color = Color(0xFF2BF5CE)
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("Speak", "Cast", "Auto").forEach { label ->
-                                Surface(
-                                    color = Color(0xFF063834).copy(alpha = previewBtnAlpha),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, Color(0xFF2BF5CE)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFECFFF8),
-                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
-                                    )
+                        val coreItems = listOf(
+                            Triple(OrbHudButtonId.SPEAK, "🎙 Speak", Color(0xFF0A3A44) to Color(0xFF38F2D6)),
+                            Triple(OrbHudButtonId.CAST, "✦ Cast", Color(0xFF0C2A4A) to Color(0xFF60A5FA)),
+                            Triple(OrbHudButtonId.AUTO, "∞ Auto", Color(0xFF083A2F) to Color(0xFF34D399)),
+                            Triple(OrbHudButtonId.KILL, "✕ KILL", Color(0xFF4C1120) to Color(0xFFFF4D6D))
+                        )
+                        val extraCount = cfg.enabledBuiltIns.count { id ->
+                            id != OrbHudButtonId.SPEAK &&
+                                id != OrbHudButtonId.CAST &&
+                                id != OrbHudButtonId.AUTO &&
+                                id != OrbHudButtonId.KILL
+                        } + cfg.customButtons.size
+                        coreItems.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { (id, label, colors) ->
+                                    val enabled = cfg.isBuiltInEnabled(id)
+                                    val (fillCol, strokeCol) = colors
+                                    Surface(
+                                        color = fillCol.copy(alpha = if (enabled) previewBtnAlpha else 0.16f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            strokeCol.copy(alpha = if (enabled) 0.85f else 0.22f)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = (if (id == OrbHudButtonId.KILL) Color(0xFFFFE4E8) else Color(0xFFECFDFF))
+                                                .copy(alpha = if (enabled) 1f else 0.35f),
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp)
+                                        )
+                                    }
                                 }
                             }
-                            Surface(
-                                color = Color(0xFF600F1C).copy(alpha = previewBtnAlpha),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, Color(0xFFFF4255)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "KILL",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFFE4E8),
-                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
-                                )
-                            }
+                        }
+                        if (extraCount > 0) {
+                            Text(
+                                text = "+ $extraCount extra customized option(s) enabled",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                color = StarkMarkGold
+                            )
                         }
                     }
                 }
@@ -341,12 +355,19 @@ fun OrbCustomizerScreen(
             }
 
             // Built-in button toggles grouped by category
-            Text(
-                text = "Orb HUD Options (Show / Hide / Remove)",
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = StarkTextPrimary
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Orb HUD Options (Show / Hide / Remove)",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StarkTextPrimary
+                )
+                Text(
+                    text = "Default: Speak, Cast, Auto & KILL — customize and add more options below anytime.",
+                    fontSize = 11.sp,
+                    color = StarkTextSecondary
+                )
+            }
             categories.forEach { category ->
                 val items = OrbHudButtonId.entries.filter { it.category == category }
                 Surface(

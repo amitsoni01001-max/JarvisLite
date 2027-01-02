@@ -72,8 +72,8 @@ data class OrbHudConfig(
     val opacityPercent: Int = DEFAULT_OPACITY_PERCENT,
     val enabledBuiltIns: List<OrbHudButtonId> = DEFAULT_ENABLED_BUILT_INS,
     val customButtons: List<OrbCustomButton> = emptyList(),
-    val showLegend: Boolean = true,
-    val showTaskChipOnOrb: Boolean = true
+    val showLegend: Boolean = false,
+    val showTaskChipOnOrb: Boolean = false
 ) {
     fun sanitized(): OrbHudConfig {
         val cleanOpacity = opacityPercent.coerceIn(MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT)
@@ -162,33 +162,13 @@ data class OrbHudConfig(
         const val MAX_OPACITY_PERCENT = 95
         const val DEFAULT_OPACITY_PERCENT = 72
         const val MAX_CUSTOM_BUTTONS = 12
+        const val CURRENT_SCHEMA_VERSION = 2
 
         val DEFAULT_ENABLED_BUILT_INS: List<OrbHudButtonId> = listOf(
             OrbHudButtonId.SPEAK,
             OrbHudButtonId.CAST,
             OrbHudButtonId.AUTO,
-            OrbHudButtonId.KILL,
-            OrbHudButtonId.VOICE_TASK,
-            OrbHudButtonId.TYPE_TASK,
-            OrbHudButtonId.ASK_SCREEN,
-            OrbHudButtonId.CHAT,
-            OrbHudButtonId.SCAN,
-            OrbHudButtonId.REMINDER,
-            OrbHudButtonId.NOTES,
-            OrbHudButtonId.TORCH,
-            OrbHudButtonId.VOL_UP,
-            OrbHudButtonId.VOL_DOWN,
-            OrbHudButtonId.BACK,
-            OrbHudButtonId.HOME,
-            OrbHudButtonId.RECENTS,
-            OrbHudButtonId.SCROLL_DOWN,
-            OrbHudButtonId.SWIPE_LEFT,
-            OrbHudButtonId.SWIPE_RIGHT,
-            OrbHudButtonId.PLAY_PAUSE,
-            OrbHudButtonId.OPEN_APP,
-            OrbHudButtonId.SCANNER,
-            OrbHudButtonId.SCREENSHOT,
-            OrbHudButtonId.SCREEN_REC
+            OrbHudButtonId.KILL
         )
     }
 }

@@ -116,7 +116,8 @@ object VisualPromptBuilder {
         question: String,
         appLabel: String,
         localeTag: String,
-        honorific: String = "Sir"
+        honorific: String = "Sir",
+        recentScreenHistory: List<Pair<String, String>> = emptyList()
     ): String {
         val isHindi = localeTag.trim().lowercase(Locale.US).startsWith("hi")
         val langInstruction = if (isHindi) {
@@ -127,9 +128,20 @@ object VisualPromptBuilder {
         val cleanQ = question.trim().ifBlank {
             "Is screen par kya dikh raha hai? Mukhya jankari aur helpful explanation batao."
         }
+        val historyBlock = if (recentScreenHistory.isNotEmpty()) {
+            buildString {
+                append("\nRecent Screen Conversation Context (for follow-ups only):\n")
+                recentScreenHistory.takeLast(3).forEachIndexed { idx, (q, a) ->
+                    append("${idx + 1}. User: ${q.replace("\n", " ").take(120)}\n")
+                    append("   Jarvis: ${a.replace("\n", " ").take(220)}\n")
+                }
+            }
+        } else {
+            ""
+        }
         return "You are J.A.R.V.I.S. Live Screen Cast Vision (like Gemini Live). The user is currently viewing '$appLabel'. " +
             "Ignore the tiny floating J.A.R.V.I.S. orb overlay on the screen edge. " +
-            "Answer the user's request accurately using the screenshot, UI text map, and Google Search when helpful for facts/definitions/news/product info.\n\n" +
+            "Answer the user's request accurately using the HD screenshot, reading-order UI map, and Google Search when helpful for facts/definitions/news/product info.$historyBlock\n\n" +
             "User Request: $cleanQ\n\n" +
             "Safety: Never expose, read, or process passwords, OTPs, bank account numbers, CVVs, or UPI PINs.\n" +
             "Format: Give a direct, well-structured, easy-to-read answer (concise enough to scan in a floating card, thorough enough to be genuinely useful).\n" +

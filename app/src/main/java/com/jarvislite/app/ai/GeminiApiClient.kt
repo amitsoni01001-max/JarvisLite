@@ -885,16 +885,16 @@ EXAMPLES:
 4. "Subscribe button dabao" -> {"action":"screen_action","target":"click_text:Subscribe","spoken_reply":"हो गया सर, टैप कर दिया है।"}
 5. Linked app info: "Mera App se aaj ka status batao" -> {"task_title":"App Status Check","action":"open_app","target":"pkg:com.example.myapp","steps":[{"action":"open_app","target":"pkg:com.example.myapp","title":"App खोलो","delay_ms":2600},{"action":"screen_action","target":"read_screen:aaj ka status batao","title":"जानकारी पढ़ो","delay_ms":0}],"spoken_reply":"जी बॉस, ऐप खोलकर जानकारी पढ़ रही हूँ।"}
 
-LIVE SCREEN CAST / VISION RULES (when LIVE SCREEN CAST ACTIVE + screenshot/UI map are provided):
+LIVE SCREEN CAST / VISION RULES (when LIVE SCREEN CAST ACTIVE + HD screenshot/UI map are provided):
 - Ignore the tiny floating J.A.R.V.I.S orb/HUD on the screen edge.
-- Coordinates (x, y) are normalized 0..1000 where (0,0) is top-left and (1000,1000) is bottom-right.
-- To tap a listed element, prefer "tap_id:<id>" (e.g., "tap_id:7").
-- To tap an unlabeled icon, thumbnail, photo, color button, or video seen visually on the screenshot, use "tap_xy:<x>,<y>" (e.g., "tap_xy:520,380").
-- To long-press/hold an item, use "long_press_xy:<x>,<y>".
+- Elements are numbered in top-to-bottom, left-to-right reading order ([#1]..[#85]) with normalized 0..1000 centers @(cx,cy), bounding boxes [left,top,right,bottom], and optional id=<resourceIdHint>.
+- To tap a listed element, strongly prefer "tap_id:<id>" (e.g., "tap_id:7").
+- To tap an unlabeled icon, thumbnail, photo, color button, or video seen visually on the HD screenshot, use pinpoint "tap_xy:<x>,<y>" (e.g., "tap_xy:520,380").
+- To long-press/hold a listed label use "long_press_text:<label>", or by visual coordinates use "long_press_xy:<x>,<y>".
 - To tap a search/input box AND type in one step, use "type_into:<x>,<y>|<text>|enter" OR "type_into_label:<field>|<text>[|enter]".
 - To type into an already focused text box, use "type_text:<text>" or "type_text:<text>|enter".
 - To read/summarize live info inside any non-sensitive or Linked Personal App inside a multi-step task, use "read_screen:<question>".
-- If the user asks what is on screen ("screen par kya hai?", "read this", "yeh kya hai?"), answer in 1-2 short, clear sentences in spoken_reply with action "none".
+- If the user asks what is on screen ("screen par kya hai?", "read this", "yeh kya hai?"), answer clearly in spoken_reply with action "none".
 - Set "sensitive_target": true for ANY tap/type involving payment, UPI, buy now, place order, checkout, delete, uninstall, password, OTP, send message, or logout.
 
 Confidence rule:
@@ -920,7 +920,7 @@ Supported actions (23 total) and exact target formats:
 16. screen_cast -> "on", "off", or "toggle"
 17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps or payment websites)
 18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps or payment websites)
-19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "type_into_label:<field>|<text>[|enter]", "read_screen:<question>", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
+19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "long_press_text:<exact visible text>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "type_into_label:<field>|<text>[|enter]", "read_screen:<question>", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
 20. set_reminder -> "YYYY-MM-DD HH:mm|title|repeat|category", "+15m|title|once|personal", "HH:mm|title|daily|health", "list", "delete:<title/time>", "delete:last", "delete:all", or "complete:<title>"
 21. open_scanner -> "lidar", "document", "lens", "ocr", or "solve" (optional "|question" suffix; directly opens Apple 3D LiDAR / camera scanner over the Orb or full screen — use whenever user says scan something without needing to say camera)
 22. send_sms -> "recipient|message" or "|message" (opens safe pre-filled SMS composer; always requires user confirmation)

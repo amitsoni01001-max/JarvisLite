@@ -11,6 +11,7 @@ sealed class ParsedScreenTarget {
     data class LongPressXY(val xNorm: Int, val yNorm: Int) : ParsedScreenTarget()
     data class TapId(val id: Int) : ParsedScreenTarget()
     data class ClickText(val query: String) : ParsedScreenTarget()
+    data class LongPressText(val query: String) : ParsedScreenTarget()
     data class TypeText(val text: String, val pressEnter: Boolean) : ParsedScreenTarget()
     data class TypeInto(
         val xNorm: Int,
@@ -75,6 +76,15 @@ object ScreenActionTargetParser {
             val coords = parseNormalizedPair(raw.substringAfter(':'))
             return if (coords != null) {
                 ParsedScreenTarget.LongPressXY(coords.first, coords.second)
+            } else {
+                ParsedScreenTarget.Unsupported(raw)
+            }
+        }
+
+        if (lower.startsWith("long_press_text:")) {
+            val query = raw.substringAfter(':').trim()
+            return if (query.isNotEmpty()) {
+                ParsedScreenTarget.LongPressText(query)
             } else {
                 ParsedScreenTarget.Unsupported(raw)
             }
@@ -172,6 +182,7 @@ object ScreenActionTargetParser {
                 elements.firstOrNull { it.id == parsed.id }?.label?.takeIf { it.isNotBlank() }
             }
             is ParsedScreenTarget.ClickText -> parsed.query
+            is ParsedScreenTarget.LongPressText -> parsed.query
             is ParsedScreenTarget.TypeIntoLabel -> parsed.fieldQuery
             is ParsedScreenTarget.TapXY -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)
             is ParsedScreenTarget.LongPressXY -> nearestLabelAt(elements, parsed.xNorm, parsed.yNorm)

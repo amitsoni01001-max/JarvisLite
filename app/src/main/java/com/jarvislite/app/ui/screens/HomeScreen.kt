@@ -156,7 +156,7 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * Electric Arc Plasma + Gold Stark HUD Core (v10.0.3).
+ * Electric Arc Plasma + Gold Stark HUD Core (v10.0.4).
  * All controls, Apple Notes, Reminders, 3D LiDAR Scanner, Custom Instructions, Operating Manual,
  * permissions, chat, and logs live inside the categorized Apple Control Center sheet.
  */
@@ -1348,7 +1348,7 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.Settings,
                         badgeColor = AppleColors.Gray,
                         title = "Settings",
-                        trailingText = "v10.0.3",
+                        trailingText = "v10.0.4",
                         infoText = "Gemini API key, model selection, female voice aur engine settings.",
                         palette = applePalette,
                         onClick = onOpenSettings

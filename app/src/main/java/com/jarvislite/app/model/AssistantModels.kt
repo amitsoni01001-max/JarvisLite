@@ -186,7 +186,12 @@ data class ScreenElementInfo(
     val centerYNorm: Int,
     val clickable: Boolean,
     val editable: Boolean,
-    val scrollable: Boolean
+    val scrollable: Boolean,
+    val leftNorm: Int = 0,
+    val topNorm: Int = 0,
+    val rightNorm: Int = 0,
+    val bottomNorm: Int = 0,
+    val resourceIdHint: String = ""
 )
 
 /**
@@ -203,16 +208,26 @@ data class ScreenSnapshot(
     fun toPromptContext(): String = buildString {
         append(
             "LIVE SCREEN CAST ACTIVE (app=$packageName, screen=${screenWidth}x${screenHeight}, " +
-                "coords normalized 0..1000, screenshot=${if (screenshotJpeg != null) "attached" else "unavailable"}):\n"
+                "coords normalized 0..1000, reading-order IDs, screenshot=${if (screenshotJpeg != null) "HD attached" else "unavailable"}):\n"
         )
-        elements.take(60).forEach { e ->
+        elements.take(85).forEach { e ->
             val flags = buildString {
                 if (e.clickable) append(",click")
                 if (e.editable) append(",edit")
                 if (e.scrollable) append(",scroll")
             }
             val cleanLabel = e.label.replace("\n", " ").replace("\"", "'").take(90)
-            append("[#${e.id}] \"$cleanLabel\" (${e.classNameShort}$flags) @(${e.centerXNorm},${e.centerYNorm})\n")
+            val boundsPart = if (e.rightNorm > e.leftNorm && e.bottomNorm > e.topNorm) {
+                " [${e.leftNorm},${e.topNorm},${e.rightNorm},${e.bottomNorm}]"
+            } else {
+                ""
+            }
+            val idHintPart = if (e.resourceIdHint.isNotBlank() && !e.label.equals(e.resourceIdHint, ignoreCase = true)) {
+                " id=${e.resourceIdHint.take(28)}"
+            } else {
+                ""
+            }
+            append("[#${e.id}] \"$cleanLabel\" (${e.classNameShort}$flags) @(${e.centerXNorm},${e.centerYNorm})$boundsPart$idHintPart\n")
         }
     }.trimEnd()
 

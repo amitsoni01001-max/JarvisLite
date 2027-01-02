@@ -464,12 +464,31 @@ object LocalCommandParser {
             }
         }
 
+        val longPressPrefix = Regex("^(?:long\\s+press|hold)\\s+(?:on\\s+)?(.+)$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())
+        if (longPressPrefix != null) {
+            val cleanedLabel = stripTapFiller(longPressPrefix.groupValues[1].trim())
+            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(cleanedLabel.lowercase())) {
+                return buildAction(ActionType.SCREEN_ACTION, "long_press_text:$cleanedLabel", "Long-pressed.")
+            }
+        }
+        val hindiLongPress = Regex(
+            "^(.+?)\\s+(?:(?:par|pe|ko|पर|पे|को)\\s+)?(?:long\\s+press|hold|daba\\s+ke\\s+rakho|dabake\\s+rakho|लॉन्ग\\s+प्रेस|होल्ड)(?:\\s+(?:karo|kardo|kar\\s+do|करो))?$",
+            RegexOption.IGNORE_CASE
+        ).find(raw.trim())
+        if (hindiLongPress != null) {
+            val cleanedLabel = stripTapFiller(hindiLongPress.groupValues[1].trim())
+            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(cleanedLabel.lowercase())) {
+                return buildAction(ActionType.SCREEN_ACTION, "long_press_text:$cleanedLabel", "Long-pressed.")
+            }
+        }
+
         val clickPrefix = Regex("^(?:click|tap|press|touch|select)\\s+(?:on\\s+)?(.+)$", RegexOption.IGNORE_CASE)
             .find(raw.trim())
         if (clickPrefix != null) {
             val rawLabel = clickPrefix.groupValues[1].trim()
             val cleanedLabel = stripTapFiller(rawLabel)
-            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(rawLabel.lowercase())) {
+            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(cleanedLabel.lowercase())) {
                 return buildAction(ActionType.SCREEN_ACTION, "click_text:$cleanedLabel", "Tapped.")
             }
         }
@@ -480,7 +499,7 @@ object LocalCommandParser {
         if (hindiClick != null) {
             val rawLabel = hindiClick.groupValues[1].trim()
             val cleanedLabel = stripTapFiller(rawLabel)
-            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(rawLabel.lowercase())) {
+            if (cleanedLabel.isNotEmpty() && !isVagueVisualTarget(cleanedLabel.lowercase())) {
                 return buildAction(ActionType.SCREEN_ACTION, "click_text:$cleanedLabel", "Tapped.")
             }
         }
@@ -489,16 +508,22 @@ object LocalCommandParser {
 
     private fun stripTapFiller(rawLabel: String): String {
         val cleaned = rawLabel
-            .replace(Regex("\\s+(?:button|icon|wala|wali|बटन|आइकन)$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:button|btn|icon|tab|option|wala|wali|बटन|आइकन|टैब|ऑप्शन)$", RegexOption.IGNORE_CASE), "")
             .trim()
         return cleaned.ifEmpty { rawLabel.trim() }
     }
 
-    private fun isVagueVisualTarget(targetLower: String): Boolean {
+    private fun isVagueVisualTarget(cleanedLower: String): Boolean {
+        val trimmed = cleanedLower.trim()
+        val bareGeneric = setOf(
+            "button", "btn", "icon", "tab", "option", "this", "that", "it",
+            "ye", "yeh", "wo", "woh", "yahan", "waha", "wahan", "बटन", "आइकन"
+        )
+        if (trimmed.isEmpty() || trimmed in bareGeneric) return true
         return containsAny(
-            targetLower,
+            trimmed,
             "first", "second", "third", "pehla", "doosra", "dusra", "teesra",
-            "video", "photo", "image", "icon", "button",
+            "video", "photo", "image",
             "red", "blue", "green", "yellow", "black", "white",
             "top", "bottom", "left", "right", "upar", "neeche", "niche",
             "three dots", "ye wala", "yeh wala", "is par", "waha", "screen par"

@@ -168,6 +168,7 @@ class V100UpgradeTest {
         assertTrue(lidarPrompt.contains("Mr. Amit"))
 
         assertTrue(OrbHudButtonId.entries.contains(OrbHudButtonId.NOTES))
-        assertTrue(OrbHudConfig.DEFAULT_ENABLED_BUILT_INS.contains(OrbHudButtonId.NOTES))
+        assertFalse(OrbHudConfig.DEFAULT_ENABLED_BUILT_INS.contains(OrbHudButtonId.NOTES))
+        assertTrue(OrbHudConfig().toggleBuiltIn(OrbHudButtonId.NOTES).isBuiltInEnabled(OrbHudButtonId.NOTES))
     }
 }

@@ -195,10 +195,14 @@ class V99UpgradeTest {
         val enScan = TaskPlanFormatter.formatStepTitle(PlannedStep(ActionType.OPEN_SCANNER, "open_scanner", "lens", ""), "en-IN")
         assertEquals("Open Visual Lens", enScan)
 
-        // Orb HUD defaults include new v9.9 shortcuts
-        assertTrue(OrbHudButtonId.ASK_SCREEN in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
-        assertTrue(OrbHudButtonId.SCANNER in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
-        assertTrue(OrbHudButtonId.REMINDER in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
+        // Orb HUD keeps v9.9 shortcuts available for customization (clean 4-option default in v10.0.4)
+        assertTrue(OrbHudButtonId.ASK_SCREEN in OrbHudButtonId.entries)
+        assertTrue(OrbHudButtonId.SCANNER in OrbHudButtonId.entries)
+        assertTrue(OrbHudButtonId.REMINDER in OrbHudButtonId.entries)
+        assertFalse(OrbHudButtonId.ASK_SCREEN in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
+        assertFalse(OrbHudButtonId.SCANNER in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
+        assertFalse(OrbHudButtonId.REMINDER in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
+        assertTrue(OrbHudConfig().toggleBuiltIn(OrbHudButtonId.ASK_SCREEN).isBuiltInEnabled(OrbHudButtonId.ASK_SCREEN))
         assertFalse(OrbHudButtonId.fromId("ask_screen") == null)
     }
 

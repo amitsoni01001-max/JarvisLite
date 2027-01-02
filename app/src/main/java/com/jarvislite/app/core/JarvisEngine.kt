@@ -355,6 +355,8 @@ class JarvisEngine private constructor(context: Context) {
 
     @Volatile
     private var latestScreenSnapshot: ScreenSnapshot? = null
+    private val liveCastHistory = mutableListOf<Pair<String, String>>()
+    private var liveCastHistoryPkg: String = ""
 
     @Volatile
     private var currentListenWasAutoRetry: Boolean = false
@@ -714,7 +716,7 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "Jarvis v10.0.3 (Anti-Hang Voice Pipeline, Decoupled RMS, Zero-Recomp Arc Reactor & Smooth Orb) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "Jarvis v10.0.4 (Liquid Glass Orb, 4-Option Clean HUD, Precision Tap & Gemini Live HD Cast) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
         val crashedStage = JarvisApplication.consumePreviousMicNativeCrash(appContext)
         val recoveryDecision = crashedStage?.let { stage ->
@@ -1022,6 +1024,10 @@ class JarvisEngine private constructor(context: Context) {
         prefs.setScreenCastEnabled(enabled)
         if (!enabled) {
             latestScreenSnapshot = null
+            synchronized(liveCastHistory) {
+                liveCastHistory.clear()
+                liveCastHistoryPkg = ""
+            }
         }
         val a11yConnected = MyControlAccessibilityService.isConnected.value
         val sensitive = MyControlAccessibilityService.isSensitiveAppActive.value
@@ -1035,15 +1041,16 @@ class JarvisEngine private constructor(context: Context) {
         }
         appendLog(
             LogLevel.INFO,
-            "Live Screen Cast: ${if (enabled) "ON (Vision + Direct Tap)" else "OFF"}."
+            "Live Screen Cast: ${if (enabled) "ON (HD Vision + Direct Tap)" else "OFF"}."
         )
         return true
     }
 
     private suspend fun captureLiveScreenSnapshotIfActive(
-        includeScreenshot: Boolean = true
+        includeScreenshot: Boolean = true,
+        forceCapture: Boolean = false
     ): ScreenSnapshot? {
-        if (!_state.value.screenCastEnabled) return null
+        if (!forceCapture && !_state.value.screenCastEnabled) return null
         if (!MyControlAccessibilityService.isConnected.value) return null
         if (isUiInForeground) return null
         if (SensitiveAppBlocklist.isBlockedPackage(MyControlAccessibilityService.foregroundPackage.value)) {
@@ -1055,7 +1062,7 @@ class JarvisEngine private constructor(context: Context) {
         if (markScanning) {
             _state.update { it.copy(processingStage = JarvisProcessingStage.SCREEN_SCANNING) }
         }
-        val snapTimeoutMs = if (_state.value.turboSpeedMode) 900L else 1500L
+        val snapTimeoutMs = 2400L
         val snapshot = try {
             withTimeoutOrNull(snapTimeoutMs) {
                 suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
@@ -2483,6 +2490,20 @@ class JarvisEngine private constructor(context: Context) {
                 )
                 return
             }
+        }
+
+        // 1b. Gemini Live Screen Cast Q&A auto-routing (grounded visual explanation/OCR/translate/solve + Insight Card)
+        if (_state.value.screenCastEnabled &&
+            !isUiInForeground &&
+            !trackAsTask &&
+            apiKey.isNotEmpty() &&
+            !_state.value.sensitiveAppActive &&
+            MyControlAccessibilityService.isConnected.value &&
+            CommandPatternLearner.isLiveScreenVisualQuestion(cleanCmd)
+        ) {
+            appendLog(LogLevel.INFO, "Screen Cast visual question detected — routing to Gemini Live Q&A.")
+            askAboutLiveScreen(question = cleanCmd, useGoogleSearch = true, speakSummary = true)
+            return
         }
 
         // 2. Online Gemini REST API (with 404/503/429 multi-model failover + smart Screen Cast Vision + 12-Step + Operating Manual + Custom Rules + Linked Apps)
@@ -4081,15 +4102,22 @@ class JarvisEngine private constructor(context: Context) {
                 if (allowVisionRetry &&
                     action.action == ActionType.SCREEN_ACTION &&
                     (action.target.startsWith("click_text:", ignoreCase = true) ||
+                        action.target.startsWith("long_press_text:", ignoreCase = true) ||
                         action.target.startsWith("type_into_label:", ignoreCase = true)) &&
-                    _state.value.screenCastEnabled &&
+                    MyControlAccessibilityService.isConnected.value &&
+                    !_state.value.sensitiveAppActive &&
+                    !isUiInForeground &&
                     prefs.getApiKey().isNotEmpty()
                 ) {
                     appendLog(
                         LogLevel.INFO,
-                        "Local tap/type missed — escalating to Gemini Live Screen Vision..."
+                        "Local tap/type missed ('${action.target}') — escalating to Gemini HD Vision tap..."
                     )
-                    processUserCommand(userCommand, allowLocalFastPath = false, forceTaskTracker = currentTaskForceTracked)
+                    escalateTapToGeminiVision(
+                        userCommand = userCommand,
+                        failedTarget = action.target,
+                        forceTaskTracker = currentTaskForceTracked
+                    )
                     return
                 }
                 if (currentTaskForceTracked) {
@@ -6173,6 +6201,98 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
+    private fun escalateTapToGeminiVision(
+        userCommand: String,
+        failedTarget: String,
+        forceTaskTracker: Boolean
+    ) {
+        val apiKey = prefs.getApiKey()
+        if (apiKey.isEmpty() || !MyControlAccessibilityService.isConnected.value || _state.value.sensitiveAppActive) {
+            return
+        }
+        val model = resolveActiveModelForRequest()
+        val localeTag = _state.value.selectedLocale.tag
+        val fgPkg = MyControlAccessibilityService.foregroundPackage.value
+        val honorific = nextDynamicHonorific() ?: "Sir"
+        _state.update {
+            it.copy(
+                isProcessing = true,
+                processingStage = JarvisProcessingStage.SCREEN_SCANNING
+            )
+        }
+        activeCommandJob = scope.launch {
+            val snap = captureLiveScreenSnapshotIfActive(includeScreenshot = true, forceCapture = true)
+            if (snap == null || (snap.elements.isEmpty() && snap.screenshotJpeg == null)) {
+                if (forceTaskTracker) {
+                    currentTaskForceTracked = false
+                }
+                releaseWakeLock()
+                val shortErr = if (localeTag.startsWith("hi", true)) {
+                    "माफ़ कीजिए सर, स्क्रीन स्कैन नहीं हो सकी।"
+                } else {
+                    "Sorry Sir, could not capture the screen."
+                }
+                _state.update {
+                    it.copy(
+                        isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        lastOverlayError = "Could not capture screen for Vision tap.",
+                        latestAssistantReply = shortErr,
+                        latestReplyId = nextReplyId()
+                    )
+                }
+                speakReply(shortErr, autoFollowUp = shouldAutoFollowUpAfterError())
+                return@launch
+            }
+            _state.update { it.copy(processingStage = JarvisProcessingStage.AI_THINKING) }
+            val prompt = "Local tap for '$failedTarget' missed. Inspect the LIVE HD screenshot and reading-order UI map. " +
+                "Emit ONE exact screen_action using tap_id:<id>, tap_xy:<x>,<y>, long_press_xy:<x>,<y>, or type_into:<x>,<y>|<text>|enter " +
+                "(or scroll_down if below the fold) to fulfill: $userCommand"
+            when (
+                val res = geminiClient.interpretCommand(
+                    apiKey = apiKey,
+                    model = model,
+                    userCommand = prompt,
+                    localeTag = localeTag,
+                    foregroundPackage = fgPkg,
+                    recentHistory = emptyList(),
+                    screenSnapshot = snap,
+                    customInstructionsBlock = activeCustomInstructionsBlock(),
+                    customInstructionsReminder = activeCustomInstructionsReminder(honorific),
+                    linkedAppsBlock = activeLinkedAppsBlock(),
+                    savedNotesBlock = activeSavedNotesBlock(),
+                    replyMode = ChatReplyMode.SHORT,
+                    isTaskPlanning = false
+                )
+            ) {
+                is GeminiCallResult.Success -> {
+                    _state.update { it.copy(isProcessing = false, processingStage = JarvisProcessingStage.NONE) }
+                    dispatchActionOrQueue(
+                        userCommand = userCommand,
+                        action = res.action,
+                        allowVisionRetry = false,
+                        fromGemini = true,
+                        forceTaskTracker = forceTaskTracker
+                    )
+                }
+                is GeminiCallResult.Error -> {
+                    releaseWakeLock()
+                    val shortErr = if (localeTag.startsWith("hi", true)) "माफ़ कीजिए सर, स्क्रीन पर वह विकल्प नहीं मिला।" else "Sorry Sir, could not locate that target."
+                    _state.update {
+                        it.copy(
+                            isProcessing = false,
+                            processingStage = JarvisProcessingStage.NONE,
+                            lastOverlayError = res.errorMessage,
+                            latestAssistantReply = shortErr,
+                            latestReplyId = nextReplyId()
+                        )
+                    }
+                    speakReply(shortErr, autoFollowUp = shouldAutoFollowUpAfterError())
+                }
+            }
+        }
+    }
+
     fun askAboutLiveScreen(
         question: String,
         useGoogleSearch: Boolean = true,
@@ -6247,13 +6367,21 @@ class JarvisEngine private constructor(context: Context) {
                 return@launch
             }
             _state.update { it.copy(processingStage = JarvisProcessingStage.AI_THINKING) }
+            val historySnapshot = synchronized(liveCastHistory) {
+                if (snapshot.packageName != liveCastHistoryPkg) {
+                    liveCastHistory.clear()
+                    liveCastHistoryPkg = snapshot.packageName
+                }
+                liveCastHistory.toList()
+            }
             val appLabel = snapshot.packageName.substringAfterLast('.').replaceFirstChar { it.uppercaseChar() }.ifBlank { "App" }
             val honorific = nextDynamicHonorific() ?: "Sir"
             val prompt = com.jarvislite.app.scanner.VisualPromptBuilder.buildLiveScreenPrompt(
                 question = cleanQ,
                 appLabel = appLabel,
                 localeTag = _state.value.selectedLocale.tag,
-                honorific = honorific
+                honorific = honorific,
+                recentScreenHistory = historySnapshot
             )
             val res = geminiClient.analyzeVisualWithGrounding(
                 apiKey = apiKey,
@@ -6267,6 +6395,10 @@ class JarvisEngine private constructor(context: Context) {
                 customInstructionsReminder = activeCustomInstructionsReminder(honorific)
             )
             res.onSuccess { visual ->
+                synchronized(liveCastHistory) {
+                    liveCastHistory.add(cleanQ to visual.answerText.take(400))
+                    while (liveCastHistory.size > 4) liveCastHistory.removeAt(0)
+                }
                 val insight = com.jarvislite.app.scanner.ScreenInsightResult(
                     id = System.currentTimeMillis(),
                     question = cleanQ,
@@ -6307,7 +6439,7 @@ class JarvisEngine private constructor(context: Context) {
                         maxChars = 260,
                         maxSentences = 2
                     )
-                    if (spokenShort.isNotBlank()) speakReply(spokenShort, autoFollowUp = false)
+                    if (spokenShort.isNotBlank()) speakReply(spokenShort, autoFollowUp = shouldAutoContinue(ActionType.NONE))
                 }
             }.onFailure { err ->
                 val msg = err.message ?: err.javaClass.simpleName

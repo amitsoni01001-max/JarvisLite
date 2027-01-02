@@ -172,10 +172,11 @@ class V97UpgradeTest {
         assertTrue(panelAlphaMin in 0..255 && panelAlphaMax in 0..255 && panelAlphaMax > panelAlphaMin)
         assertTrue(btnAlphaMin in 0..255 && btnAlphaMax in 0..255 && btnAlphaMax > btnAlphaMin)
 
-        val toggledOff = base.toggleBuiltIn(OrbHudButtonId.TORCH)
-        assertFalse(toggledOff.isBuiltInEnabled(OrbHudButtonId.TORCH))
-        val toggledOn = toggledOff.toggleBuiltIn(OrbHudButtonId.TORCH)
+        assertFalse(base.isBuiltInEnabled(OrbHudButtonId.TORCH))
+        val toggledOn = base.toggleBuiltIn(OrbHudButtonId.TORCH)
         assertTrue(toggledOn.isBuiltInEnabled(OrbHudButtonId.TORCH))
+        val toggledOff = toggledOn.toggleBuiltIn(OrbHudButtonId.TORCH)
+        assertFalse(toggledOff.isBuiltInEnabled(OrbHudButtonId.TORCH))
 
         var cfg = OrbHudConfig()
         for (i in 1..15) {

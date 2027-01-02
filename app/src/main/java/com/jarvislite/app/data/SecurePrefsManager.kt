@@ -683,17 +683,8 @@ class SecurePrefsManager(context: Context) {
         if (raw.isBlank()) return OrbHudConfig()
         return runCatching {
             val obj = JSONObject(raw)
+            val schemaVersion = obj.optInt("schemaVersion", 1)
             val opacity = obj.optInt("opacityPercent", OrbHudConfig.DEFAULT_OPACITY_PERCENT)
-            val builtInsArr = obj.optJSONArray("enabledBuiltIns")
-            val builtIns = if (builtInsArr != null) {
-                buildList {
-                    for (i in 0 until builtInsArr.length()) {
-                        OrbHudButtonId.fromId(builtInsArr.optString(i))?.let { add(it) }
-                    }
-                }
-            } else {
-                OrbHudConfig.DEFAULT_ENABLED_BUILT_INS
-            }
             val customArr = obj.optJSONArray("customButtons")
             val custom = if (customArr != null) {
                 buildList {
@@ -713,12 +704,33 @@ class SecurePrefsManager(context: Context) {
             } else {
                 emptyList()
             }
+            if (schemaVersion < OrbHudConfig.CURRENT_SCHEMA_VERSION) {
+                val migrated = OrbHudConfig(
+                    opacityPercent = opacity,
+                    enabledBuiltIns = OrbHudConfig.DEFAULT_ENABLED_BUILT_INS,
+                    customButtons = custom,
+                    showLegend = false,
+                    showTaskChipOnOrb = false
+                ).sanitized()
+                saveOrbHudConfig(migrated)
+                return@runCatching migrated
+            }
+            val builtInsArr = obj.optJSONArray("enabledBuiltIns")
+            val builtIns = if (builtInsArr != null) {
+                buildList {
+                    for (i in 0 until builtInsArr.length()) {
+                        OrbHudButtonId.fromId(builtInsArr.optString(i))?.let { add(it) }
+                    }
+                }
+            } else {
+                OrbHudConfig.DEFAULT_ENABLED_BUILT_INS
+            }
             OrbHudConfig(
                 opacityPercent = opacity,
                 enabledBuiltIns = builtIns,
                 customButtons = custom,
-                showLegend = obj.optBoolean("showLegend", true),
-                showTaskChipOnOrb = obj.optBoolean("showTaskChipOnOrb", true)
+                showLegend = obj.optBoolean("showLegend", false),
+                showTaskChipOnOrb = obj.optBoolean("showTaskChipOnOrb", false)
             ).sanitized()
         }.getOrDefault(OrbHudConfig())
     }
@@ -740,6 +752,7 @@ class SecurePrefsManager(context: Context) {
             )
         }
         val root = JSONObject()
+            .put("schemaVersion", OrbHudConfig.CURRENT_SCHEMA_VERSION)
             .put("opacityPercent", clean.opacityPercent)
             .put("enabledBuiltIns", builtInsArr)
             .put("customButtons", customArr)

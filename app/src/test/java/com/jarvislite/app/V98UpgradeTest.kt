@@ -130,7 +130,9 @@ class V98UpgradeTest {
         assertTrue(chunks.joinToString(" ").contains("Paragraph 1:"))
         assertTrue(chunks.joinToString(" ").contains("Paragraph 8:"))
 
-        assertTrue(OrbHudButtonId.CHAT in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
+        assertTrue(OrbHudButtonId.CHAT in OrbHudButtonId.entries)
+        assertFalse(OrbHudButtonId.CHAT in OrbHudConfig.DEFAULT_ENABLED_BUILT_INS)
+        assertTrue(OrbHudConfig().toggleBuiltIn(OrbHudButtonId.CHAT).isBuiltInEnabled(OrbHudButtonId.CHAT))
         assertEquals(ChatReplyMode.DETAILED, ChatReplyMode.fromWireName("detailed"))
         assertEquals(ChatReplyMode.AUTO, ChatReplyMode.fromWireName("unknown"))
     }

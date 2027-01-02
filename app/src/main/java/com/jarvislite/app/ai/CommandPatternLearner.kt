@@ -118,6 +118,35 @@ object CommandPatternLearner {
         return true
     }
 
+    /**
+     * Classifies whether a user utterance while Live Screen Cast is ON is asking to inspect,
+     * explain, translate, summarize, solve, OCR, or fact-check the current screen (rather than
+     * issuing a tap/click/scroll/type/app-control command).
+     */
+    fun isLiveScreenVisualQuestion(raw: String): Boolean {
+        val lower = raw.trim().lowercase()
+        if (lower.isEmpty()) return false
+        val actionVerbs = listOf(
+            "tap ", "click ", "press ", "touch ", "select ", "long press", "hold ",
+            "dabao", "davao", "daba do", "scroll", "swipe", "type ", "likho", "open ",
+            "kholo", "torch", "volume", "alarm", "timer", "reminder", "screenshot",
+            "record", "cast off", "cast on", "band karo", "chalu karo", "call ",
+            "whatsapp", "sms ", "go back", "go home", "note "
+        )
+        if (actionVerbs.any { lower.contains(it) }) return false
+        val questionSignals = listOf(
+            "screen par kya", "is screen", "screen explain", "explain this", "explain screen",
+            "ye kya hai", "yeh kya hai", "what is this", "what's on", "whats on",
+            "iska matlab", "translate", "anuvad", "summarize", "summary", "saar",
+            "solve", "hal karo", "read this", "ise padho", "padh kar batao", "padho",
+            "who is this", "ye kaun hai", "yeh kaun hai", "iska price", "kitne ka",
+            "kaisa hai", "ocr", "extract text", "text nikalo", "verify", "fact check",
+            "samjhao", "batao kya likha", "kya likha hai", "is photo", "is image",
+            "is article", "is video", "details batao", "aur detail"
+        )
+        return questionSignals.any { lower.contains(it) }
+    }
+
     fun recordExecution(
         existing: List<LearnedCommandPattern>,
         rawPhrase: String,

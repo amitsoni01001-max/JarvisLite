@@ -180,7 +180,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v10.0.3",
+                        text = "Settings · v10.0.4",
                         style = MaterialTheme.typography.titleLarge,
                         color = applePalette.labelPrimary
                     )
