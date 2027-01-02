@@ -49,11 +49,19 @@ class SecurePrefsManager(context: Context) {
     var storageModeLabel: String = "EncryptedSharedPreferences (AES-256)"
         private set
 
+    @Volatile private var cachedApiKey: String? = null
+    @Volatile private var cachedModelName: String? = null
+    @Volatile private var cachedVoiceCaptureMode: String? = null
+    @Volatile private var cachedHandsFreeMode: Boolean? = null
+    @Volatile private var cachedScreenCastEnabled: Boolean? = null
+    @Volatile private var cachedConfirmAllActions: Boolean? = null
+
     init {
         prefs = initPreferences()
         // One-time v5.0 migration: reset confirm-all strict mode so safe apps no longer prompt repeatedly.
         if (!safeGetBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, false)) {
             safePutBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
+            cachedConfirmAllActions = false
             safePutBoolean(KEY_V5_SMART_CONFIRM_MIGRATED, true)
         }
         // One-time v7.0 migration: switch upgrading users to the new Gold-Cyan J.A.R.V.I.S. HUD theme.
@@ -79,6 +87,12 @@ class SecurePrefsManager(context: Context) {
 
     private fun switchToFallback(cause: Throwable): SharedPreferences {
         isEncrypted = false
+        cachedApiKey = null
+        cachedModelName = null
+        cachedVoiceCaptureMode = null
+        cachedHandsFreeMode = null
+        cachedScreenCastEnabled = null
+        cachedConfirmAllActions = null
         storageModeLabel = "Private SharedPreferences (Keystore fallback: ${cause.javaClass.simpleName})"
         return appContext.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE).also {
             prefs = it
@@ -181,34 +195,43 @@ class SecurePrefsManager(context: Context) {
         }
     }
 
-    fun getApiKey(): String = safeGetString(KEY_GEMINI_API_KEY, "").trim()
+    fun getApiKey(): String = cachedApiKey ?: safeGetString(KEY_GEMINI_API_KEY, "").trim().also {
+        cachedApiKey = it
+    }
 
     fun setApiKey(apiKey: String) {
-        safePutString(KEY_GEMINI_API_KEY, apiKey.trim())
+        val cleaned = apiKey.trim()
+        cachedApiKey = cleaned
+        safePutString(KEY_GEMINI_API_KEY, cleaned)
     }
 
     fun clearApiKey() {
+        cachedApiKey = ""
         safeRemove(KEY_GEMINI_API_KEY)
     }
 
     fun getModelName(): String {
+        cachedModelName?.let { return it }
         val saved = safeGetString(KEY_GEMINI_MODEL, DEFAULT_MODEL).trim()
         val migrated = migrateRetiredModel(saved)
         if (!safeGetBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, false)) {
             safePutBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true)
             if (saved.isEmpty() || saved.equals("gemini-3.5-flash-lite", ignoreCase = true)) {
                 safePutString(KEY_GEMINI_MODEL, DEFAULT_MODEL)
+                cachedModelName = DEFAULT_MODEL
                 return DEFAULT_MODEL
             }
         }
         if (migrated != saved) {
             safePutString(KEY_GEMINI_MODEL, migrated)
         }
+        cachedModelName = migrated
         return migrated
     }
 
     fun setModelName(modelName: String) {
         val cleaned = modelName.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
+        cachedModelName = cleaned
         safePutString(KEY_GEMINI_MODEL, cleaned)
         safePutBoolean(KEY_V98_HELIUM_MODEL_MIGRATED, true)
     }
@@ -222,9 +245,11 @@ class SecurePrefsManager(context: Context) {
         safePutString(KEY_SPEECH_LOCALE, localeTag.trim())
     }
 
-    fun isConfirmAllActionsEnabled(): Boolean = safeGetBoolean(KEY_CONFIRM_ALL_ACTIONS, false)
+    fun isConfirmAllActionsEnabled(): Boolean = cachedConfirmAllActions
+        ?: safeGetBoolean(KEY_CONFIRM_ALL_ACTIONS, false).also { cachedConfirmAllActions = it }
 
     fun setConfirmAllActionsEnabled(enabled: Boolean) {
+        cachedConfirmAllActions = enabled
         safePutBoolean(KEY_CONFIRM_ALL_ACTIONS, enabled)
     }
 
@@ -234,9 +259,11 @@ class SecurePrefsManager(context: Context) {
         safePutBoolean(KEY_FAST_LOCAL_MODE, enabled)
     }
 
-    fun isHandsFreeModeEnabled(): Boolean = safeGetBoolean(KEY_HANDS_FREE_MODE, false)
+    fun isHandsFreeModeEnabled(): Boolean = cachedHandsFreeMode
+        ?: safeGetBoolean(KEY_HANDS_FREE_MODE, false).also { cachedHandsFreeMode = it }
 
     fun setHandsFreeModeEnabled(enabled: Boolean) {
+        cachedHandsFreeMode = enabled
         safePutBoolean(KEY_HANDS_FREE_MODE, enabled)
     }
 
@@ -256,13 +283,15 @@ class SecurePrefsManager(context: Context) {
         safePutString(key, voiceName.trim())
     }
 
-    fun getVoiceCaptureMode(): String {
-        val saved = safeGetString(KEY_VOICE_CAPTURE_MODE, DEFAULT_VOICE_MODE).trim()
-        return saved.ifEmpty { DEFAULT_VOICE_MODE }
-    }
+    fun getVoiceCaptureMode(): String = cachedVoiceCaptureMode
+        ?: safeGetString(KEY_VOICE_CAPTURE_MODE, DEFAULT_VOICE_MODE).trim().ifEmpty { DEFAULT_VOICE_MODE }.also {
+            cachedVoiceCaptureMode = it
+        }
 
     fun setVoiceCaptureMode(modeId: String) {
-        safePutString(KEY_VOICE_CAPTURE_MODE, modeId.trim())
+        val cleaned = modeId.trim()
+        cachedVoiceCaptureMode = cleaned.ifEmpty { DEFAULT_VOICE_MODE }
+        safePutString(KEY_VOICE_CAPTURE_MODE, cleaned)
     }
 
     fun getOverlayYRatio(): Float {
@@ -426,9 +455,11 @@ class SecurePrefsManager(context: Context) {
         return clean
     }
 
-    fun isScreenCastEnabled(): Boolean = safeGetBoolean(KEY_SCREEN_CAST_ENABLED, false)
+    fun isScreenCastEnabled(): Boolean = cachedScreenCastEnabled
+        ?: safeGetBoolean(KEY_SCREEN_CAST_ENABLED, false).also { cachedScreenCastEnabled = it }
 
     fun setScreenCastEnabled(enabled: Boolean) {
+        cachedScreenCastEnabled = enabled
         safePutBoolean(KEY_SCREEN_CAST_ENABLED, enabled)
     }
 

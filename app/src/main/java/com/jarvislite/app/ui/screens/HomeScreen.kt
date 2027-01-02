@@ -143,6 +143,7 @@ import com.jarvislite.app.ui.theme.StarkNeonCyan
 import com.jarvislite.app.ui.theme.StarkTextPrimary
 import com.jarvislite.app.ui.theme.StarkTextSecondary
 import com.jarvislite.app.ui.theme.rememberApplePalette
+import kotlinx.coroutines.flow.StateFlow
 
 private val GlassSurface = Color(0xCC0D1829)
 private val GlassCardBg = Color(0xFF101B2D)
@@ -155,13 +156,14 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * Electric Arc Plasma + Gold Stark HUD Core (v10.0.2).
+ * Electric Arc Plasma + Gold Stark HUD Core (v10.0.3).
  * All controls, Apple Notes, Reminders, 3D LiDAR Scanner, Custom Instructions, Operating Manual,
  * permissions, chat, and logs live inside the categorized Apple Control Center sheet.
  */
 @Composable
 fun HomeScreen(
     uiState: AssistantUiState,
+    voiceRmsFlow: StateFlow<Float>? = null,
     onOpenChat: () -> Unit = {},
     onOpenNotes: () -> Unit = {},
     onOpenReminders: () -> Unit = {},
@@ -487,7 +489,8 @@ fun HomeScreen(
                         micGranted = uiState.micPermissionGranted,
                         screenCastEnabled = uiState.screenCastEnabled,
                         sensitiveAppActive = uiState.sensitiveAppActive,
-                        voiceRmsLevel = uiState.voiceRmsLevel,
+                        voiceRmsLevel = 0f,
+                        voiceRmsFlow = voiceRmsFlow,
                         isSpeaking = uiState.isSpeaking,
                         isStopped = isStopped,
                         visualPhase = visualPhase,
@@ -1345,7 +1348,7 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.Settings,
                         badgeColor = AppleColors.Gray,
                         title = "Settings",
-                        trailingText = "v10.0.2",
+                        trailingText = "v10.0.3",
                         infoText = "Gemini API key, model selection, female voice aur engine settings.",
                         palette = applePalette,
                         onClick = onOpenSettings

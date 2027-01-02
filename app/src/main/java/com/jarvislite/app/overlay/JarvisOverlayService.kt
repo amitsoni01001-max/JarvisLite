@@ -33,6 +33,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
@@ -42,7 +43,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -66,6 +66,7 @@ import com.jarvislite.app.model.TaskRunStatus
 import com.jarvislite.app.model.TaskStepStatus
 import com.jarvislite.app.model.TapVisualEvent
 import com.jarvislite.app.model.computeLightningLateralOffset
+import com.jarvislite.app.voice.MicStabilityPolicy
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,9 +81,10 @@ import kotlin.math.sqrt
 /**
  * Lightweight WindowManager Floating Jarvis Orb & Translucent Sci-Fi Command HUD service.
  *
- * v10.0.1 (Zero-Crash Mic & Bulletproof Android 14/15 FGS Edition):
- * - CoroutineExceptionHandler + START_NOT_STICKY + guarded FGS fallback (SPECIAL_USE when MICROPHONE FGS blocked).
- * - Caches chip/status signatures to eliminate 31/sec GradientDrawable thrashing while listening.
+ * v10.0.3 (Anti-Hang Voice Pipeline & Smooth Orb Edition):
+ * - Decouples voiceRmsFlow directly into JarvisMiniOrbView (zero state/layout storms while listening).
+ * - Pauses orb animation when Jarvis's foreground UI is open and collapsed; throttles idle/active frames via Handler.
+ * - Deduplicates HUD/chip/confirm/cast/status updates and posts NotificationManager.notify off the main thread.
  */
 class JarvisOverlayService : Service() {
 
@@ -168,8 +170,16 @@ class JarvisOverlayService : Service() {
     private var lastDisplayedReplyId: Long = 0L
     private var lastDisplayedErrorText: String = ""
     private var lastNotificationSignature: String = ""
+    private var lastNotificationPostMs: Long = 0L
     private var lastChipSignature: String = ""
     private var lastActiveStatusSignature: String = ""
+    private var lastLiveCastVisible: Boolean? = null
+    private var lastLiveCastText: String = ""
+    private var lastControlVisKey: String = ""
+    private var lastOrbAlpha: Float = -1f
+    private var lastConfirmKey: String = ""
+    private var lastHudLiveKey: String = ""
+    private var lastStatusBgKey: String = ""
 
     private val hideStatusRunnable = Runnable {
         statusPill?.visibility = View.GONE
@@ -482,10 +492,15 @@ class JarvisOverlayService : Service() {
         val hasPending = state.pendingConfirmation != null
         val signature = "${state.sensitiveAppActive}|${state.isScreenRecording}|${state.screenRecordingDurationSec}|${state.isListening}|${state.isHearingSpeech}|${state.isAutoListenQuietCycle}|${state.isProcessing}|${state.isSpeaking}|$hasPending|${state.showCancelCommandButton}|${state.isWakeWordStandbyActive}|${state.activeStepIndex}|${state.totalStepsCount}|${state.screenCastEnabled}|${state.handsFreeMode}|$micFgsActive"
         if (signature == lastNotificationSignature) return
+        val nowMs = SystemClock.uptimeMillis()
+        if (lastNotificationPostMs > 0L && (nowMs - lastNotificationPostMs) < 350L) return
+        lastNotificationPostMs = nowMs
         lastNotificationSignature = signature
-        runCatching {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.notify(NOTIFICATION_ID, buildNotification(state))
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val nm = getSystemService(NotificationManager::class.java) ?: return@launch
+                nm.notify(NOTIFICATION_ID, buildNotification(state))
+            }
         }
     }
 
@@ -945,6 +960,7 @@ class JarvisOverlayService : Service() {
         if (hudExpanded) {
             mainHandler.removeCallbacks(hideStatusRunnable)
             statusPill?.visibility = View.GONE
+            lastHudLiveKey = ""
         }
         renderState(engine.state.value)
         rootView?.let { rv ->
@@ -1893,6 +1909,11 @@ class JarvisOverlayService : Service() {
                 }
             }
         }
+        scope.launch {
+            engine.voiceRmsFlow.collect { rms ->
+                orbView?.setLiveRms(rms)
+            }
+        }
     }
 
     private fun observeTapReticleEvents() {
@@ -2131,11 +2152,13 @@ class JarvisOverlayService : Service() {
         val colorPair = phase.colors
         val coreArgb = colorPair.coreArgb.toInt()
         val accentArgb = colorPair.accentArgb.toInt()
+        val uiVisible = engine.isUiVisible()
+        orb.setPausedForForegroundApp(uiVisible && !hudExpanded)
         orb.updateState(
             phase = phase,
             coreColorArgb = coreArgb,
             accentColorArgb = accentArgb,
-            rms = if (state.isListening) state.voiceRmsLevel else 0f,
+            rms = 0f,
             autoListen = state.handsFreeMode,
             screenCast = state.screenCastEnabled,
             taskProgress = state.activeTaskPlan?.progressFraction ?: 0f,
@@ -2143,10 +2166,18 @@ class JarvisOverlayService : Service() {
         )
         renderFloatingTaskCard(state)
         renderScreenInsightCard(state)
-        liveCastBar?.visibility = if (state.screenCastEnabled && !state.sensitiveAppActive) View.VISIBLE else View.GONE
+        val showLiveCast = state.screenCastEnabled && !state.sensitiveAppActive
+        if (lastLiveCastVisible != showLiveCast) {
+            lastLiveCastVisible = showLiveCast
+            liveCastBar?.visibility = if (showLiveCast) View.VISIBLE else View.GONE
+        }
         if (state.screenCastEnabled) {
             val fgLabel = state.foregroundPackage?.substringAfterLast('.')?.replaceFirstChar { it.uppercaseChar() }.orEmpty().ifBlank { "ACTIVE APP" }
-            liveCastLabelTv?.text = "● CAST LIVE · $fgLabel · GEMINI Q&A"
+            val castText = "● CAST LIVE · $fgLabel · GEMINI Q&A"
+            if (castText != lastLiveCastText) {
+                lastLiveCastText = castText
+                liveCastLabelTv?.text = castText
+            }
         }
 
         val chipLabel: String
@@ -2246,34 +2277,52 @@ class JarvisOverlayService : Service() {
 
         val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null || state.totalStepsCount > 1
         val showCancel = commandBusy && state.showCancelCommandButton
-        cancelCmdChip?.visibility = if (showCancel) View.VISIBLE else View.GONE
-        taskOrbChip?.visibility = if (state.orbHudConfig.showTaskChipOnOrb && !hudExpanded) View.VISIBLE else View.GONE
-        btnCancelCmdHud?.visibility = if (showCancel) View.VISIBLE else View.GONE
-        if (state.isScreenRecording) {
-            stopRecChip?.text = "■ REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
-            stopRecChip?.visibility = View.VISIBLE
-        } else {
-            stopRecChip?.visibility = View.GONE
+        val showTaskChip = state.orbHudConfig.showTaskChipOnOrb && !hudExpanded
+        val recDurStr = if (state.isScreenRecording) ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec) else ""
+        val controlVisKey = "$showCancel|$showTaskChip|${state.isScreenRecording}|$recDurStr"
+        if (controlVisKey != lastControlVisKey) {
+            lastControlVisKey = controlVisKey
+            cancelCmdChip?.visibility = if (showCancel) View.VISIBLE else View.GONE
+            taskOrbChip?.visibility = if (showTaskChip) View.VISIBLE else View.GONE
+            btnCancelCmdHud?.visibility = if (showCancel) View.VISIBLE else View.GONE
+            if (state.isScreenRecording) {
+                stopRecChip?.text = "■ REC $recDurStr"
+                stopRecChip?.visibility = View.VISIBLE
+            } else {
+                stopRecChip?.visibility = View.GONE
+            }
         }
 
         // Auto-dim inside JarvisLite's own UI so the orb never visually fights the Home screen.
-        orbColumn?.alpha = if (engine.isUiVisible() && !hudExpanded) 0.45f else 1.0f
+        val targetOrbAlpha = if (uiVisible && !hudExpanded) 0.45f else 1.0f
+        if (targetOrbAlpha != lastOrbAlpha) {
+            lastOrbAlpha = targetOrbAlpha
+            orbColumn?.alpha = targetOrbAlpha
+        }
 
         updateNotificationIfNeeded(state)
 
         // Confirmation card
         val pending = state.pendingConfirmation
-        if (pending != null && !engine.isUiVisible()) {
-            confirmTitle?.text = if (pending.action.isLowConfidence) {
-                "Unclear Voice — Confirm?"
-            } else {
-                "Confirm: ${pending.action.rawActionName}"
-            }
-            confirmDetail?.text = "${pending.action.target.ifBlank { "(none)" }}\n${pending.reason}"
-            confirmAllowSafeBtn?.visibility = if (pending.isStrictModePrompt) View.VISIBLE else View.GONE
-            confirmCard?.visibility = View.VISIBLE
+        val confirmKey = if (pending != null && !uiVisible) {
+            "${pending.action.isLowConfidence}|${pending.action.rawActionName}|${pending.action.target}|${pending.reason}|${pending.isStrictModePrompt}"
         } else {
-            confirmCard?.visibility = View.GONE
+            "none"
+        }
+        if (confirmKey != lastConfirmKey) {
+            lastConfirmKey = confirmKey
+            if (pending != null && !uiVisible) {
+                confirmTitle?.text = if (pending.action.isLowConfidence) {
+                    "Unclear Voice — Confirm?"
+                } else {
+                    "Confirm: ${pending.action.rawActionName}"
+                }
+                confirmDetail?.text = "${pending.action.target.ifBlank { "(none)" }}\n${pending.reason}"
+                confirmAllowSafeBtn?.visibility = if (pending.isStrictModePrompt) View.VISIBLE else View.GONE
+                confirmCard?.visibility = View.VISIBLE
+            } else {
+                confirmCard?.visibility = View.GONE
+            }
         }
 
         // Expanded HUD live updates
@@ -2287,12 +2336,13 @@ class JarvisOverlayService : Service() {
             }
             if (cfgKey != lastHudConfigRenderKey) {
                 lastHudConfigRenderKey = cfgKey
+                lastHudLiveKey = ""
                 rebuildHudButtons(state.orbHudConfig, state.linkedApps)
             }
 
             val badgeLabel = when {
                 state.sensitiveAppActive -> "SHIELD"
-                state.isScreenRecording -> "● REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
+                state.isScreenRecording -> "● REC $recDurStr"
                 isMultiStepActive -> "STEP ${state.activeStepIndex}/${state.totalStepsCount}"
                 state.isListening && state.isHearingSpeech -> "HEARING"
                 state.isListening && state.isAutoListenQuietCycle -> "AUTO ON"
@@ -2304,17 +2354,7 @@ class JarvisOverlayService : Service() {
                 micFgsActive -> "BG MIC OK"
                 else -> "READY"
             }
-            hudBadge?.text = badgeLabel
-            val badgeStroke = if (state.isScreenRecording) Color.parseColor("#FF4255") else coreArgb
-            hudBadge?.setTextColor(if (state.isScreenRecording) Color.parseColor("#FCA5A5") else coreArgb)
-            hudBadge?.background = ChamferedHudButtonDrawable(
-                fillColor = withAlphaArgb(darkTintBg(badgeStroke), 200),
-                strokeColor = badgeStroke,
-                chamferPx = dp(4).toFloat()
-            )
-            btnHeaderMute?.isMuted = state.isMuted
-
-            hudTranscript?.text = when {
+            val transcriptText = when {
                 isMultiStepActive ->
                     "Step ${state.activeStepIndex}/${state.totalStepsCount} · ${state.activeStepSummary}"
                 state.isListening && state.isHearingSpeech ->
@@ -2341,46 +2381,62 @@ class JarvisOverlayService : Service() {
                     "Say 'Jarvis', tap Speak, or launch a Task."
                 else -> "Tap Speak, Task, or Scan to control this screen."
             }
-
             val btnAlpha = state.orbHudConfig.computeButtonBgAlpha()
-            val tealFill = Color.argb(btnAlpha, 6, 56, 52)
-            val tealStroke = Color.parseColor("#2BF5CE")
+            val hudLiveKey = "$badgeLabel|$coreArgb|${state.isMuted}|$transcriptText|${state.isListening}|${state.screenCastEnabled}|${state.handsFreeMode}|${state.isScreenRecording}|$recDurStr|$btnAlpha"
+            if (hudLiveKey != lastHudLiveKey) {
+                lastHudLiveKey = hudLiveKey
+                hudBadge?.text = badgeLabel
+                val badgeStroke = if (state.isScreenRecording) Color.parseColor("#FF4255") else coreArgb
+                hudBadge?.setTextColor(if (state.isScreenRecording) Color.parseColor("#FCA5A5") else coreArgb)
+                hudBadge?.background = ChamferedHudButtonDrawable(
+                    fillColor = withAlphaArgb(darkTintBg(badgeStroke), 200),
+                    strokeColor = badgeStroke,
+                    chamferPx = dp(4).toFloat()
+                )
+                btnHeaderMute?.isMuted = state.isMuted
+                hudTranscript?.text = transcriptText
 
-            btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
-            btnSpeak?.background = ChamferedHudButtonDrawable(
-                fillColor = if (state.isListening) Color.argb((btnAlpha + 16).coerceIn(0, 255), 8, 92, 68) else tealFill,
-                strokeColor = if (state.isListening) Color.parseColor("#10F088") else tealStroke,
-                chamferPx = dp(6).toFloat()
-            )
-            btnCast?.text = if (state.screenCastEnabled) "Cast ON" else "Cast"
-            btnCast?.background = ChamferedHudButtonDrawable(
-                fillColor = if (state.screenCastEnabled) Color.argb((btnAlpha + 12).coerceIn(0, 255), 14, 52, 74) else tealFill,
-                strokeColor = if (state.screenCastEnabled) Color.parseColor("#F3CE7A") else tealStroke,
-                chamferPx = dp(6).toFloat()
-            )
-            btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
-            btnAuto?.background = ChamferedHudButtonDrawable(
-                fillColor = if (state.handsFreeMode) Color.argb((btnAlpha + 14).coerceIn(0, 255), 8, 86, 68) else tealFill,
-                strokeColor = if (state.handsFreeMode) Color.parseColor("#10F088") else tealStroke,
-                chamferPx = dp(6).toFloat()
-            )
-            btnRecHud?.text = if (state.isScreenRecording) {
-                "■ Stop REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
-            } else {
-                "Screen Rec"
+                val tealFill = Color.argb(btnAlpha, 6, 56, 52)
+                val tealStroke = Color.parseColor("#2BF5CE")
+
+                btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
+                btnSpeak?.background = ChamferedHudButtonDrawable(
+                    fillColor = if (state.isListening) Color.argb((btnAlpha + 16).coerceIn(0, 255), 8, 92, 68) else tealFill,
+                    strokeColor = if (state.isListening) Color.parseColor("#10F088") else tealStroke,
+                    chamferPx = dp(6).toFloat()
+                )
+                btnCast?.text = if (state.screenCastEnabled) "Cast ON" else "Cast"
+                btnCast?.background = ChamferedHudButtonDrawable(
+                    fillColor = if (state.screenCastEnabled) Color.argb((btnAlpha + 12).coerceIn(0, 255), 14, 52, 74) else tealFill,
+                    strokeColor = if (state.screenCastEnabled) Color.parseColor("#F3CE7A") else tealStroke,
+                    chamferPx = dp(6).toFloat()
+                )
+                btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
+                btnAuto?.background = ChamferedHudButtonDrawable(
+                    fillColor = if (state.handsFreeMode) Color.argb((btnAlpha + 14).coerceIn(0, 255), 8, 86, 68) else tealFill,
+                    strokeColor = if (state.handsFreeMode) Color.parseColor("#10F088") else tealStroke,
+                    chamferPx = dp(6).toFloat()
+                )
+                btnRecHud?.text = if (state.isScreenRecording) {
+                    "■ Stop REC $recDurStr"
+                } else {
+                    "Screen Rec"
+                }
+                btnRecHud?.background = ChamferedHudButtonDrawable(
+                    fillColor = if (state.isScreenRecording) Color.argb((btnAlpha + 16).coerceIn(0, 255), 96, 15, 28) else tealFill,
+                    strokeColor = if (state.isScreenRecording) Color.parseColor("#FF3B30") else Color.parseColor("#C084FC"),
+                    chamferPx = dp(6).toFloat()
+                )
             }
-            btnRecHud?.background = ChamferedHudButtonDrawable(
-                fillColor = if (state.isScreenRecording) Color.argb((btnAlpha + 16).coerceIn(0, 255), 96, 15, 28) else tealFill,
-                strokeColor = if (state.isScreenRecording) Color.parseColor("#FF3B30") else Color.parseColor("#C084FC"),
-                chamferPx = dp(6).toFloat()
-            )
             return
         }
 
         // Status pill when HUD collapsed (never overlap JarvisLite's own Home screen Orb)
-        if (engine.isUiVisible()) {
+        if (uiVisible) {
             mainHandler.removeCallbacks(hideStatusRunnable)
-            statusPill?.visibility = View.GONE
+            if (statusPill?.visibility != View.GONE) {
+                statusPill?.visibility = View.GONE
+            }
             lastActiveStatusSignature = ""
             return
         }
@@ -2393,7 +2449,9 @@ class JarvisOverlayService : Service() {
         // Quiet Auto-Listen cycles keep the orb green WITHOUT nagging with a floating text pill.
         if (state.isListening && state.isAutoListenQuietCycle && !state.isHearingSpeech) {
             mainHandler.removeCallbacks(hideStatusRunnable)
-            statusPill?.visibility = View.GONE
+            if (statusPill?.visibility != View.GONE) {
+                statusPill?.visibility = View.GONE
+            }
             lastActiveStatusSignature = ""
             return
         }
@@ -2476,13 +2534,21 @@ class JarvisOverlayService : Service() {
         durationMs: Long = if (isError) 3800L else 2800L
     ) {
         val pill = statusPill ?: return
-        pill.text = text
-        pill.background = GradientDrawable().apply {
-            setColor(Color.parseColor(bgHex))
-            cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), Color.parseColor(borderHex))
+        if (pill.text?.toString() != text) {
+            pill.text = text
         }
-        pill.visibility = View.VISIBLE
+        val bgKey = "$bgHex|$borderHex"
+        if (bgKey != lastStatusBgKey) {
+            lastStatusBgKey = bgKey
+            pill.background = GradientDrawable().apply {
+                setColor(Color.parseColor(bgHex))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor(borderHex))
+            }
+        }
+        if (pill.visibility != View.VISIBLE) {
+            pill.visibility = View.VISIBLE
+        }
         mainHandler.removeCallbacks(hideStatusRunnable)
         if (autoHide) {
             mainHandler.postDelayed(hideStatusRunnable, durationMs)
@@ -2523,7 +2589,10 @@ class JarvisOverlayService : Service() {
         private var currentRms: Float = 0f
         private var smoothedRms: Float = 0f
         private var spinDeg: Float = 0f
-        private var animator: ValueAnimator? = null
+        private val animHandler = Handler(Looper.getMainLooper())
+        private var animLoopRunning: Boolean = false
+        private var pausedForForegroundApp: Boolean = false
+        private var lastTickRealtimeMs: Long = 0L
 
         private var coreColorArgb: Int = Color.parseColor("#00E5FF")
         private var accentColorArgb: Int = Color.parseColor("#7CF7FF")
@@ -2666,6 +2735,21 @@ class JarvisOverlayService : Service() {
             }
         }
 
+        fun setLiveRms(rms: Float) {
+            currentRms = rms.coerceIn(0f, 1f)
+        }
+
+        fun setPausedForForegroundApp(paused: Boolean) {
+            if (pausedForForegroundApp == paused) return
+            pausedForForegroundApp = paused
+            if (paused) {
+                stopAnimationLoop()
+            } else if (isAttachedToWindow) {
+                startAnimationLoop()
+                invalidate()
+            }
+        }
+
         fun updateState(
             phase: JarvisVisualPhase,
             coreColorArgb: Int,
@@ -2676,23 +2760,35 @@ class JarvisOverlayService : Service() {
             taskProgress: Float = 0f,
             isTaskActive: Boolean = false
         ) {
-            val changed = phase != currentPhase ||
+            val clampedProgress = taskProgress.coerceIn(0f, 1f)
+            val colorOrPhaseChanged = phase != currentPhase ||
                 coreColorArgb != this.coreColorArgb ||
                 accentColorArgb != this.accentColorArgb
+            val changed = colorOrPhaseChanged ||
+                autoListen != isAutoListen ||
+                screenCast != isScreenCast ||
+                isTaskActive != this.isTaskActive ||
+                abs(clampedProgress - this.taskProgress) > 0.02f
             currentPhase = phase
             this.coreColorArgb = coreColorArgb
             this.accentColorArgb = accentColorArgb
             whiteHotArgb = blendTowardWhite(accentColorArgb, 0.70f)
             isAutoListen = autoListen
             isScreenCast = screenCast
-            this.taskProgress = taskProgress.coerceIn(0f, 1f)
+            this.taskProgress = clampedProgress
             this.isTaskActive = isTaskActive
-            currentRms = rms.coerceIn(0f, 1f)
-            if (changed) {
-                rebuildShaders(width, height)
-                adjustAnimatorSpeed(phase)
+            if (phase != JarvisVisualPhase.LISTENING) {
+                currentRms = rms.coerceIn(0f, 1f)
             }
-            invalidate()
+            if (colorOrPhaseChanged) {
+                rebuildShaders(width, height)
+            }
+            if (changed) {
+                invalidate()
+            }
+            if (!pausedForForegroundApp && isAttachedToWindow && !animLoopRunning) {
+                startAnimationLoop()
+            }
         }
 
         private fun blendTowardWhite(argb: Int, amount: Float): Int {
@@ -2707,21 +2803,15 @@ class JarvisOverlayService : Service() {
             return Color.argb(alpha.coerceIn(0, 255), Color.red(argb), Color.green(argb), Color.blue(argb))
         }
 
-        private fun adjustAnimatorSpeed(phase: JarvisVisualPhase) {
-            val targetDuration = when (phase) {
-                JarvisVisualPhase.READY -> 8600L
-                JarvisVisualPhase.LISTENING -> 2600L
-                JarvisVisualPhase.VOICE_UPLOAD -> 2100L
-                JarvisVisualPhase.AI_THINKING -> 1850L
-                JarvisVisualPhase.SCREEN_VISION -> 2000L
-                JarvisVisualPhase.EXECUTING -> 1400L
-                JarvisVisualPhase.SPEAKING -> 2800L
-                JarvisVisualPhase.SHIELD_ALERT -> 5200L
-            }
-            val anim = animator ?: return
-            if (anim.duration != targetDuration) {
-                anim.duration = targetDuration
-            }
+        private fun phaseDurationMs(phase: JarvisVisualPhase): Long = when (phase) {
+            JarvisVisualPhase.READY -> 8600L
+            JarvisVisualPhase.LISTENING -> 2600L
+            JarvisVisualPhase.VOICE_UPLOAD -> 2100L
+            JarvisVisualPhase.AI_THINKING -> 1850L
+            JarvisVisualPhase.SCREEN_VISION -> 2000L
+            JarvisVisualPhase.EXECUTING -> 1400L
+            JarvisVisualPhase.SPEAKING -> 2800L
+            JarvisVisualPhase.SHIELD_ALERT -> 5200L
         }
 
         override fun onAttachedToWindow() {
@@ -2739,33 +2829,48 @@ class JarvisOverlayService : Service() {
             rebuildShaders(w, h)
         }
 
-        private var lastDrawTriggerMs: Long = 0L
+        private val frameTickRunnable = object : Runnable {
+            override fun run() {
+                if (!animLoopRunning || !isAttachedToWindow) {
+                    animLoopRunning = false
+                    return
+                }
+                val intervalMs = MicStabilityPolicy.computeOverlayFrameIntervalMs(
+                    isUiVisible = pausedForForegroundApp,
+                    hudExpanded = false,
+                    isReadyPhase = currentPhase == JarvisVisualPhase.READY
+                )
+                if (intervalMs <= 0L) {
+                    animLoopRunning = false
+                    return
+                }
+                val now = SystemClock.uptimeMillis()
+                val dtMs = (now - lastTickRealtimeMs).coerceIn(1L, 250L)
+                lastTickRealtimeMs = now
+                spinDeg = (spinDeg + (360f * dtMs / phaseDurationMs(currentPhase))) % 360f
+                smoothedRms += (currentRms - smoothedRms) * 0.25f
+                invalidate()
+                animHandler.postDelayed(this, intervalMs)
+            }
+        }
 
         private fun startAnimationLoop() {
-            if (animator != null) return
-            animator = ValueAnimator.ofFloat(0f, 360f).apply {
-                duration = 8600L
-                interpolator = LinearInterpolator()
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.RESTART
-                addUpdateListener { va ->
-                    spinDeg = va.animatedValue as Float
-                    smoothedRms += (currentRms - smoothedRms) * 0.25f
-                    val now = System.currentTimeMillis()
-                    val minFrameMs = if (currentPhase == JarvisVisualPhase.READY) 60L else 33L
-                    if (now - lastDrawTriggerMs >= minFrameMs) {
-                        lastDrawTriggerMs = now
-                        invalidate()
-                    }
-                }
-                start()
-            }
-            adjustAnimatorSpeed(currentPhase)
+            if (animLoopRunning) return
+            val intervalMs = MicStabilityPolicy.computeOverlayFrameIntervalMs(
+                isUiVisible = pausedForForegroundApp,
+                hudExpanded = false,
+                isReadyPhase = currentPhase == JarvisVisualPhase.READY
+            )
+            if (intervalMs <= 0L) return
+            animLoopRunning = true
+            lastTickRealtimeMs = SystemClock.uptimeMillis()
+            animHandler.removeCallbacks(frameTickRunnable)
+            animHandler.postDelayed(frameTickRunnable, intervalMs)
         }
 
         fun stopAnimationLoop() {
-            animator?.cancel()
-            animator = null
+            animLoopRunning = false
+            animHandler.removeCallbacks(frameTickRunnable)
         }
 
         private fun rebuildShaders(w: Int, h: Int) {
@@ -2921,7 +3026,7 @@ class JarvisOverlayService : Service() {
             // 8 half-length crackling radial lightning bolts + docking tip pinpoints
             boltGlowPaint.color = withAlpha(coreColorArgb, 175)
             tipDotPaint.color = withAlpha(accentColorArgb, 235)
-            val segs = 6
+            val segs = 4
             for (i in 0 until 8) {
                 val isCardinal = i % 2 == 0
                 val boltLen = minDim * (if (isCardinal) 0.26f else 0.22f)

@@ -19,7 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
             val assistantViewModel: AssistantViewModel = viewModel()
             val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
 
-            SideEffect {
+            LaunchedEffect(uiState.starkHudTheme) {
                 runCatching {
                     val barColor = if (uiState.starkHudTheme) {
                         android.graphics.Color.parseColor("#000000")
@@ -399,6 +399,7 @@ class MainActivity : ComponentActivity() {
                         AppRoute.VOICE_SECURITY -> {
                             VoiceSecurityScreen(
                                 uiState = uiState,
+                                voiceRmsFlow = assistantViewModel.voiceRmsFlow,
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onSetAppLockEnabled = { assistantViewModel.setAppLockEnabled(it) },
                                 onSetFingerprintUnlockEnabled = { assistantViewModel.setFingerprintUnlockEnabled(it) },
@@ -614,6 +615,7 @@ class MainActivity : ComponentActivity() {
                         AppRoute.HOME -> {
                             HomeScreen(
                                 uiState = uiState,
+                                voiceRmsFlow = assistantViewModel.voiceRmsFlow,
                                 onOpenChat = { currentRoute = AppRoute.CHAT },
                                 onOpenNotes = { currentRoute = AppRoute.NOTES },
                                 onOpenReminders = { currentRoute = AppRoute.REMINDERS },

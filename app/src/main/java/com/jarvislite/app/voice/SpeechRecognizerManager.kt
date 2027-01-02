@@ -34,7 +34,8 @@ class SpeechRecognizerManager(
     private val onError: (message: String, shouldOfferSystemPopup: Boolean) -> Unit,
     private val onDiagnostic: (String) -> Unit = {},
     private val onNativeAttemptStart: (String) -> Unit = {},
-    private val onNativeAttemptClear: () -> Unit = {}
+    private val onNativeAttemptClear: () -> Unit = {},
+    private val onBeginningOfSpeech: () -> Unit = {}
 ) {
 
     private val appContext = context.applicationContext
@@ -43,15 +44,39 @@ class SpeechRecognizerManager(
     private var speechRecognizer: SpeechRecognizer? = null
     private var watchdogRunnable: Runnable? = null
     private var preferSystemDefault: Boolean = false
+    private var lastRmsEmitMs: Long = 0L
+
+    @Volatile
+    private var cachedRecognitionAvailable: Boolean? = null
+
+    @Volatile
+    private var cachedPreferredComponent: ComponentName? = null
+
+    @Volatile
+    private var componentResolved: Boolean = false
+
+    init {
+        Thread({
+            runCatching {
+                cachedRecognitionAvailable = SpeechRecognizer.isRecognitionAvailable(appContext)
+                cachedPreferredComponent = resolvePreferredRecognitionServiceUncached()
+                componentResolved = true
+            }
+        }, "JarvisSpeechProbe").apply { isDaemon = true }.start()
+    }
 
     fun startListening(localeTag: String, silenceMs: Long = 2200L) {
         runOnMain {
             val mySessionId = sessionCounter.incrementAndGet()
+            lastRmsEmitMs = 0L
             cancelWatchdog()
             destroyCurrentRecognizer()
 
             try {
-                if (!runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)) {
+                val available = cachedRecognitionAvailable ?: runCatching {
+                    SpeechRecognizer.isRecognitionAvailable(appContext)
+                }.getOrDefault(false).also { cachedRecognitionAvailable = it }
+                if (!available) {
                     onListeningChanged(false)
                     onRmsChanged(0f)
                     onError(
@@ -115,12 +140,18 @@ class SpeechRecognizerManager(
                             if (mySessionId != sessionCounter.get()) return
                             runCatching { onNativeAttemptClear() }
                             cancelWatchdog()
+                            onBeginningOfSpeech()
                         }
                     }
 
                     override fun onRmsChanged(rmsdB: Float) {
                         runCatching {
                             if (mySessionId != sessionCounter.get()) return
+                            val nowMs = System.currentTimeMillis()
+                            if (!MicStabilityPolicy.shouldEmitRms(nowMs, lastRmsEmitMs, MicStabilityPolicy.SPEECH_RMS_EMIT_INTERVAL_MS)) {
+                                return
+                            }
+                            lastRmsEmitMs = nowMs
                             val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                             onRmsChanged(normalized)
                         }
@@ -215,7 +246,7 @@ class SpeechRecognizerManager(
                     if (mySessionId != sessionCounter.get()) return@Runnable
                     preferSystemDefault = !preferSystemDefault
                     runCatching { onNativeAttemptClear() }
-                    destroyCurrentRecognizer()
+                    scheduleDestroyRecognizer(speechRecognizer)
                     onRmsChanged(0f)
                     onListeningChanged(false)
                     onError(
@@ -233,7 +264,7 @@ class SpeechRecognizerManager(
                 preferSystemDefault = !preferSystemDefault
                 runCatching { onNativeAttemptClear() }
                 cancelWatchdog()
-                destroyCurrentRecognizer()
+                scheduleDestroyRecognizer(speechRecognizer)
                 onListeningChanged(false)
                 onRmsChanged(0f)
                 onError(
@@ -251,11 +282,15 @@ class SpeechRecognizerManager(
     }
 
     fun cancel() {
+        if (speechRecognizer == null && watchdogRunnable == null) return
         runOnMain {
+            val current = speechRecognizer
+            val hadWork = current != null || watchdogRunnable != null
+            if (!hadWork) return@runOnMain
             sessionCounter.incrementAndGet()
             runCatching { onNativeAttemptClear() }
             cancelWatchdog()
-            destroyCurrentRecognizer()
+            scheduleDestroyRecognizer(current)
             onRmsChanged(0f)
             onListeningChanged(false)
         }
@@ -266,6 +301,14 @@ class SpeechRecognizerManager(
     }
 
     private fun selectPreferredRecognitionService(): ComponentName? {
+        if (componentResolved) return cachedPreferredComponent
+        return resolvePreferredRecognitionServiceUncached().also {
+            cachedPreferredComponent = it
+            componentResolved = true
+        }
+    }
+
+    private fun resolvePreferredRecognitionServiceUncached(): ComponentName? {
         val pm = appContext.packageManager
         val intent = Intent(RecognitionService.SERVICE_INTERFACE)
         val services = runCatching {

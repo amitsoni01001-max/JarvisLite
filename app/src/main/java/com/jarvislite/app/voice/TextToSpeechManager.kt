@@ -29,6 +29,13 @@ class TextToSpeechManager(
     private var isReady = false
 
     @Volatile
+    private var hasActiveSpeech = false
+
+    private val ttsControlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "JarvisTtsCtrl").apply { isDaemon = true }
+    }
+
+    @Volatile
     var isMuted: Boolean = false
 
     @Volatile
@@ -66,22 +73,26 @@ class TextToSpeechManager(
                         engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 val id = utteranceId.orEmpty()
+                                hasActiveSpeech = true
                                 mainHandler.post { onUtteranceStart?.invoke(id) }
                             }
 
                             override fun onDone(utteranceId: String?) {
                                 val id = utteranceId.orEmpty()
+                                hasActiveSpeech = false
                                 mainHandler.post { onUtteranceDone?.invoke(id) }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
                                 val id = utteranceId.orEmpty()
+                                hasActiveSpeech = false
                                 mainHandler.post { onUtteranceDone?.invoke(id) }
                             }
 
                             override fun onError(utteranceId: String?, errorCode: Int) {
                                 val id = utteranceId.orEmpty()
+                                hasActiveSpeech = false
                                 mainHandler.post { onUtteranceDone?.invoke(id) }
                             }
                         })
@@ -140,6 +151,7 @@ class TextToSpeechManager(
 
         val baseId = System.currentTimeMillis()
         var lastUtteranceId: String? = null
+        hasActiveSpeech = true
         chunks.forEachIndexed { idx, chunk ->
             val utteranceId = "jarvislite-$baseId-$idx"
             val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
@@ -198,14 +210,23 @@ class TextToSpeechManager(
     }
 
     fun stop() {
-        runCatching { tts?.stop() }
+        if (!hasActiveSpeech) return
+        hasActiveSpeech = false
+        val engine = tts ?: return
+        runCatching {
+            ttsControlExecutor.execute {
+                runCatching { engine.stop() }
+            }
+        }
     }
 
     fun shutdown() {
+        hasActiveSpeech = false
         runCatching {
             tts?.stop()
             tts?.shutdown()
         }
+        runCatching { ttsControlExecutor.shutdownNow() }
         tts = null
         hindiVoices = emptyList()
         englishVoices = emptyList()

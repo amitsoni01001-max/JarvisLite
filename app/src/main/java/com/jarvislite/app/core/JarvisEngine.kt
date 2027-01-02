@@ -301,6 +301,12 @@ class JarvisEngine private constructor(context: Context) {
     private var stepQueueJob: Job? = null
     private var statusRefreshJob: Job? = null
     private var activeAudioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "JarvisAudioFocus").apply { isDaemon = true }
+    }
+    @Volatile private var lastVoiceToggleMs: Long = 0L
+    private val _voiceRms = MutableStateFlow(0f)
+    val voiceRmsFlow: StateFlow<Float> = _voiceRms.asStateFlow()
     private var wakeLock: PowerManager.WakeLock? = null
     private var consecutiveEmptyAutoListenCount: Int = 0
     private var consecutiveAutoErrorCount: Int = 0
@@ -468,17 +474,19 @@ class JarvisEngine private constructor(context: Context) {
 
     private val directAudioRecorder = DirectAudioRecorder(
         onListeningChanged = { listening ->
+            if (!listening) {
+                _voiceRms.value = 0f
+            }
             _state.update { s ->
                 s.copy(
                     isListening = listening,
                     isHearingSpeech = if (!listening) false else s.isHearingSpeech,
-                    isAutoListenQuietCycle = if (!listening) false else s.isAutoListenQuietCycle,
-                    voiceRmsLevel = if (!listening) 0f else s.voiceRmsLevel
+                    isAutoListenQuietCycle = if (!listening) false else s.isAutoListenQuietCycle
                 )
             }
         },
         onRmsChanged = { rms ->
-            _state.update { it.copy(voiceRmsLevel = rms) }
+            _voiceRms.value = rms
         },
         onSpeechDetectedChanged = { hearing ->
             _state.update { s ->
@@ -500,6 +508,7 @@ class JarvisEngine private constructor(context: Context) {
             }
         },
         onAudioCaptured = { wavBytes, cleanPcm, durationMs ->
+            _voiceRms.value = 0f
             abandonAudioFocus()
             if (_state.value.isEnrollingVoice) {
                 handleVoiceEnrollmentSample(cleanPcm)
@@ -509,46 +518,55 @@ class JarvisEngine private constructor(context: Context) {
                 val current = _state.value
                 val hasActiveVoiceProfiles = current.voiceProfiles.any { it.enabled }
                 if (current.voiceLockEnabled && hasActiveVoiceProfiles) {
-                    val match = VoiceprintEngine.verify(
-                        pcm = cleanPcm,
-                        profiles = current.voiceProfiles,
-                        sensitivity = current.voiceLockSensitivity
-                    )
-                    if (!match.matched) {
-                        val pct = (match.bestScore * 100).toInt()
-                        val thrPct = (match.threshold * 100).toInt()
-                        appendLog(LogLevel.SAFETY, "Voice Lock REJECTED ($pct% < $thrPct%): ${match.reason}")
-                        releaseWakeLock()
-                        if (!handleQuietAutoListenRetry("No voice detected", sourceLabel = "Voice Lock")) {
-                            _state.update { s ->
-                                s.copy(
-                                    isProcessing = false,
-                                    processingStage = JarvisProcessingStage.NONE,
-                                    isHearingSpeech = false,
-                                    partialTranscript = "",
-                                    lastMatchedSpeakerName = null,
-                                    lastOverlayError = "Unknown voice ignored",
-                                    pipeline = s.pipeline.copy(
-                                        recognizedSpeech = "Voice Lock: Unrecognized speaker ignored",
-                                        speechStatus = PipelineStageStatus.WARNING,
-                                        executionResult = "Blocked unknown voice ($pct% < $thrPct%)",
-                                        executionStatus = PipelineStageStatus.WARNING
-                                    )
-                                )
-                            }
-                            scheduleAutoRecoveryAfterError()
+                    val profilesSnapshot = current.voiceProfiles
+                    val sensitivitySnapshot = current.voiceLockSensitivity
+                    scope.launch {
+                        val match = withContext(Dispatchers.Default) {
+                            VoiceprintEngine.verify(
+                                pcm = cleanPcm,
+                                profiles = profilesSnapshot,
+                                sensitivity = sensitivitySnapshot
+                            )
                         }
-                        return@DirectAudioRecorder
-                    } else {
-                        val pct = (match.bestScore * 100).toInt()
-                        appendLog(LogLevel.SAFETY, "Voice Lock PASSED: ${match.speakerName} ($pct%)")
-                        _state.update { it.copy(lastMatchedSpeakerName = match.speakerName) }
+                        if (!match.matched) {
+                            val pct = (match.bestScore * 100).toInt()
+                            val thrPct = (match.threshold * 100).toInt()
+                            appendLog(LogLevel.SAFETY, "Voice Lock REJECTED ($pct% < $thrPct%): ${match.reason}")
+                            releaseWakeLock()
+                            if (!handleQuietAutoListenRetry("No voice detected", sourceLabel = "Voice Lock")) {
+                                _state.update { s ->
+                                    s.copy(
+                                        isProcessing = false,
+                                        processingStage = JarvisProcessingStage.NONE,
+                                        isHearingSpeech = false,
+                                        partialTranscript = "",
+                                        lastMatchedSpeakerName = null,
+                                        lastOverlayError = "Unknown voice ignored",
+                                        pipeline = s.pipeline.copy(
+                                            recognizedSpeech = "Voice Lock: Unrecognized speaker ignored",
+                                            speechStatus = PipelineStageStatus.WARNING,
+                                            executionResult = "Blocked unknown voice ($pct% < $thrPct%)",
+                                            executionStatus = PipelineStageStatus.WARNING
+                                        )
+                                    )
+                                }
+                                scheduleAutoRecoveryAfterError()
+                            }
+                            return@launch
+                        } else {
+                            val pct = (match.bestScore * 100).toInt()
+                            appendLog(LogLevel.SAFETY, "Voice Lock PASSED: ${match.speakerName} ($pct%)")
+                            _state.update { it.copy(lastMatchedSpeakerName = match.speakerName) }
+                            processCapturedAudio(wavBytes, durationMs)
+                        }
                     }
+                    return@DirectAudioRecorder
                 }
                 processCapturedAudio(wavBytes, durationMs)
             }
         },
         onError = { errorMsg ->
+            _voiceRms.value = 0f
             abandonAudioFocus()
             releaseWakeLock()
             if (_state.value.isEnrollingVoice) {
@@ -590,6 +608,7 @@ class JarvisEngine private constructor(context: Context) {
             }
         },
         onMicSilencedByOs = { reason ->
+            _voiceRms.value = 0f
             if (_state.value.isEnrollingVoice) {
                 abandonAudioFocus()
                 releaseWakeLock()
@@ -611,24 +630,20 @@ class JarvisEngine private constructor(context: Context) {
     private val speechManager = SpeechRecognizerManager(
         context = appContext,
         onListeningChanged = { listening ->
+            if (!listening) {
+                _voiceRms.value = 0f
+            }
             _state.update { s ->
                 s.copy(
                     isListening = listening,
                     isHearingSpeech = if (!listening) false else s.isHearingSpeech,
                     isAutoListenQuietCycle = if (!listening) false else s.isAutoListenQuietCycle,
-                    partialTranscript = if (!listening) "" else s.partialTranscript,
-                    voiceRmsLevel = if (!listening) 0f else s.voiceRmsLevel
+                    partialTranscript = if (!listening) "" else s.partialTranscript
                 )
             }
         },
         onRmsChanged = { rms ->
-            _state.update { s ->
-                s.copy(
-                    voiceRmsLevel = rms,
-                    isHearingSpeech = s.isListening && rms > 0.35f,
-                    isAutoListenQuietCycle = if (s.isListening && rms > 0.35f) false else s.isAutoListenQuietCycle
-                )
-            }
+            _voiceRms.value = rms
         },
         onPartialResult = { partial ->
             _state.update { s ->
@@ -644,6 +659,7 @@ class JarvisEngine private constructor(context: Context) {
             }
         },
         onFinalResult = { transcript ->
+            _voiceRms.value = 0f
             abandonAudioFocus()
             consecutiveAutoErrorCount = 0
             if (shouldRejectForMissingWakeWord(transcript)) {
@@ -653,6 +669,7 @@ class JarvisEngine private constructor(context: Context) {
             handleTranscript(transcript, _state.value.selectedLocale.tag)
         },
         onError = { errorMsg, offerPopup ->
+            _voiceRms.value = 0f
             abandonAudioFocus()
             releaseWakeLock()
             if (!handleQuietAutoListenRetry(errorMsg, sourceLabel = "Speech")) {
@@ -682,13 +699,22 @@ class JarvisEngine private constructor(context: Context) {
         },
         onNativeAttemptClear = {
             JarvisApplication.clearMicNativeAttempt(appContext)
+        },
+        onBeginningOfSpeech = {
+            _state.update { s ->
+                if (s.isListening && (!s.isHearingSpeech || s.isAutoListenQuietCycle)) {
+                    s.copy(isHearingSpeech = true, isAutoListenQuietCycle = false)
+                } else {
+                    s
+                }
+            }
         }
     )
 
     init {
         appendLog(
             LogLevel.INFO,
-            "Jarvis v10.0.2 (Smooth UI, Responsive Auto-Listen, Zero-Duplicate Controls & Info Icons) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "Jarvis v10.0.3 (Anti-Hang Voice Pipeline, Decoupled RMS, Zero-Recomp Arc Reactor & Smooth Orb) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
         val crashedStage = JarvisApplication.consumePreviousMicNativeCrash(appContext)
         val recoveryDecision = crashedStage?.let { stage ->
@@ -1411,6 +1437,11 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     fun toggleVoiceListening() {
+        val now = System.currentTimeMillis()
+        if (MicStabilityPolicy.shouldDebounceVoiceToggle(now, lastVoiceToggleMs)) {
+            return
+        }
+        lastVoiceToggleMs = now
         if (_state.value.isListening) {
             stopVoiceListening()
         } else {
@@ -1566,6 +1597,7 @@ class JarvisEngine private constructor(context: Context) {
     fun stopVoiceListening() {
         listenStartJob?.cancel()
         listenStartJob = null
+        _voiceRms.value = 0f
         if (usingDirectRecorderForCurrentSession && directAudioRecorder.isRecording()) {
             directAudioRecorder.stopAndSubmit()
         } else if (usingDirectRecorderForCurrentSession) {
@@ -1614,6 +1646,7 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     private fun handleOsSilencedMic(reason: String) {
+        _voiceRms.value = 0f
         appendLog(LogLevel.ERROR, "BG Mic blocked: $reason")
         if (_state.value.voiceCaptureMode == VoiceCaptureMode.AUTO && !triedAndroidFallbackForCurrentTap) {
             triedAndroidFallbackForCurrentTap = true
@@ -4289,26 +4322,37 @@ class JarvisEngine private constructor(context: Context) {
 
     private fun requestFocusInternal(focusGain: Int) {
         runCatching {
-            abandonAudioFocus()
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            val req = AudioFocusRequest.Builder(focusGain)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(false)
-                .build()
-            audioManager?.requestAudioFocus(req)
-            activeAudioFocusRequest = req
+            audioFocusExecutor.execute {
+                runCatching {
+                    activeAudioFocusRequest?.let { oldReq ->
+                        audioManager?.abandonAudioFocusRequest(oldReq)
+                    }
+                    activeAudioFocusRequest = null
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    val req = AudioFocusRequest.Builder(focusGain)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(false)
+                        .build()
+                    audioManager?.requestAudioFocus(req)
+                    activeAudioFocusRequest = req
+                }
+            }
         }
     }
 
     private fun abandonAudioFocus() {
         runCatching {
-            activeAudioFocusRequest?.let { req ->
-                audioManager?.abandonAudioFocusRequest(req)
+            audioFocusExecutor.execute {
+                runCatching {
+                    activeAudioFocusRequest?.let { req ->
+                        audioManager?.abandonAudioFocusRequest(req)
+                    }
+                    activeAudioFocusRequest = null
+                }
             }
-            activeAudioFocusRequest = null
         }
     }
 
@@ -4356,6 +4400,7 @@ class JarvisEngine private constructor(context: Context) {
         handsFreeJob?.cancel()
         handsFreeJob = null
         pendingAutoListenUtteranceId = null
+        _voiceRms.value = 0f
         _state.value.activeTaskPlan?.takeIf { it.isActive }?.let { active ->
             val cancelled = TaskPlanFormatter.markCancelled(active, "Command canceled", System.currentTimeMillis())
             _state.update { it.copy(activeTaskPlan = cancelled) }
@@ -4411,6 +4456,7 @@ class JarvisEngine private constructor(context: Context) {
         listenStartJob?.cancel()
         listenStartJob = null
         pendingAutoListenUtteranceId = null
+        _voiceRms.value = 0f
         consecutiveEmptyAutoListenCount = 0
         consecutiveAutoErrorCount = 0
         wakeWordFallbackToDirectAudio = false
@@ -4865,6 +4911,7 @@ class JarvisEngine private constructor(context: Context) {
         directAudioRecorder.cancel()
         abandonAudioFocus()
         releaseWakeLock()
+        _voiceRms.value = 0f
         _state.update {
             it.copy(
                 isEnrollingVoice = false,
@@ -4879,59 +4926,68 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     private fun handleVoiceEnrollmentSample(cleanPcm: ShortArray) {
-        when (val res = VoiceprintEngine.extractEmbedding(cleanPcm)) {
-            is VoiceprintEngine.VoiceprintExtractionResult.InsufficientSpeech -> {
-                releaseWakeLock()
-                _state.update {
-                    it.copy(
-                        enrollmentStatusMessage = "Sample unclear: ${res.reason} Please retry."
-                    )
-                }
+        scope.launch {
+            val res = withContext(Dispatchers.Default) {
+                VoiceprintEngine.extractEmbedding(cleanPcm)
             }
-            is VoiceprintEngine.VoiceprintExtractionResult.Success -> {
-                enrollmentSamples.add(res.embedding)
-                val count = enrollmentSamples.size
-                if (count < 3) {
+            when (res) {
+                is VoiceprintEngine.VoiceprintExtractionResult.InsufficientSpeech -> {
                     releaseWakeLock()
-                    val promptHint = if (count == 1) {
-                        "Sample 2/3 ready — tap Record and say 'Torch on karo ya volume badhao'"
+                    _state.update {
+                        it.copy(
+                            enrollmentStatusMessage = "Sample unclear: ${res.reason} Please retry."
+                        )
+                    }
+                }
+                is VoiceprintEngine.VoiceprintExtractionResult.Success -> {
+                    enrollmentSamples.add(res.embedding)
+                    val count = enrollmentSamples.size
+                    if (count < 3) {
+                        releaseWakeLock()
+                        val promptHint = if (count == 1) {
+                            "Sample 2/3 ready — tap Record and say 'Torch on karo ya volume badhao'"
+                        } else {
+                            "Sample 3/3 ready — tap Record and say 'Open YouTube, Hello Jarvis'"
+                        }
+                        _state.update {
+                            it.copy(
+                                enrollmentSamplesCollected = count,
+                                enrollmentStatusMessage = promptHint
+                            )
+                        }
                     } else {
-                        "Sample 3/3 ready — tap Record and say 'Open YouTube, Hello Jarvis'"
-                    }
-                    _state.update {
-                        it.copy(
-                            enrollmentSamplesCollected = count,
-                            enrollmentStatusMessage = promptHint
+                        val samplesCopy = enrollmentSamples.toList()
+                        val (centroid, qualityPct) = withContext(Dispatchers.Default) {
+                            val c = VoiceprintEngine.createCentroidEmbedding(samplesCopy)
+                            val q = (VoiceprintEngine.computeConsistencyScore(samplesCopy, c) * 100).toInt()
+                            c to q
+                        }
+                        val name = _state.value.enrollmentSpeakerName.ifBlank { "My Voice" }
+                        val profile = VoiceProfile(
+                            id = "vp_${System.currentTimeMillis()}",
+                            name = name,
+                            isOwner = enrollmentIsOwner,
+                            embedding = centroid.toList(),
+                            sampleCount = count,
+                            enabled = true,
+                            createdAtMs = System.currentTimeMillis()
                         )
+                        val updated = prefs.addVoiceProfile(profile)
+                        prefs.setVoiceLockEnabled(true)
+                        enrollmentSamples.clear()
+                        releaseWakeLock()
+                        _state.update {
+                            it.copy(
+                                voiceProfiles = updated,
+                                voiceLockEnabled = true,
+                                isEnrollingVoice = false,
+                                enrollmentSpeakerName = "",
+                                enrollmentSamplesCollected = 0,
+                                enrollmentStatusMessage = "Enrolled '$name' (quality $qualityPct%). Voice Lock is now ON!"
+                            )
+                        }
+                        appendLog(LogLevel.SAFETY, "Voice Lock profile enrolled: '$name' (quality=$qualityPct%).")
                     }
-                } else {
-                    val centroid = VoiceprintEngine.createCentroidEmbedding(enrollmentSamples)
-                    val qualityPct = (VoiceprintEngine.computeConsistencyScore(enrollmentSamples, centroid) * 100).toInt()
-                    val name = _state.value.enrollmentSpeakerName.ifBlank { "My Voice" }
-                    val profile = VoiceProfile(
-                        id = "vp_${System.currentTimeMillis()}",
-                        name = name,
-                        isOwner = enrollmentIsOwner,
-                        embedding = centroid.toList(),
-                        sampleCount = count,
-                        enabled = true,
-                        createdAtMs = System.currentTimeMillis()
-                    )
-                    val updated = prefs.addVoiceProfile(profile)
-                    prefs.setVoiceLockEnabled(true)
-                    enrollmentSamples.clear()
-                    releaseWakeLock()
-                    _state.update {
-                        it.copy(
-                            voiceProfiles = updated,
-                            voiceLockEnabled = true,
-                            isEnrollingVoice = false,
-                            enrollmentSpeakerName = "",
-                            enrollmentSamplesCollected = 0,
-                            enrollmentStatusMessage = "Enrolled '$name' (quality $qualityPct%). Voice Lock is now ON!"
-                        )
-                    }
-                    appendLog(LogLevel.SAFETY, "Voice Lock profile enrolled: '$name' (quality=$qualityPct%).")
                 }
             }
         }

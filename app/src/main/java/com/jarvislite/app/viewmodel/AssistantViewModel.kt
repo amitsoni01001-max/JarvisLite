@@ -22,6 +22,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val engine = JarvisEngine.getInstance(application)
     val uiState: StateFlow<AssistantUiState> = engine.state
+    val voiceRmsFlow: StateFlow<Float> = engine.voiceRmsFlow
 
     fun setUiInForeground(inForeground: Boolean) = engine.setUiInForeground(inForeground)
 

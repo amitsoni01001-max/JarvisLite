@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,7 @@ import com.jarvislite.app.ui.theme.StarkSurface
 import com.jarvislite.app.ui.theme.StarkSurfaceElevated
 import com.jarvislite.app.ui.theme.StarkTextPrimary
 import com.jarvislite.app.ui.theme.StarkTextSecondary
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Apple-grouped 3-tab security & intelligence control screen:
@@ -103,6 +105,7 @@ import com.jarvislite.app.ui.theme.StarkTextSecondary
 fun VoiceSecurityScreen(
     uiState: AssistantUiState,
     onNavigateBack: () -> Unit,
+    voiceRmsFlow: StateFlow<Float>? = null,
     // App Lock
     onSetAppLockEnabled: (Boolean) -> Pair<Boolean, String>,
     onSetFingerprintUnlockEnabled: (Boolean) -> Unit,
@@ -464,6 +467,7 @@ fun VoiceSecurityScreen(
 
                         1 -> VoiceLockTabContent(
                             uiState = uiState,
+                            voiceRmsFlow = voiceRmsFlow,
                             speakerNameDraft = speakerNameDraft,
                             onSpeakerNameChange = { speakerNameDraft = it.take(30) },
                             speakerIsOwnerDraft = speakerIsOwnerDraft,
@@ -711,6 +715,7 @@ private fun AppLockTabContent(
 @Composable
 private fun VoiceLockTabContent(
     uiState: AssistantUiState,
+    voiceRmsFlow: StateFlow<Float>? = null,
     speakerNameDraft: String,
     onSpeakerNameChange: (String) -> Unit,
     speakerIsOwnerDraft: Boolean,
@@ -795,12 +800,7 @@ private fun VoiceLockTabContent(
                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
             )
             if (uiState.isListening) {
-                LinearProgressIndicator(
-                    progress = { uiState.voiceRmsLevel.coerceIn(0f, 1f) },
-                    color = StarkNeonCyan,
-                    trackColor = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
-                )
+                EnrollmentRmsBar(voiceRmsFlow = voiceRmsFlow)
             }
             Text(uiState.enrollmentStatusMessage, fontSize = 12.sp, color = StarkTextPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1202,3 +1202,18 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = StarkTextPrimary,
     cursorColor = StarkNeonCyan
 )
+
+@Composable
+private fun EnrollmentRmsBar(voiceRmsFlow: StateFlow<Float>?) {
+    val rms = if (voiceRmsFlow != null) voiceRmsFlow.collectAsState().value else 0f
+    LinearProgressIndicator(
+        progress = { rms.coerceIn(0f, 1f) },
+        color = StarkNeonCyan,
+        trackColor = Color.White.copy(alpha = 0.08f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(50))
+    )
+}
+

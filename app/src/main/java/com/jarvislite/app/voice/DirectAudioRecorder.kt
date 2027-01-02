@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -138,7 +139,7 @@ class DirectAudioRecorder(
 
                 val maxSec = if (enrollmentMode) ENROLLMENT_MAX_DURATION_SECONDS else MAX_DURATION_SECONDS
                 val maxSamples = sampleRate * maxSec
-                val captured = ShortArray(maxSamples)
+                var captured = ShortArray(min(maxSamples, sampleRate * 6)) // Grow dynamically (~192KB initial instead of 1.12MB)
                 var totalSamples = 0
                 val rawChunk = ShortArray(CHUNK_SAMPLES)
                 val filteredChunk = ShortArray(CHUNK_SAMPLES)
@@ -206,12 +207,18 @@ class DirectAudioRecorder(
                     }
                     if (readCount == 0) {
                         if (stopRequested.get()) break
+                        delay(15L)
                         continue
                     }
                     clearNativeAttemptOnce()
 
                     // Keep raw PCM in captured[] from sample 0 so first syllable is never clipped.
                     val copyLen = min(readCount, maxSamples - totalSamples)
+                    val needed = totalSamples + copyLen
+                    if (needed > captured.size) {
+                        val grown = min(maxSamples, max(needed, captured.size * 2))
+                        captured = captured.copyOf(grown)
+                    }
                     System.arraycopy(rawChunk, 0, captured, totalSamples, copyLen)
                     totalSamples += copyLen
 
@@ -222,17 +229,17 @@ class DirectAudioRecorder(
                         rawChunk
                     }
 
-                    val metrics = AudioDspProcessor.analyzeChunk(activeChunk, readCount)
-                    val rms = metrics.rmsNormalized
-                    if (metrics.peakAbs > maxPeakAbs) maxPeakAbs = metrics.peakAbs
+                    val rms = WavEncoder.computeRmsNormalized(activeChunk, readCount)
+                    val peakAbs = WavEncoder.computePeakAbs(activeChunk, readCount)
+                    if (peakAbs > maxPeakAbs) maxPeakAbs = peakAbs
                     if (rms > maxObservedRms) maxObservedRms = rms
 
                     val nowMs = System.currentTimeMillis()
                     val elapsedMs = nowMs - startTimeMs
 
-                    if (MicStabilityPolicy.shouldEmitRms(nowMs, lastRmsEmitMs)) {
+                    if (MicStabilityPolicy.shouldEmitRms(nowMs, lastRmsEmitMs, MicStabilityPolicy.SPEECH_RMS_EMIT_INTERVAL_MS)) {
                         lastRmsEmitMs = nowMs
-                        emitMain { onRmsChanged(rms) }
+                        runCatching { onRmsChanged(rms) }
                     }
 
                     // Seamless 1-time fallback between MIC and VOICE_RECOGNITION if zero frames arrive (no hardware FX).
@@ -304,7 +311,13 @@ class DirectAudioRecorder(
                         val sustainThreshold = MicStabilityPolicy.speechSustainThreshold(ambientRms, noiseCancellationLevel)
 
                         if (!speechDetected) {
-                            if (AudioDspProcessor.isSpeechLikeChunk(metrics, onsetThreshold, noiseCancellationLevel)) {
+                            val chunkLooksSpeech = if (MicStabilityPolicy.shouldRunSpeechFft(speechDetected, noiseCancellationLevel, rms, onsetThreshold)) {
+                                val metrics = AudioDspProcessor.analyzeChunk(activeChunk, readCount)
+                                AudioDspProcessor.isSpeechLikeChunk(metrics, onsetThreshold, noiseCancellationLevel)
+                            } else {
+                                noiseCancellationLevel == NoiseCancellationLevel.OFF && rms >= onsetThreshold
+                            }
+                            if (chunkLooksSpeech) {
                                 speechLikeChunksTotal++
                                 consecutiveLoudChunks++
                                 if (consecutiveLoudChunks >= requiredOnsetChunks) {
@@ -338,7 +351,7 @@ class DirectAudioRecorder(
                         val silenceDuration = nowMs - lastLoudMs
                         if (!enrollmentMode) {
                             val sec = (speechDuration / 1000L).toInt()
-                            if (sec >= 2 && sec != lastReportedSec) {
+                            if (sec >= 3 && sec % 3 == 0 && sec != lastReportedSec) {
                                 lastReportedSec = sec
                                 emitMain { onStatusUpdate("जी सर, सुन रही हूँ (${sec}s)... बोलिए") }
                             }
@@ -359,8 +372,8 @@ class DirectAudioRecorder(
 
                 if (sessionSeq.get() == mySession) {
                     isRecordingActive = false
+                    runCatching { onRmsChanged(0f) }
                     emitMain {
-                        onRmsChanged(0f)
                         onSpeechDetectedChanged(false)
                         onListeningChanged(false)
                     }
@@ -443,8 +456,8 @@ class DirectAudioRecorder(
                 emitMain { onAudioCaptured(wavBytes, cleanPcm, max(durationMs, trimmedDurationMs)) }
             } catch (e: Throwable) {
                 isRecordingActive = false
+                runCatching { onRmsChanged(0f) }
                 emitMain {
-                    onRmsChanged(0f)
                     onSpeechDetectedChanged(false)
                     onListeningChanged(false)
                     onError("Mic capture error: ${e.message ?: e.javaClass.simpleName}")
@@ -467,7 +480,7 @@ class DirectAudioRecorder(
     }
 
     /**
-     * Cancels recording immediately without submitting audio.
+     * Cancels recording immediately without blocking the caller/Main Thread on AudioRecord.stop().
      */
     fun cancel() {
         sessionSeq.incrementAndGet()
@@ -475,12 +488,14 @@ class DirectAudioRecorder(
         stopRequested.set(true)
         val old = activeRecorder
         activeRecorder = null
-        if (old != null) {
-            runCatching { old.stop() }
-        }
+        isRecordingActive = false
         recordingJob?.cancel()
         recordingJob = null
-        isRecordingActive = false
+        if (old != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { old.stop() }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")

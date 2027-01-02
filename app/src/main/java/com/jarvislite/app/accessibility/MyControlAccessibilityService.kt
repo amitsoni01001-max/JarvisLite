@@ -26,6 +26,7 @@ import com.jarvislite.app.model.ScreenElementInfo
 import com.jarvislite.app.model.ScreenSnapshot
 import com.jarvislite.app.model.TapVisualEvent
 import com.jarvislite.app.safety.SensitiveAppBlocklist
+import com.jarvislite.app.voice.MicStabilityPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,10 +68,10 @@ class MyControlAccessibilityService : AccessibilityService() {
             if (pkg == packageName) {
                 return
             }
-            _foregroundPackage.value = pkg
             val blockedPkg = SensitiveAppBlocklist.isBlockedPackage(pkg)
             if (blockedPkg) {
-                // Mandatory guardrail: immediately return without reading window content.
+                // Mandatory guardrail: immediately block without reading window content.
+                _foregroundPackage.value = pkg
                 _activePaymentSiteLabel.value = null
                 _isSensitiveAppActive.value = true
                 lastCapturedElements = emptyList()
@@ -80,6 +81,10 @@ class MyControlAccessibilityService : AccessibilityService() {
             val eventType = event.eventType
             val isWindowState = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             val isWindowContent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            if (MicStabilityPolicy.shouldIgnoreTransientAccessibilityPackage(pkg, isWindowState)) {
+                return
+            }
+            _foregroundPackage.value = pkg
             if (!isWindowState && !isWindowContent) return
 
             // Banking/UPI apps are already hard-blocked in O(1) above.
@@ -157,55 +162,6 @@ class MyControlAccessibilityService : AccessibilityService() {
             return
         }
 
-        val root = getTargetAppRootNode()
-        if (root == null) {
-            onResult(null)
-            return
-        }
-
-        val rootPkg: String
-        val elements: List<ScreenElementInfo>
-        val screenW: Int
-        val screenH: Int
-        try {
-            rootPkg = root.packageName?.toString().orEmpty()
-            if (rootPkg.isBlank() || rootPkg == packageName) {
-                onResult(null)
-                return
-            }
-            if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) {
-                _foregroundPackage.value = rootPkg
-                _activePaymentSiteLabel.value = null
-                _isSensitiveAppActive.value = true
-                lastCapturedElements = emptyList()
-                onResult(null)
-                return
-            }
-            val siteLabel = detectBlockedPaymentSiteOnRoot(root)
-            if (siteLabel != null) {
-                _activePaymentSiteLabel.value = siteLabel
-                _isSensitiveAppActive.value = true
-                lastCapturedElements = emptyList()
-                onResult(null)
-                return
-            }
-            _activePaymentSiteLabel.value = null
-            _isSensitiveAppActive.value = false
-            val size = getFullScreenSize()
-            screenW = size.first
-            screenH = size.second
-            elements = extractScreenElements(root, screenW, screenH)
-            lastCapturedElements = elements
-        } finally {
-            recycleSafely(root)
-        }
-
-        val capturedAt = System.currentTimeMillis()
-        if (!includeScreenshot || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            onResult(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
-            return
-        }
-
         val delivered = AtomicBoolean(false)
         fun finishOnce(snapshot: ScreenSnapshot?) {
             if (delivered.compareAndSet(false, true)) {
@@ -214,82 +170,144 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
 
         try {
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                screenshotExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        var hwBitmap: Bitmap? = null
-                        var softBitmap: Bitmap? = null
-                        var scaledBitmap: Bitmap? = null
-                        val hwBuffer = screenshot.hardwareBuffer
-                        val jpegBytes: ByteArray? = try {
-                            hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
-                            if (hwBitmap == null) {
-                                null
-                            } else {
-                                softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                val src = softBitmap
-                                if (src == null) {
-                                    null
-                                } else {
-                                    val maxWidth = 480
-                                    val target = if (src.width > maxWidth) {
-                                        val ratio = maxWidth.toFloat() / src.width.toFloat()
-                                        val newH = (src.height * ratio).toInt().coerceAtLeast(1)
-                                        val created = Bitmap.createScaledBitmap(src, maxWidth, newH, true)
-                                        scaledBitmap = created
-                                        created
-                                    } else {
-                                        src
-                                    }
-                                    ByteArrayOutputStream().use { bos ->
-                                        target.compress(Bitmap.CompressFormat.JPEG, 55, bos)
-                                        bos.toByteArray()
-                                    }
-                                }
-                            }
-                        } catch (_: Throwable) {
-                            null
-                        } finally {
-                            runCatching { hwBuffer.close() }
-                            scaledBitmap?.let {
-                                if (it !== softBitmap) {
-                                    runCatching { it.recycle() }
-                                }
-                            }
-                            runCatching { softBitmap?.recycle() }
-                            runCatching { hwBitmap?.recycle() }
-                        }
-                        finishOnce(
-                            ScreenSnapshot(
-                                packageName = rootPkg,
-                                screenWidth = screenW,
-                                screenHeight = screenH,
-                                elements = elements,
-                                screenshotJpeg = jpegBytes,
-                                capturedAtMs = capturedAt
-                            )
-                        )
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        // Gracefully continue with UI element map if screenshot is denied or unavailable.
-                        finishOnce(
-                            ScreenSnapshot(
-                                packageName = rootPkg,
-                                screenWidth = screenW,
-                                screenHeight = screenH,
-                                elements = elements,
-                                screenshotJpeg = null,
-                                capturedAtMs = capturedAt
-                            )
-                        )
-                    }
+            screenshotExecutor.execute {
+                val root = try {
+                    getTargetAppRootNode()
+                } catch (_: Throwable) {
+                    null
                 }
-            )
-        } catch (_: Exception) {
-            finishOnce(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
+                if (root == null) {
+                    finishOnce(null)
+                    return@execute
+                }
+
+                val rootPkg: String
+                val elements: List<ScreenElementInfo>
+                val screenW: Int
+                val screenH: Int
+                try {
+                    rootPkg = root.packageName?.toString().orEmpty()
+                    if (rootPkg.isBlank() || rootPkg == packageName) {
+                        finishOnce(null)
+                        return@execute
+                    }
+                    if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) {
+                        _foregroundPackage.value = rootPkg
+                        _activePaymentSiteLabel.value = null
+                        _isSensitiveAppActive.value = true
+                        lastCapturedElements = emptyList()
+                        finishOnce(null)
+                        return@execute
+                    }
+                    val siteLabel = detectBlockedPaymentSiteOnRoot(root)
+                    if (siteLabel != null) {
+                        _activePaymentSiteLabel.value = siteLabel
+                        _isSensitiveAppActive.value = true
+                        lastCapturedElements = emptyList()
+                        finishOnce(null)
+                        return@execute
+                    }
+                    _activePaymentSiteLabel.value = null
+                    _isSensitiveAppActive.value = false
+                    val size = getFullScreenSize()
+                    screenW = size.first
+                    screenH = size.second
+                    elements = extractScreenElements(root, screenW, screenH)
+                    lastCapturedElements = elements
+                } catch (_: Throwable) {
+                    finishOnce(null)
+                    return@execute
+                } finally {
+                    recycleSafely(root)
+                }
+
+                val capturedAt = System.currentTimeMillis()
+                if (!includeScreenshot || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    finishOnce(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
+                    return@execute
+                }
+
+                try {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        screenshotExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                var hwBitmap: Bitmap? = null
+                                var softBitmap: Bitmap? = null
+                                var scaledBitmap: Bitmap? = null
+                                val hwBuffer = screenshot.hardwareBuffer
+                                val jpegBytes: ByteArray? = try {
+                                    hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                                    if (hwBitmap == null) {
+                                        null
+                                    } else {
+                                        softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                        val src = softBitmap
+                                        if (src == null) {
+                                            null
+                                        } else {
+                                            val maxWidth = 480
+                                            val target = if (src.width > maxWidth) {
+                                                val ratio = maxWidth.toFloat() / src.width.toFloat()
+                                                val newH = (src.height * ratio).toInt().coerceAtLeast(1)
+                                                val created = Bitmap.createScaledBitmap(src, maxWidth, newH, true)
+                                                scaledBitmap = created
+                                                created
+                                            } else {
+                                                src
+                                            }
+                                            ByteArrayOutputStream().use { bos ->
+                                                target.compress(Bitmap.CompressFormat.JPEG, 55, bos)
+                                                bos.toByteArray()
+                                            }
+                                        }
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    runCatching { hwBuffer.close() }
+                                    scaledBitmap?.let {
+                                        if (it !== softBitmap) {
+                                            runCatching { it.recycle() }
+                                        }
+                                    }
+                                    runCatching { softBitmap?.recycle() }
+                                    runCatching { hwBitmap?.recycle() }
+                                }
+                                finishOnce(
+                                    ScreenSnapshot(
+                                        packageName = rootPkg,
+                                        screenWidth = screenW,
+                                        screenHeight = screenH,
+                                        elements = elements,
+                                        screenshotJpeg = jpegBytes,
+                                        capturedAtMs = capturedAt
+                                    )
+                                )
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                // Gracefully continue with UI element map if screenshot is denied or unavailable.
+                                finishOnce(
+                                    ScreenSnapshot(
+                                        packageName = rootPkg,
+                                        screenWidth = screenW,
+                                        screenHeight = screenH,
+                                        elements = elements,
+                                        screenshotJpeg = null,
+                                        capturedAtMs = capturedAt
+                                    )
+                                )
+                            }
+                        }
+                    )
+                } catch (_: Throwable) {
+                    finishOnce(ScreenSnapshot(rootPkg, screenW, screenH, elements, null, capturedAt))
+                }
+            }
+        } catch (_: Throwable) {
+            finishOnce(null)
         }
     }
 

@@ -43,6 +43,25 @@ class JarvisWakeWordManager(
     private var consecutiveHardErrors: Int = 0
     private var lastPartialWithWake: String = ""
 
+    @Volatile
+    private var cachedRecognitionAvailable: Boolean? = null
+
+    @Volatile
+    private var cachedPreferredComponent: ComponentName? = null
+
+    @Volatile
+    private var componentResolved: Boolean = false
+
+    init {
+        Thread({
+            runCatching {
+                cachedRecognitionAvailable = SpeechRecognizer.isRecognitionAvailable(appContext)
+                cachedPreferredComponent = resolvePreferredRecognitionServiceUncached()
+                componentResolved = true
+            }
+        }, "JarvisWakeProbe").apply { isDaemon = true }.start()
+    }
+
     fun isActive(): Boolean = desiredRunning
 
     fun startStandby(localeTag: String, forceImmediate: Boolean = false) {
@@ -58,12 +77,20 @@ class JarvisWakeWordManager(
     }
 
     fun pause() {
+        if (!desiredRunning && !isListeningNow && speechRecognizer == null &&
+            restartRunnable == null && sessionWatchdogRunnable == null && partialWakeRunnable == null
+        ) {
+            return
+        }
         runOnMain {
+            val wasRunning = desiredRunning || isListeningNow || speechRecognizer != null ||
+                restartRunnable != null || sessionWatchdogRunnable != null || partialWakeRunnable != null
+            if (!wasRunning) return@runOnMain
             desiredRunning = false
             isListeningNow = false
             sessionCounter.incrementAndGet()
             cancelScheduled()
-            destroyRecognizer()
+            scheduleDestroyRecognizer(speechRecognizer)
             onStandbyStateChanged(false)
         }
     }
@@ -76,7 +103,7 @@ class JarvisWakeWordManager(
         if (!desiredRunning) return
         val mySessionId = sessionCounter.incrementAndGet()
         cancelScheduled()
-        destroyRecognizer()
+        scheduleDestroyRecognizer(speechRecognizer)
         lastPartialWithWake = ""
 
         try {
@@ -313,7 +340,9 @@ class JarvisWakeWordManager(
         }
 
         currentUsingOnDevice = false
-        val available = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+        val available = cachedRecognitionAvailable ?: runCatching {
+            SpeechRecognizer.isRecognitionAvailable(appContext)
+        }.getOrDefault(false).also { cachedRecognitionAvailable = it }
         if (!available) {
             return null
         }
@@ -339,6 +368,14 @@ class JarvisWakeWordManager(
     }
 
     private fun selectPreferredRecognitionService(): ComponentName? {
+        if (componentResolved) return cachedPreferredComponent
+        return resolvePreferredRecognitionServiceUncached().also {
+            cachedPreferredComponent = it
+            componentResolved = true
+        }
+    }
+
+    private fun resolvePreferredRecognitionServiceUncached(): ComponentName? {
         val pm = appContext.packageManager
         val intent = Intent(RecognitionService.SERVICE_INTERFACE)
         val services = runCatching {
@@ -367,7 +404,7 @@ class JarvisWakeWordManager(
             if (sessionId != sessionCounter.get() || !desiredRunning) return@Runnable
             cancelPartialWake()
             isListeningNow = false
-            destroyRecognizer()
+            scheduleDestroyRecognizer(speechRecognizer)
             scheduleRestart(QUIET_RESTART_MS)
         }
         sessionWatchdogRunnable = r
@@ -423,8 +460,8 @@ class JarvisWakeWordManager(
     companion object {
         private const val MAX_HARD_ERRORS = 6
         private const val STANDALONE_WAKE_GRACE_MS = 700L
-        private const val QUIET_RESTART_MS = 250L
-        private const val BUSY_RESTART_MS = 600L
+        private const val QUIET_RESTART_MS = 450L
+        private const val BUSY_RESTART_MS = 1200L
         private const val ERROR_RESTART_MS = 1400L
         private const val SESSION_WATCHDOG_MS = 14_000L
     }

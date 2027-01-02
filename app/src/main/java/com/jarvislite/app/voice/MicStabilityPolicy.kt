@@ -14,6 +14,10 @@ object MicStabilityPolicy {
     const val STAGE_SPEECH_RECOGNIZER = "SpeechRecognizer:start"
 
     const val RMS_EMIT_INTERVAL_MS = 85L
+    const val SPEECH_RMS_EMIT_INTERVAL_MS = 120L
+    const val VOICE_TOGGLE_DEBOUNCE_MS = 220L
+    const val OVERLAY_IDLE_FRAME_MS = 100L
+    const val OVERLAY_ACTIVE_FRAME_MS = 50L
     const val SAFE_MAX_RECORDING_SECONDS = 35
 
     const val SOURCE_DEFAULT = 0 // MediaRecorder.AudioSource.DEFAULT
@@ -68,6 +72,55 @@ object MicStabilityPolicy {
         lastEmitMs: Long,
         minIntervalMs: Long = RMS_EMIT_INTERVAL_MS
     ): Boolean = lastEmitMs <= 0L || (nowMs - lastEmitMs) >= minIntervalMs
+
+    /**
+     * Runs the 512-pt FFT spectral speech check only while hunting for onset in NC mode on loud chunks.
+     */
+    fun shouldRunSpeechFft(
+        speechDetected: Boolean,
+        level: NoiseCancellationLevel,
+        rms: Float,
+        onsetThreshold: Float
+    ): Boolean = !speechDetected && level != NoiseCancellationLevel.OFF && rms >= onsetThreshold
+
+    /**
+     * Ignores rapid double-taps on Reactor/Orb mic triggers to prevent AudioFlinger start/stop thrash.
+     */
+    fun shouldDebounceVoiceToggle(
+        nowMs: Long,
+        lastToggleMs: Long,
+        minDebounceMs: Long = VOICE_TOGGLE_DEBOUNCE_MS
+    ): Boolean = lastToggleMs > 0L && (nowMs - lastToggleMs) in 0 until minDebounceMs
+
+    /**
+     * Filters high-frequency non-window-change accessibility churn from system UI, TTS, and keyboards.
+     * Caller must still check SensitiveAppBlocklist before calling this helper.
+     */
+    fun shouldIgnoreTransientAccessibilityPackage(
+        packageName: String?,
+        isWindowStateChanged: Boolean
+    ): Boolean {
+        if (isWindowStateChanged || packageName.isNullOrBlank()) return false
+        val pkg = packageName.lowercase()
+        return pkg == "com.android.systemui" ||
+            pkg == "com.google.android.tts" ||
+            pkg.contains("inputmethod") ||
+            pkg.contains("honeyboard")
+    }
+
+    /**
+     * Returns 0ms (paused) when Jarvis's own foreground UI is visible and the HUD panel is collapsed,
+     * eliminating SurfaceFlinger contention with the main Arc Reactor.
+     */
+    fun computeOverlayFrameIntervalMs(
+        isUiVisible: Boolean,
+        hudExpanded: Boolean,
+        isReadyPhase: Boolean
+    ): Long = when {
+        isUiVisible && !hudExpanded -> 0L
+        isReadyPhase -> OVERLAY_IDLE_FRAME_MS
+        else -> OVERLAY_ACTIVE_FRAME_MS
+    }
 
     /**
      * Capped exponential backoff so Auto-Listen recovers continuously without busy-looping

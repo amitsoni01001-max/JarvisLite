@@ -32,11 +32,14 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -49,6 +52,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -72,6 +77,7 @@ import com.jarvislite.app.ui.theme.StarkHudPanelBg
 import com.jarvislite.app.ui.theme.StarkMarkGold
 import com.jarvislite.app.ui.theme.StarkMarkGoldGlow
 import com.jarvislite.app.ui.theme.StarkNeonCyan
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -144,7 +150,8 @@ fun StarkGiantArcReactor(
     micGranted: Boolean,
     screenCastEnabled: Boolean,
     sensitiveAppActive: Boolean,
-    voiceRmsLevel: Float,
+    voiceRmsLevel: Float = 0f,
+    voiceRmsFlow: StateFlow<Float>? = null,
     isSpeaking: Boolean = false,
     isStopped: Boolean = false,
     visualPhase: JarvisVisualPhase? = null,
@@ -167,14 +174,14 @@ fun StarkGiantArcReactor(
             resolvedPhase = resolvedPhase,
             micGranted = micGranted,
             screenCastEnabled = screenCastEnabled,
-            voiceRmsLevel = 0f,
             taskProgress = taskProgress,
             isTaskActive = isTaskActive,
-            dialSpinDeg = 0f,
-            outerSpinDeg = 0f,
-            boltAnimRad = 0f,
-            pulseWave01 = 0.5f,
-            coreBreath = 1.0f,
+            dialSpinDegProvider = { 0f },
+            outerSpinDegProvider = { 0f },
+            boltAnimRadProvider = { 0f },
+            pulseWave01Provider = { 0.5f },
+            coreBreathProvider = { 1.0f },
+            rmsProvider = { 0f },
             onClick = onClick,
             modifier = modifier
         )
@@ -184,6 +191,7 @@ fun StarkGiantArcReactor(
             micGranted = micGranted,
             screenCastEnabled = screenCastEnabled,
             voiceRmsLevel = voiceRmsLevel,
+            voiceRmsFlow = voiceRmsFlow,
             taskProgress = taskProgress,
             isTaskActive = isTaskActive,
             onClick = onClick,
@@ -198,6 +206,7 @@ private fun AnimatedStarkArcReactor(
     micGranted: Boolean,
     screenCastEnabled: Boolean,
     voiceRmsLevel: Float,
+    voiceRmsFlow: StateFlow<Float>?,
     taskProgress: Float,
     isTaskActive: Boolean,
     onClick: () -> Unit,
@@ -233,8 +242,9 @@ private fun AnimatedStarkArcReactor(
         JarvisVisualPhase.SHIELD_ALERT -> 4_200
     }
 
+    // Keep State<Float> objects un-delegated so Compose never recomposes on animation or RMS ticks.
     val infinite = rememberInfiniteTransition(label = "jarvis_arc_plasma_hud")
-    val dialSpinDeg by infinite.animateFloat(
+    val dialSpinDeg = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -243,7 +253,7 @@ private fun AnimatedStarkArcReactor(
         ),
         label = "arc_dial_spin"
     )
-    val outerSpinDeg by infinite.animateFloat(
+    val outerSpinDeg = infinite.animateFloat(
         initialValue = 0f,
         targetValue = -360f,
         animationSpec = infiniteRepeatable(
@@ -252,7 +262,7 @@ private fun AnimatedStarkArcReactor(
         ),
         label = "arc_outer_spin"
     )
-    val boltAnimRad by infinite.animateFloat(
+    val boltAnimRad = infinite.animateFloat(
         initialValue = 0f,
         targetValue = (PI * 2.0).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -261,7 +271,7 @@ private fun AnimatedStarkArcReactor(
         ),
         label = "arc_bolt_phase"
     )
-    val pulseWave01 by infinite.animateFloat(
+    val pulseWave01 = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -273,7 +283,7 @@ private fun AnimatedStarkArcReactor(
         ),
         label = "arc_pulse_wave"
     )
-    val coreBreath by infinite.animateFloat(
+    val coreBreath = infinite.animateFloat(
         initialValue = 0.94f,
         targetValue = when (resolvedPhase) {
             JarvisVisualPhase.SPEAKING -> 1.14f
@@ -290,29 +300,32 @@ private fun AnimatedStarkArcReactor(
         ),
         label = "arc_core_breath"
     )
-    val rmsAnim by animateFloatAsState(
-        targetValue = when {
-            resolvedPhase == JarvisVisualPhase.LISTENING -> voiceRmsLevel.coerceIn(0f, 1f)
-            resolvedPhase == JarvisVisualPhase.SPEAKING -> 0.45f
-            resolvedPhase == JarvisVisualPhase.AI_THINKING -> 0.25f
-            else -> 0f
-        },
-        animationSpec = tween(durationMillis = 85),
-        label = "arc_rms"
-    )
+    val liveRmsState = if (voiceRmsFlow != null) {
+        voiceRmsFlow.collectAsState()
+    } else {
+        rememberUpdatedState(voiceRmsLevel)
+    }
+    val phaseRef = rememberUpdatedState(resolvedPhase)
 
     StarkArcReactorCore(
         resolvedPhase = resolvedPhase,
         micGranted = micGranted,
         screenCastEnabled = screenCastEnabled,
-        voiceRmsLevel = rmsAnim,
         taskProgress = taskProgress,
         isTaskActive = isTaskActive,
-        dialSpinDeg = dialSpinDeg,
-        outerSpinDeg = outerSpinDeg,
-        boltAnimRad = boltAnimRad,
-        pulseWave01 = pulseWave01,
-        coreBreath = coreBreath,
+        dialSpinDegProvider = { dialSpinDeg.value },
+        outerSpinDegProvider = { outerSpinDeg.value },
+        boltAnimRadProvider = { boltAnimRad.value },
+        pulseWave01Provider = { pulseWave01.value },
+        coreBreathProvider = { coreBreath.value },
+        rmsProvider = {
+            when (phaseRef.value) {
+                JarvisVisualPhase.LISTENING -> liveRmsState.value.coerceIn(0f, 1f)
+                JarvisVisualPhase.SPEAKING -> 0.45f
+                JarvisVisualPhase.AI_THINKING -> 0.25f
+                else -> 0f
+            }
+        },
         onClick = onClick,
         modifier = modifier
     )
@@ -323,14 +336,14 @@ private fun StarkArcReactorCore(
     resolvedPhase: JarvisVisualPhase,
     micGranted: Boolean,
     screenCastEnabled: Boolean,
-    voiceRmsLevel: Float,
     taskProgress: Float,
     isTaskActive: Boolean,
-    dialSpinDeg: Float,
-    outerSpinDeg: Float,
-    boltAnimRad: Float,
-    pulseWave01: Float,
-    coreBreath: Float,
+    dialSpinDegProvider: () -> Float,
+    outerSpinDegProvider: () -> Float,
+    boltAnimRadProvider: () -> Float,
+    pulseWave01Provider: () -> Float,
+    coreBreathProvider: () -> Float,
+    rmsProvider: () -> Float,
     onClick: () -> Unit,
     modifier: Modifier
 ) {
@@ -348,7 +361,6 @@ private fun StarkArcReactorCore(
     )
     val whiteHot = remember(accentColor) { lerp(accentColor, Color.White, 0.70f) }
     val deepGlow = remember(coreColor) { lerp(coreColor, Color(0xFF00060D), 0.78f) }
-    val rmsAnim = voiceRmsLevel.coerceIn(0f, 1f)
     val goldScale = if (resolvedPhase == JarvisVisualPhase.SHIELD_ALERT) 0.42f else 1.0f
     val geminiViolet = remember { Color(0xFFA78BFA) }
     val useGeminiSweep = resolvedPhase == JarvisVisualPhase.AI_THINKING ||
@@ -374,7 +386,6 @@ private fun StarkArcReactorCore(
             )
         }
     }
-
     val taskProgressAnim by animateFloatAsState(
         targetValue = taskProgress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 360),
@@ -383,7 +394,24 @@ private fun StarkArcReactorCore(
 
     val mainBoltPath = remember { Path() }
     val auxPath = remember { Path() }
-    val gyroPath = remember { Path() }
+    val gyroBackPath = remember { Path() }
+    val gyroFrontPath = remember { Path() }
+
+    val outerTickCos = remember { FloatArray(48) { cos(Math.toRadians(it * 7.5)).toFloat() } }
+    val outerTickSin = remember { FloatArray(48) { sin(Math.toRadians(it * 7.5)).toFloat() } }
+    val innerTickCos = remember { FloatArray(24) { cos(Math.toRadians(it * 15.0)).toFloat() } }
+    val innerTickSin = remember { FloatArray(24) { sin(Math.toRadians(it * 15.0)).toFloat() } }
+    val strutCos = remember { FloatArray(16) { cos(Math.toRadians(it * 22.5)).toFloat() } }
+    val strutSin = remember { FloatArray(16) { sin(Math.toRadians(it * 22.5)).toFloat() } }
+    val boltCos = remember { FloatArray(8) { cos(Math.toRadians(it * 45.0)).toFloat() } }
+    val boltSin = remember { FloatArray(8) { sin(Math.toRadians(it * 45.0)).toFloat() } }
+    val eqCos = remember { FloatArray(24) { cos(Math.toRadians(it * 15.0)).toFloat() } }
+    val eqSin = remember { FloatArray(24) { sin(Math.toRadians(it * 15.0)).toFloat() } }
+    val collarCos = remember { FloatArray(8) { cos(Math.toRadians(22.5 + it * 45.0)).toFloat() } }
+    val collarSin = remember { FloatArray(8) { sin(Math.toRadians(22.5 + it * 45.0)).toFloat() } }
+    val pcbDotCos = remember { FloatArray(8) { cos(Math.toRadians(it * 45.0 + 8.0)).toFloat() } }
+    val pcbDotSin = remember { FloatArray(8) { sin(Math.toRadians(it * 45.0 + 8.0)).toFloat() } }
+    val diagCenters = remember { floatArrayOf(45f, 135f, 225f, 315f) }
     val microSparks = remember {
         Array(24) { idx ->
             val angleDeg = idx * 15.0 + if (idx % 2 == 0) 4.0 else -5.0
@@ -404,834 +432,587 @@ private fun StarkArcReactorCore(
                 onClick()
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val center = Offset(cx, cy)
-            val minDim = size.minDimension
-            if (minDim <= 1f) return@Canvas
-
-            val radius = minDim * 0.455f
-            val energyPulse = computeSafeArcEnergyPulse(pulseWave01, 0f)
-
-            // 1. Ambient radial halo + 3D volumetric glass sphere shading
-            val ambientRadius = (minDim * 0.50f).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        coreColor.copy(alpha = (if (resolvedPhase == JarvisVisualPhase.READY) 0.28f else 0.36f).coerceIn(0f, 1f)),
-                        deepGlow.copy(alpha = 0.20f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = ambientRadius
-                ),
-                radius = ambientRadius,
-                center = center
-            )
-
-            // Dark volumetric glass lens body for crisp 3D depth
-            val glassR = (radius * 0.845f).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        deepGlow.copy(alpha = 0.40f),
-                        Color(0xFF040A14).copy(alpha = 0.72f),
-                        Color(0xFF010308).copy(alpha = 0.90f),
-                        Color.Transparent
-                    ),
-                    center = Offset(cx - radius * 0.14f, cy - radius * 0.16f),
-                    radius = glassR
-                ),
-                radius = glassR,
-                center = center
-            )
-
-            // Back half of 3D tilted golden-plasma gyroscope halo (-18 deg)
-            val gyroMajor = radius * 0.95f
-            val gyroMinor = radius * 0.24f
-            rotate(degrees = -18f, pivot = center) {
-                gyroPath.reset()
-                val segs = 36
-                for (s in 0..segs) {
-                    val t = PI.toFloat() + (s.toFloat() / segs) * PI.toFloat()
-                    val gx = cx + cos(t) * gyroMajor
-                    val gy = cy + sin(t) * gyroMinor
-                    if (s == 0) gyroPath.moveTo(gx, gy) else gyroPath.lineTo(gx, gy)
-                }
-                drawPath(
-                    path = gyroPath,
-                    color = StarkMarkGold.copy(alpha = (0.28f * goldScale).coerceIn(0f, 1f)),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            // 2. Outer graduation ruler & 4 stepped diagonal caliper brackets
-            rotate(degrees = outerSpinDeg * 0.25f, pivot = center) {
-                val rBase = radius * 0.845f
-                val rTickInner = radius * 0.87f
-                drawCircle(
-                    color = coreColor.copy(alpha = 0.50f),
-                    radius = rBase,
-                    center = center,
-                    style = Stroke(width = 1.0.dp.toPx())
-                )
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.36f),
-                    radius = rTickInner,
-                    center = center,
-                    style = Stroke(width = 0.75.dp.toPx())
-                )
-
-                // 72 crisp graduation ticks every 5.0 degrees (major every 15 degrees in Stark Gold)
-                for (i in 0 until 72) {
-                    val deg = i * 5.0
-                    val isMajor = i % 3 == 0
-                    val rad = Math.toRadians(deg)
-                    val ca = cos(rad).toFloat()
-                    val sa = sin(rad).toFloat()
-                    val tickOuter = if (isMajor) radius * 0.928f else radius * 0.908f
-                    drawLine(
-                        color = if (isMajor) {
-                            StarkMarkGold.copy(alpha = (0.85f * goldScale).coerceIn(0f, 1f))
-                        } else {
-                            coreColor.copy(alpha = 0.42f)
-                        },
-                        start = Offset(cx + ca * rTickInner, cy + sa * rTickInner),
-                        end = Offset(cx + ca * tickOuter, cy + sa * tickOuter),
-                        strokeWidth = (if (isMajor) 1.3f else 0.75f).dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                // 4 stepped outer caliper brackets centered at 45, 135, 225, 315 degrees (Stark Gold + Plasma two-tone)
-                val rOuterArc = radius * 0.962f
-                val rInnerArc = radius * 0.925f
-                val outerArcTL = Offset(cx - rOuterArc, cy - rOuterArc)
-                val outerArcSz = Size(rOuterArc * 2f, rOuterArc * 2f)
-                val innerArcTL = Offset(cx - rInnerArc, cy - rInnerArc)
-                val innerArcSz = Size(rInnerArc * 2f, rInnerArc * 2f)
-                val diagCenters = floatArrayOf(45f, 135f, 225f, 315f)
-                for (diag in diagCenters) {
-                    val startAngle = diag - 25f
-                    val sweepAngle = 50f
-                    // Subtle phase aura underneath + metallic Stark Gold outer caliper rim
-                    drawArc(
-                        color = coreColor.copy(alpha = 0.24f),
-                        startAngle = startAngle,
-                        sweepAngle = sweepAngle,
-                        useCenter = false,
-                        topLeft = outerArcTL,
-                        size = outerArcSz,
-                        style = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Square)
-                    )
-                    drawArc(
-                        color = StarkMarkGold.copy(alpha = (0.34f * goldScale).coerceIn(0f, 1f)),
-                        startAngle = startAngle,
-                        sweepAngle = sweepAngle,
-                        useCenter = false,
-                        topLeft = outerArcTL,
-                        size = outerArcSz,
-                        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Square)
-                    )
-                    drawArc(
-                        color = StarkMarkGoldGlow.copy(alpha = (0.90f * goldScale).coerceIn(0f, 1f)),
-                        startAngle = startAngle,
-                        sweepAngle = sweepAngle,
-                        useCenter = false,
-                        topLeft = outerArcTL,
-                        size = outerArcSz,
-                        style = Stroke(width = 1.45.dp.toPx(), cap = StrokeCap.Square)
-                    )
-                    // Inner stepped accent arc in active phase color for crisp gold + plasma contrast
-                    drawArc(
-                        color = accentColor.copy(alpha = 0.68f),
-                        startAngle = diag - 19f,
-                        sweepAngle = 38f,
-                        useCenter = false,
-                        topLeft = innerArcTL,
-                        size = innerArcSz,
-                        style = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Square)
-                    )
-                    // Radial elbow walls dropping straight inward to the base ring (0.845*R) in metallic Stark Gold
-                    val endAngles = floatArrayOf(diag - 25f, diag + 25f)
-                    for (edgeDeg in endAngles) {
-                        val edgeRad = Math.toRadians(edgeDeg.toDouble())
-                        val ca = cos(edgeRad).toFloat()
-                        val sa = sin(edgeRad).toFloat()
-                        drawLine(
-                            color = StarkMarkGold.copy(alpha = (0.34f * goldScale).coerceIn(0f, 1f)),
-                            start = Offset(cx + ca * rOuterArc, cy + sa * rOuterArc),
-                            end = Offset(cx + ca * rBase, cy + sa * rBase),
-                            strokeWidth = 3.0.dp.toPx(),
-                            cap = StrokeCap.Square
-                        )
-                        drawLine(
-                            color = StarkMarkGoldGlow.copy(alpha = (0.90f * goldScale).coerceIn(0f, 1f)),
-                            start = Offset(cx + ca * rOuterArc, cy + sa * rOuterArc),
-                            end = Offset(cx + ca * rBase, cy + sa * rBase),
-                            strokeWidth = 1.45.dp.toPx(),
-                            cap = StrokeCap.Square
-                        )
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val minDim = size.minDimension
+                    if (minDim <= 1f) {
+                        return@drawWithCache onDrawBehind {}
                     }
-                }
-            }
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val center = Offset(cx, cy)
+                    val radius = minDim * 0.455f
+                    val ambientRadius = (minDim * 0.50f).coerceAtLeast(1f)
+                    val glassR = (radius * 0.845f).coerceAtLeast(1f)
+                    val rPlasma = radius * 0.29f
+                    val poolRadius = (radius * 0.315f).coerceAtLeast(1f)
+                    val rBandMid = radius * 0.76f
+                    val rBase = radius * 0.845f
+                    val rTickInner = radius * 0.87f
+                    val rOuterArc = radius * 0.962f
+                    val rInnerArc = radius * 0.925f
+                    val outerArcTL = Offset(cx - rOuterArc, cy - rOuterArc)
+                    val outerArcSz = Size(rOuterArc * 2f, rOuterArc * 2f)
+                    val innerArcTL = Offset(cx - rInnerArc, cy - rInnerArc)
+                    val innerArcSz = Size(rInnerArc * 2f, rInnerArc * 2f)
+                    val rPcbOuter = radius * 0.665f
+                    val rPcbInner = radius * 0.465f
+                    val pcbOuterTL = Offset(cx - rPcbOuter, cy - rPcbOuter)
+                    val pcbOuterSz = Size(rPcbOuter * 2f, rPcbOuter * 2f)
+                    val pcbInnerTL = Offset(cx - rPcbInner, cy - rPcbInner)
+                    val pcbInnerSz = Size(rPcbInner * 2f, rPcbInner * 2f)
+                    val rNodeRing = radius * 0.81f
+                    val rCoilMid = radius * 0.392f
+                    val coilTL = Offset(cx - rCoilMid, cy - rCoilMid)
+                    val coilSz = Size(rCoilMid * 2f, rCoilMid * 2f)
+                    val rSpec = radius * 0.79f
+                    val specTL = Offset(cx - rSpec, cy - rSpec)
+                    val specSz = Size(rSpec * 2f, rSpec * 2f)
+                    val specInTL = Offset(cx - rSpec * 0.96f, cy - rSpec * 0.96f)
+                    val specInSz = Size(rSpec * 1.92f, rSpec * 1.92f)
+                    val rProg = minDim * 0.488f
+                    val progTL = Offset(cx - rProg, cy - rProg)
+                    val progSz = Size(rProg * 2f, rProg * 2f)
+                    val rMidSweep = radius * 0.555f
+                    val rOutSweep = radius * 0.81f
+                    val midTL = Offset(cx - rMidSweep, cy - rMidSweep)
+                    val midSz = Size(rMidSweep * 2f, rMidSweep * 2f)
+                    val outTL = Offset(cx - rOutSweep, cy - rOutSweep)
+                    val outSz = Size(rOutSweep * 2f, rOutSweep * 2f)
+                    val gyroMajor = radius * 0.95f
+                    val gyroMinor = radius * 0.24f
+                    val baseCoreR = radius * 0.115f
+                    val baseCoreGlowR = (baseCoreR * 2.85f).coerceAtLeast(1f)
+                    val tipGlowR = 7.dp.toPx().coerceAtLeast(1f)
 
-            // 3. Concentric multi-ring HUD tech dial + gold bezel + circuit traces + 16 struts + 16 nodes
-            val rBandMid = radius * 0.76f
-            drawCircle(
-                color = coreColor.copy(alpha = 0.08f),
-                radius = rBandMid,
-                center = center,
-                style = Stroke(width = (0.10f * radius).coerceAtLeast(1f))
-            )
+                    // Pre-compute static 3D gyroscope halo paths (24 segments each).
+                    gyroBackPath.reset()
+                    gyroFrontPath.reset()
+                    val gyroSegs = 24
+                    for (s in 0..gyroSegs) {
+                        val frac = s.toFloat() / gyroSegs
+                        val tb = PI.toFloat() + frac * PI.toFloat()
+                        val bx = cx + cos(tb) * gyroMajor
+                        val by = cy + sin(tb) * gyroMinor
+                        if (s == 0) gyroBackPath.moveTo(bx, by) else gyroBackPath.lineTo(bx, by)
+                        val tf = frac * PI.toFloat()
+                        val fx = cx + cos(tf) * gyroMajor
+                        val fy = cy + sin(tf) * gyroMinor
+                        if (s == 0) gyroFrontPath.moveTo(fx, fy) else gyroFrontPath.lineTo(fx, fy)
+                    }
 
-            // Crisp concentric HUD dial rings with brushed Stark Gold precision bezel at 0.76*R
-            drawCircle(coreColor.copy(alpha = 0.76f), radius * 0.81f, center, style = Stroke(width = 1.25.dp.toPx()))
-            drawCircle(StarkMarkGold.copy(alpha = (0.58f * goldScale).coerceIn(0f, 1f)), radius * 0.76f, center, style = Stroke(width = 1.0.dp.toPx()))
-            drawCircle(coreColor.copy(alpha = 0.62f), radius * 0.71f, center, style = Stroke(width = 1.1.dp.toPx()))
-            drawCircle(coreColor.copy(alpha = 0.38f), radius * 0.62f, center, style = Stroke(width = 0.8.dp.toPx()))
-            // Prominent glowing double ring at 0.555*R
-            drawCircle(coreColor.copy(alpha = 0.28f), radius * 0.555f, center, style = Stroke(width = 4.8.dp.toPx()))
-            drawCircle(accentColor.copy(alpha = 0.90f), radius * 0.555f, center, style = Stroke(width = 1.7.dp.toPx()))
-            drawCircle(coreColor.copy(alpha = 0.52f), radius * 0.52f, center, style = Stroke(width = 0.9.dp.toPx()))
-            drawCircle(coreColor.copy(alpha = 0.44f), radius * 0.42f, center, style = Stroke(width = 0.95.dp.toPx()))
-            drawCircle(accentColor.copy(alpha = 0.36f), radius * 0.365f, center, style = Stroke(width = 0.8.dp.toPx()))
-
-            // Rotating inner circuit/PCB arc traces (alternating gold-plated) + 32 inner ticks + 16 connectors
-            rotate(degrees = dialSpinDeg * 0.45f, pivot = center) {
-                val rPcbOuter = radius * 0.665f
-                val rPcbInner = radius * 0.465f
-                val pcbOuterTL = Offset(cx - rPcbOuter, cy - rPcbOuter)
-                val pcbOuterSz = Size(rPcbOuter * 2f, rPcbOuter * 2f)
-                val pcbInnerTL = Offset(cx - rPcbInner, cy - rPcbInner)
-                val pcbInnerSz = Size(rPcbInner * 2f, rPcbInner * 2f)
-
-                for (i in 0 until 8) {
-                    val base = i * 45f
-                    val isGoldTrace = i % 2 == 1
-                    drawArc(
-                        color = if (isGoldTrace) {
-                            StarkMarkGold.copy(alpha = (0.76f * goldScale).coerceIn(0f, 1f))
-                        } else {
-                            coreColor.copy(alpha = 0.52f)
-                        },
-                        startAngle = base + 8f,
-                        sweepAngle = 22f,
-                        useCenter = false,
-                        topLeft = pcbOuterTL,
-                        size = pcbOuterSz,
-                        style = Stroke(width = (if (isGoldTrace) 1.3f else 1.15f).dp.toPx(), cap = StrokeCap.Square)
-                    )
-                    // Gold-plated via node dot at start of each circuit arc
-                    val dotRad = Math.toRadians((base + 8f).toDouble())
-                    drawCircle(
-                        color = StarkMarkGoldGlow.copy(alpha = (0.85f * goldScale).coerceIn(0f, 1f)),
-                        radius = 1.45.dp.toPx(),
-                        center = Offset(
-                            cx + cos(dotRad).toFloat() * rPcbOuter,
-                            cy + sin(dotRad).toFloat() * rPcbOuter
-                        )
-                    )
-                }
-                for (i in 0 until 12) {
-                    val base = i * 30f
-                    if (i % 3 == 1) continue
-                    val isGoldArc = i % 2 == 1
-                    drawArc(
-                        color = if (isGoldArc) {
-                            StarkMarkGold.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f))
-                        } else {
-                            accentColor.copy(alpha = 0.48f)
-                        },
-                        startAngle = base + 5f,
-                        sweepAngle = 14f,
-                        useCenter = false,
-                        topLeft = pcbInnerTL,
-                        size = pcbInnerSz,
-                        style = Stroke(width = (if (isGoldArc) 1.15f else 1.0f).dp.toPx(), cap = StrokeCap.Square)
-                    )
-                }
-                // 32 inner ticks at 0.485*R..0.52*R (every 4th tick in metallic Stark Gold)
-                for (i in 0 until 32) {
-                    val rad = Math.toRadians(i * 11.25)
-                    val ca = cos(rad).toFloat()
-                    val sa = sin(rad).toFloat()
-                    val isGoldTick = i % 4 == 0
-                    drawLine(
-                        color = when {
-                            isGoldTick -> StarkMarkGold.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f))
-                            i % 2 == 0 -> coreColor.copy(alpha = 0.62f)
-                            else -> coreColor.copy(alpha = 0.34f)
-                        },
-                        start = Offset(cx + ca * (radius * 0.485f), cy + sa * (radius * 0.485f)),
-                        end = Offset(cx + ca * (radius * 0.52f), cy + sa * (radius * 0.52f)),
-                        strokeWidth = (if (isGoldTick) 1.25f else 0.75f).dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-                // 16 inner radial connectors at 0.328*R..0.42*R
-                for (i in 0 until 16) {
-                    val rad = Math.toRadians(i * 22.5)
-                    val ca = cos(rad).toFloat()
-                    val sa = sin(rad).toFloat()
-                    drawLine(
-                        color = coreColor.copy(alpha = if (i % 2 == 0) 0.48f else 0.26f),
-                        start = Offset(cx + ca * (radius * 0.328f), cy + sa * (radius * 0.328f)),
-                        end = Offset(cx + ca * (radius * 0.42f), cy + sa * (radius * 0.42f)),
-                        strokeWidth = 0.85.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-
-            // Fixed 16 structural struts (0.555*R -> 0.845*R) + 8 plasma & 8 golden pin nodes on 0.81*R
-            val rNodeRing = radius * 0.81f
-            for (i in 0 until 16) {
-                val deg = i * 22.5
-                val isMainAxis = i % 2 == 0
-                val rad = Math.toRadians(deg)
-                val ca = cos(rad).toFloat()
-                val sa = sin(rad).toFloat()
-                drawLine(
-                    color = if (isMainAxis) accentColor.copy(alpha = 0.48f) else StarkMarkGold.copy(alpha = (0.34f * goldScale).coerceIn(0f, 1f)),
-                    start = Offset(cx + ca * (radius * 0.555f), cy + sa * (radius * 0.555f)),
-                    end = Offset(cx + ca * (radius * 0.845f), cy + sa * (radius * 0.845f)),
-                    strokeWidth = (if (isMainAxis) 1.0f else 0.75f).dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                val nodeCenter = Offset(cx + ca * rNodeRing, cy + sa * rNodeRing)
-                val nodePulse = computeSafeArcEnergyPulse(pulseWave01, i * 0.42f)
-                if (isMainAxis) {
-                    val nodeGlowR = (7.2f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
-                    drawCircle(
-                        color = coreColor.copy(alpha = (0.20f * nodePulse).coerceIn(0f, 1f)),
-                        radius = nodeGlowR,
-                        center = nodeCenter
-                    )
-                    drawCircle(
-                        color = accentColor.copy(alpha = (0.52f * nodePulse).coerceIn(0f, 1f)),
-                        radius = nodeGlowR * 0.56f,
-                        center = nodeCenter
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.96f),
-                        radius = 1.7.dp.toPx(),
-                        center = nodeCenter
-                    )
-                } else {
-                    // Warm golden energy pin nodes at intermediate 22.5-degree angles
-                    val goldGlowR = (5.4f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
-                    drawCircle(
-                        color = StarkGoldMid.copy(alpha = (0.24f * nodePulse * goldScale).coerceIn(0f, 1f)),
-                        radius = goldGlowR,
-                        center = nodeCenter
-                    )
-                    drawCircle(
-                        color = StarkMarkGold.copy(alpha = (0.58f * nodePulse * goldScale).coerceIn(0f, 1f)),
-                        radius = goldGlowR * 0.56f,
-                        center = nodeCenter
-                    )
-                    drawCircle(
-                        color = StarkMarkGoldGlow.copy(alpha = (0.94f * goldScale).coerceIn(0f, 1f)),
-                        radius = 1.35.dp.toPx(),
-                        center = nodeCenter
-                    )
-                }
-            }
-
-            // 4. Bright glowing inner plasma containment ring (0.29*R) + brushed Stark Gold collar (0.328*R)
-            val rPlasma = radius * 0.29f
-            val poolRadius = (radius * 0.315f).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.24f),
-                        coreColor.copy(alpha = 0.16f),
-                        deepGlow.copy(alpha = 0.22f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = poolRadius
-                ),
-                radius = poolRadius,
-                center = center
-            )
-            drawCircle(
-                color = StarkMarkGold.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f)),
-                radius = radius * 0.328f,
-                center = center,
-                style = Stroke(width = 1.15.dp.toPx())
-            )
-            // 8 delicate golden micro-coupling dashes at 22.5-degree mid-angles around the plasma collar
-            for (cIdx in 0 until 8) {
-                val cRad = Math.toRadians(22.5 + cIdx * 45.0)
-                val ca = cos(cRad).toFloat()
-                val sa = sin(cRad).toFloat()
-                drawLine(
-                    color = StarkMarkGoldGlow.copy(alpha = (0.75f * goldScale).coerceIn(0f, 1f)),
-                    start = Offset(cx + ca * (radius * 0.315f), cy + sa * (radius * 0.315f)),
-                    end = Offset(cx + ca * (radius * 0.355f), cy + sa * (radius * 0.355f)),
-                    strokeWidth = 1.2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-            // 3 stacked plasma containment strokes
-            drawCircle(
-                color = coreColor.copy(alpha = (0.34f * energyPulse).coerceIn(0f, 1f)),
-                radius = rPlasma,
-                center = center,
-                style = Stroke(width = 8.0.dp.toPx())
-            )
-            drawCircle(
-                color = accentColor.copy(alpha = 0.88f),
-                radius = rPlasma,
-                center = center,
-                style = Stroke(width = 3.2.dp.toPx())
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.95f),
-                radius = rPlasma,
-                center = center,
-                style = Stroke(width = 1.3.dp.toPx())
-            )
-            // 4 subtle jagged plasma wisps curving along 0.255*R..0.282*R inside the containment wall
-            for (wIdx in 0 until 4) {
-                val baseAngle = boltAnimRad * 0.5f + wIdx * (PI.toFloat() * 0.5f)
-                auxPath.reset()
-                val wSteps = 10
-                for (s in 0..wSteps) {
-                    val f = s.toFloat() / wSteps
-                    val ang = baseAngle + f * 0.95f
-                    val jitter = computeLightningLateralOffset(
-                        segmentFrac = f,
-                        boltIndex = wIdx + 20,
-                        segIndex = s,
-                        animRad = boltAnimRad,
-                        amplitude = radius * 0.018f
-                    )
-                    val wr = radius * 0.268f + jitter
-                    val px = cx + cos(ang) * wr
-                    val py = cy + sin(ang) * wr
-                    if (s == 0) auxPath.moveTo(px, py) else auxPath.lineTo(px, py)
-                }
-                drawPath(
-                    path = auxPath,
-                    color = accentColor.copy(alpha = 0.52f),
-                    style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-            }
-
-            // 5a. Rotating liquid-plasma sweep shimmer on 0.81*R and 0.555*R (cached colors)
-            rotate(degrees = dialSpinDeg * 1.15f, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(colors = cachedSweepColors, center = center),
-                    radius = radius * 0.81f,
-                    center = center,
-                    style = Stroke(width = 2.4.dp.toPx())
-                )
-            }
-            rotate(degrees = -dialSpinDeg * 1.45f, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(colors = cachedSweepColors, center = center),
-                    radius = radius * 0.555f,
-                    center = center,
-                    style = Stroke(width = 2.8.dp.toPx())
-                )
-            }
-
-            // 5b. 8 Segmented brushed Stark Gold turbine coil plates around 0.365*R..0.42*R
-            val rCoilMid = radius * 0.392f
-            val coilTL = Offset(cx - rCoilMid, cy - rCoilMid)
-            val coilSz = Size(rCoilMid * 2f, rCoilMid * 2f)
-            val coilStroke = (radius * 0.052f).coerceAtLeast(2f)
-            for (c in 0 until 8) {
-                val startDeg = c * 45f + 7f
-                drawArc(
-                    color = StarkGoldMid.copy(alpha = (0.28f * goldScale).coerceIn(0f, 1f)),
-                    startAngle = startDeg,
-                    sweepAngle = 31f,
-                    useCenter = false,
-                    topLeft = coilTL,
-                    size = coilSz,
-                    style = Stroke(width = coilStroke, cap = StrokeCap.Butt)
-                )
-                drawArc(
-                    color = StarkMarkGoldGlow.copy(alpha = (0.62f * goldScale).coerceIn(0f, 1f)),
-                    startAngle = startDeg + 3f,
-                    sweepAngle = 25f,
-                    useCenter = false,
-                    topLeft = Offset(cx - radius * 0.415f, cy - radius * 0.415f),
-                    size = Size(radius * 0.83f, radius * 0.83f),
-                    style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            // 5c. 24 Deterministic twinkling ambient micro-sparks (alternating gold & plasma)
-            for (idx in microSparks.indices) {
-                val (ang, distFrac, isGold) = microSparks[idx]
-                val spPulse = computeSafeArcEnergyPulse(pulseWave01, idx * 0.58f)
-                val rotAng = ang + if (isGold) outerSpinDeg * 0.008f else dialSpinDeg * 0.011f
-                val sr = radius * distFrac
-                val spCenter = Offset(cx + cos(rotAng) * sr, cy + sin(rotAng) * sr)
-                val sparkColor = if (isGold) {
-                    StarkMarkGoldGlow.copy(alpha = ((0.38f + 0.52f * spPulse) * goldScale).coerceIn(0f, 1f))
-                } else {
-                    accentColor.copy(alpha = (0.35f + 0.50f * spPulse).coerceIn(0f, 1f))
-                }
-                drawCircle(
-                    color = sparkColor,
-                    radius = (if (isGold) 1.45f else 1.2f).dp.toPx() * (0.75f + 0.35f * spPulse),
-                    center = spCenter
-                )
-            }
-
-            // 5d. Phase-specific kinetic cues + 36-bar reactive voice equalizer ring
-            if (resolvedPhase == JarvisVisualPhase.LISTENING || resolvedPhase == JarvisVisualPhase.SPEAKING) {
-                for (rIdx in 0..1) {
-                    val p = (pulseWave01 + rIdx * 0.5f) % 1f
-                    val ripR = radius * (0.30f + p * 0.66f + rmsAnim * 0.04f)
-                    drawCircle(
-                        color = accentColor.copy(alpha = ((1f - p) * (0.48f + rmsAnim * 0.28f)).coerceIn(0f, 1f)),
-                        radius = ripR,
+                    // Pre-build all Brushes and Strokes once per size/phase change (zero per-frame allocs).
+                    val ambientBrush = Brush.radialGradient(
+                        colors = listOf(
+                            coreColor.copy(alpha = (if (resolvedPhase == JarvisVisualPhase.READY) 0.28f else 0.36f).coerceIn(0f, 1f)),
+                            deepGlow.copy(alpha = 0.20f),
+                            Color.Transparent
+                        ),
                         center = center,
-                        style = Stroke(width = 1.7.dp.toPx())
+                        radius = ambientRadius
                     )
-                }
-                // 36-bar reactive voice equalizer orbiting 0.555*R
-                val eqBaseR = radius * 0.562f
-                for (b in 0 until 36) {
-                    val bRad = Math.toRadians(b * 10.0).toFloat()
-                    val bWave = sin(pulseWave01 * PI.toFloat() * 4f + b * 0.62f) * 0.5f + 0.5f
-                    val barLen = radius * (0.018f + (0.048f * rmsAnim + 0.022f) * bWave)
-                    val ca = cos(bRad)
-                    val sa = sin(bRad)
-                    drawLine(
-                        color = if (b % 3 == 0) {
-                            StarkMarkGoldGlow.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f))
-                        } else {
-                            accentColor.copy(alpha = (0.58f + 0.32f * bWave).coerceIn(0f, 1f))
-                        },
-                        start = Offset(cx + ca * eqBaseR, cy + sa * eqBaseR),
-                        end = Offset(cx + ca * (eqBaseR + barLen), cy + sa * (eqBaseR + barLen)),
-                        strokeWidth = 1.8.dp.toPx(),
-                        cap = StrokeCap.Round
+                    val glassBrush = Brush.radialGradient(
+                        colors = listOf(
+                            deepGlow.copy(alpha = 0.40f),
+                            Color(0xFF040A14).copy(alpha = 0.72f),
+                            Color(0xFF010308).copy(alpha = 0.90f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx - radius * 0.14f, cy - radius * 0.16f),
+                        radius = glassR
                     )
-                }
-            }
-            if (resolvedPhase == JarvisVisualPhase.SCREEN_VISION) {
-                val scanSpan = radius * 0.84f
-                val scanY = cy - scanSpan + (sin(pulseWave01 * PI.toFloat() * 2f) * 0.5f + 0.5f) * (scanSpan * 2f)
-                val dyNorm = ((scanY - cy) / scanSpan).coerceIn(-0.98f, 0.98f)
-                val halfSpan = scanSpan * sqrt((1f - dyNorm * dyNorm).coerceAtLeast(0f))
-                drawLine(
-                    color = coreColor.copy(alpha = 0.34f),
-                    start = Offset(cx - halfSpan, scanY),
-                    end = Offset(cx + halfSpan, scanY),
-                    strokeWidth = 7.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.92f),
-                    start = Offset(cx - halfSpan, scanY),
-                    end = Offset(cx + halfSpan, scanY),
-                    strokeWidth = 1.6.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-            if (resolvedPhase == JarvisVisualPhase.AI_THINKING ||
-                resolvedPhase == JarvisVisualPhase.VOICE_UPLOAD ||
-                resolvedPhase == JarvisVisualPhase.EXECUTING
-            ) {
-                val rMidSweep = radius * 0.555f
-                val rOutSweep = radius * 0.81f
-                val midTL = Offset(cx - rMidSweep, cy - rMidSweep)
-                val midSz = Size(rMidSweep * 2f, rMidSweep * 2f)
-                val outTL = Offset(cx - rOutSweep, cy - rOutSweep)
-                val outSz = Size(rOutSweep * 2f, rOutSweep * 2f)
-                val sweepStart = pulseWave01 * 360f
-                for (arcIdx in 0 until 2) {
-                    val sAng = sweepStart + arcIdx * 180f
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.82f),
-                        startAngle = sAng,
-                        sweepAngle = 52f,
-                        useCenter = false,
-                        topLeft = midTL,
-                        size = midSz,
-                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                    val poolBrush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.24f),
+                            coreColor.copy(alpha = 0.16f),
+                            deepGlow.copy(alpha = 0.22f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = poolRadius
                     )
-                    drawArc(
-                        color = whiteHot.copy(alpha = 0.72f),
-                        startAngle = -sAng + 40f,
-                        sweepAngle = 44f,
-                        useCenter = false,
-                        topLeft = outTL,
-                        size = outSz,
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                    val sweepBrush = Brush.sweepGradient(colors = cachedSweepColors, center = center)
+                    val progBrush = Brush.sweepGradient(
+                        colors = listOf(
+                            coreColor.copy(alpha = 0.92f),
+                            geminiViolet.copy(alpha = 0.95f),
+                            StarkMarkGoldGlow.copy(alpha = 0.96f),
+                            coreColor.copy(alpha = 0.92f)
+                        ),
+                        center = center
                     )
-                }
-            }
-
-            // 6. 8 Half-Length radiating electric lightning bolts (docking cleanly on mid double-ring)
-            for (boltIdx in 0 until 8) {
-                val isCardinal = boltIdx % 2 == 0
-                val angleDeg = boltIdx * 45.0
-                val angleRad = Math.toRadians(angleDeg).toFloat()
-                val dirX = cos(angleRad)
-                val dirY = sin(angleRad)
-                val perpX = -dirY
-                val perpY = dirX
-
-                val boltLen = if (isCardinal) {
-                    radius * (0.555f + rmsAnim * 0.025f)
-                } else {
-                    radius * (0.485f + rmsAnim * 0.02f)
-                }
-                val segCount = if (isCardinal) 14 else 12
-                val boltAmp = if (isCardinal) {
-                    radius * (0.028f + rmsAnim * 0.014f)
-                } else {
-                    radius * (0.022f + rmsAnim * 0.011f)
-                }
-
-                drawElectricLightningBolt(
-                    cx = cx,
-                    cy = cy,
-                    dirX = dirX,
-                    dirY = dirY,
-                    perpX = perpX,
-                    perpY = perpY,
-                    boltIndex = boltIdx,
-                    length = boltLen,
-                    segments = segCount,
-                    amplitude = boltAmp,
-                    animRad = boltAnimRad,
-                    isCardinal = isCardinal,
-                    coreColor = coreColor,
-                    accentColor = accentColor,
-                    mainPath = mainBoltPath,
-                    auxPath = auxPath
-                )
-
-                // Fast concentric starburst flares at the inner plasma ring and bolt docking tip
-                val flareRadii = floatArrayOf(rPlasma, boltLen)
-                for ((fIdx, fDist) in flareRadii.withIndex()) {
-                    val fx = cx + dirX * fDist
-                    val fy = cy + dirY * fDist
-                    val fCenter = Offset(fx, fy)
-                    val flarePulse = computeSafeArcEnergyPulse(pulseWave01, boltIdx * 0.7f + fIdx * 1.4f)
-                    val flareGlowR = ((if (isCardinal) 8.5f else 6.8f) * (0.85f + 0.25f * flarePulse)).dp.toPx().coerceAtLeast(1f)
-                    drawCircle(
-                        color = coreColor.copy(alpha = (0.22f * flarePulse).coerceIn(0f, 1f)),
-                        radius = flareGlowR,
-                        center = fCenter
-                    )
-                    drawCircle(
-                        color = accentColor.copy(alpha = (0.56f * flarePulse).coerceIn(0f, 1f)),
-                        radius = flareGlowR * 0.56f,
-                        center = fCenter
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = (if (isCardinal) 1.95f else 1.5f).dp.toPx(),
-                        center = fCenter
-                    )
-                }
-            }
-
-            // Front half of 3D tilted golden-plasma gyroscope halo (-18 deg) + 2 orbiting photon beads
-            rotate(degrees = -18f, pivot = center) {
-                gyroPath.reset()
-                val segs = 36
-                for (s in 0..segs) {
-                    val t = (s.toFloat() / segs) * PI.toFloat()
-                    val gx = cx + cos(t) * gyroMajor
-                    val gy = cy + sin(t) * gyroMinor
-                    if (s == 0) gyroPath.moveTo(gx, gy) else gyroPath.lineTo(gx, gy)
-                }
-                drawPath(
-                    path = gyroPath,
-                    color = StarkMarkGold.copy(alpha = (0.36f * goldScale).coerceIn(0f, 1f)),
-                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
-                )
-                drawPath(
-                    path = gyroPath,
-                    color = StarkMarkGoldGlow.copy(alpha = (0.88f * goldScale).coerceIn(0f, 1f)),
-                    style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
-                )
-                for (beadIdx in 0..1) {
-                    val bt = (pulseWave01 * PI.toFloat() * 2f + beadIdx * PI.toFloat())
-                    val bx = cx + cos(bt) * gyroMajor
-                    val by = cy + sin(bt) * gyroMinor
-                    val beadCenter = Offset(bx, by)
-                    val beadGlowR = 6.2.dp.toPx().coerceAtLeast(1f)
-                    drawCircle(
-                        color = coreColor.copy(alpha = 0.24f),
-                        radius = beadGlowR,
-                        center = beadCenter
-                    )
-                    drawCircle(
-                        color = StarkMarkGoldGlow.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f)),
-                        radius = beadGlowR * 0.56f,
-                        center = beadCenter
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 1.8.dp.toPx(),
-                        center = beadCenter
-                    )
-                }
-            }
-
-            // Crisp top-left glass specular crescent (208..252 deg at 0.79*R)
-            val rSpec = radius * 0.79f
-            drawArc(
-                color = Color.White.copy(alpha = 0.22f),
-                startAngle = 208f,
-                sweepAngle = 44f,
-                useCenter = false,
-                topLeft = Offset(cx - rSpec, cy - rSpec),
-                size = Size(rSpec * 2f, rSpec * 2f),
-                style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = accentColor.copy(alpha = 0.30f),
-                startAngle = 216f,
-                sweepAngle = 28f,
-                useCenter = false,
-                topLeft = Offset(cx - rSpec * 0.96f, cy - rSpec * 0.96f),
-                size = Size(rSpec * 1.92f, rSpec * 1.92f),
-                style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
-            )
-
-            // Extra outer halo when Screen Cast Vision is LIVE
-            if (screenCastEnabled && resolvedPhase != JarvisVisualPhase.SHIELD_ALERT) {
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.26f),
-                    radius = minDim * 0.492f,
-                    center = center,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            }
-
-            // Outer Gemini Task Progress Halo Arc (visible during active step-by-step tasks)
-            if (isTaskActive || taskProgressAnim > 0.01f) {
-                val rProg = minDim * 0.488f
-                val progTL = Offset(cx - rProg, cy - rProg)
-                val progSz = Size(rProg * 2f, rProg * 2f)
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.14f),
-                    radius = rProg,
-                    center = center,
-                    style = Stroke(width = 2.8.dp.toPx())
-                )
-                val sweepDeg = (360f * taskProgressAnim.coerceIn(0f, 1f)).coerceAtLeast(if (isTaskActive) 18f else 0f)
-                val progBrush = Brush.sweepGradient(
-                    colors = listOf(
-                        coreColor.copy(alpha = 0.92f),
-                        geminiViolet.copy(alpha = 0.95f),
-                        StarkMarkGoldGlow.copy(alpha = 0.96f),
-                        coreColor.copy(alpha = 0.92f)
-                    ),
-                    center = center
-                )
-                drawArc(
-                    brush = progBrush,
-                    startAngle = -90f,
-                    sweepAngle = sweepDeg,
-                    useCenter = false,
-                    topLeft = progTL,
-                    size = progSz,
-                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
-                )
-                val tipRad = Math.toRadians((-90f + sweepDeg).toDouble()).toFloat()
-                val tipCenter = Offset(cx + cos(tipRad) * rProg, cy + sin(tipRad) * rProg)
-                val tipGlowR = 7.dp.toPx().coerceAtLeast(1f)
-                drawCircle(
-                    brush = Brush.radialGradient(
+                    val tipGlowBrush = Brush.radialGradient(
                         colors = listOf(
                             Color.White,
                             StarkMarkGoldGlow.copy(alpha = 0.90f),
                             Color.Transparent
                         ),
-                        center = tipCenter,
+                        center = Offset.Zero,
                         radius = tipGlowR
-                    ),
-                    radius = tipGlowR,
-                    center = tipCenter
-                )
-            }
+                    )
+                    val coreBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White,
+                            whiteHot.copy(alpha = 0.96f),
+                            accentColor.copy(alpha = 0.88f),
+                            coreColor.copy(alpha = 0.34f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = baseCoreGlowR
+                    )
 
-            // 7. Blinding white-hot singularity star core + 4-point optical starburst lens flare
-            drawCircle(
-                color = accentColor.copy(alpha = 0.56f),
-                radius = radius * 0.135f,
-                center = center,
-                style = Stroke(width = 0.9.dp.toPx())
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.78f),
-                radius = radius * 0.095f,
-                center = center,
-                style = Stroke(width = 0.8.dp.toPx())
-            )
-            val coreR = radius * 0.115f * coreBreath * (1f + rmsAnim * 0.24f)
-            val coreGlowR = (coreR * 2.85f).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White,
-                        whiteHot.copy(alpha = 0.96f),
-                        accentColor.copy(alpha = 0.88f),
-                        coreColor.copy(alpha = 0.34f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = coreGlowR
-                ),
-                radius = coreGlowR,
-                center = center
-            )
-            // 4-point optical lens flare spikes at center
-            val spikeMain = radius * 0.21f * coreBreath
-            val spikeCross = radius * 0.15f * coreBreath
-            drawLine(
-                color = Color.White.copy(alpha = 0.82f),
-                start = Offset(cx - spikeMain, cy),
-                end = Offset(cx + spikeMain, cy),
-                strokeWidth = 1.6.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = Color.White.copy(alpha = 0.82f),
-                start = Offset(cx, cy - spikeMain),
-                end = Offset(cx, cy + spikeMain),
-                strokeWidth = 1.6.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            val diagSpike = spikeCross * 0.707f
-            drawLine(
-                color = StarkMarkGoldGlow.copy(alpha = (0.55f * goldScale).coerceIn(0f, 1f)),
-                start = Offset(cx - diagSpike, cy - diagSpike),
-                end = Offset(cx + diagSpike, cy + diagSpike),
-                strokeWidth = 1.05.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = StarkMarkGoldGlow.copy(alpha = (0.55f * goldScale).coerceIn(0f, 1f)),
-                start = Offset(cx - diagSpike, cy + diagSpike),
-                end = Offset(cx + diagSpike, cy - diagSpike),
-                strokeWidth = 1.05.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawCircle(
-                color = Color.White,
-                radius = (coreR * 0.60f).coerceAtLeast(1f),
-                center = center
-            )
-        }
+                    val strokeGyroBack = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeGyroFrontAura = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeGyroFront = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeHair = Stroke(width = 0.8.dp.toPx())
+                    val strokeThin = Stroke(width = 1.0.dp.toPx())
+                    val strokeBand = Stroke(width = (0.10f * radius).coerceAtLeast(1f))
+                    val strokeDialOuter = Stroke(width = 1.25.dp.toPx())
+                    val strokeDialMid = Stroke(width = 1.1.dp.toPx())
+                    val strokeMidAura = Stroke(width = 4.8.dp.toPx())
+                    val strokeMidMain = Stroke(width = 1.7.dp.toPx())
+                    val strokeCaliperAura = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Square)
+                    val strokeCaliperGoldBg = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Square)
+                    val strokeCaliperGoldFg = Stroke(width = 1.45.dp.toPx(), cap = StrokeCap.Square)
+                    val strokeCaliperInner = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Square)
+                    val strokePcbGold = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Square)
+                    val strokePcbCore = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Square)
+                    val strokePcbInGold = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Square)
+                    val strokePcbInCore = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Square)
+                    val strokePlasmaGlow = Stroke(width = 8.0.dp.toPx())
+                    val strokePlasmaMid = Stroke(width = 3.2.dp.toPx())
+                    val strokePlasmaWhite = Stroke(width = 1.3.dp.toPx())
+                    val strokeWisp = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val strokeSweepOut = Stroke(width = 2.4.dp.toPx())
+                    val strokeSweepMid = Stroke(width = 2.8.dp.toPx())
+                    val strokeCoil = Stroke(width = (radius * 0.052f).coerceAtLeast(2f), cap = StrokeCap.Butt)
+                    val strokeCoilHighlight = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeRipple = Stroke(width = 1.7.dp.toPx())
+                    val strokeArcThinkMid = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeArcThinkOut = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeSpecMain = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeSpecSub = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeProgTrack = Stroke(width = 2.8.dp.toPx())
+                    val strokeProgArc = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                    val strokeBoltCardAccent = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val strokeBoltDiagAccent = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val strokeBoltCardWhite = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val strokeBoltDiagWhite = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val goldCollarStroke = Stroke(width = 1.15.dp.toPx())
+
+                    val majorTickW = 1.3.dp.toPx()
+                    val minorTickW = 0.75.dp.toPx()
+                    val caliperWallAuraW = 3.0.dp.toPx()
+                    val caliperWallFgW = 1.45.dp.toPx()
+                    val strutMainW = 1.0.dp.toPx()
+                    val strutSubW = 0.75.dp.toPx()
+                    val eqBarW = 2.2.dp.toPx()
+                    val sparkGoldR = 1.45.dp.toPx()
+                    val sparkCoreR = 1.2.dp.toPx()
+                    val dotR = 1.45.dp.toPx()
+                    val nodeWhiteR = 1.7.dp.toPx()
+                    val nodeGoldR = 1.35.dp.toPx()
+                    val flareCardR = 1.95.dp.toPx()
+                    val flareDiagR = 1.5.dp.toPx()
+                    val beadWhiteR = 1.8.dp.toPx()
+                    val beadGlowR = 6.2.dp.toPx().coerceAtLeast(1f)
+                    val spikeMainW = 1.6.dp.toPx()
+                    val spikeCrossW = 1.05.dp.toPx()
+                    val sparkLineW = 0.95.dp.toPx()
+                    val scanGlowW = 7.dp.toPx()
+                    val scanCoreW = 1.6.dp.toPx()
+                    val goldTickColor = StarkMarkGold.copy(alpha = (0.85f * goldScale).coerceIn(0f, 1f))
+                    val goldOuterCalBg = StarkMarkGold.copy(alpha = (0.34f * goldScale).coerceIn(0f, 1f))
+                    val goldOuterCalFg = StarkMarkGoldGlow.copy(alpha = (0.90f * goldScale).coerceIn(0f, 1f))
+                    val goldBezelCol = StarkMarkGold.copy(alpha = (0.58f * goldScale).coerceIn(0f, 1f))
+                    val goldTraceOutCol = StarkMarkGold.copy(alpha = (0.76f * goldScale).coerceIn(0f, 1f))
+                    val goldTraceInCol = StarkMarkGold.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f))
+                    val goldViaCol = StarkMarkGoldGlow.copy(alpha = (0.85f * goldScale).coerceIn(0f, 1f))
+                    val goldInnerTickCol = StarkMarkGold.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f))
+                    val goldStrutCol = StarkMarkGold.copy(alpha = (0.34f * goldScale).coerceIn(0f, 1f))
+                    val goldCollarCol = StarkMarkGold.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f))
+                    val goldCouplingCol = StarkMarkGoldGlow.copy(alpha = (0.75f * goldScale).coerceIn(0f, 1f))
+                    val goldCoilBgCol = StarkGoldMid.copy(alpha = (0.28f * goldScale).coerceIn(0f, 1f))
+                    val goldCoilFgCol = StarkMarkGoldGlow.copy(alpha = (0.62f * goldScale).coerceIn(0f, 1f))
+                    val goldEqCol = StarkMarkGoldGlow.copy(alpha = (0.72f * goldScale).coerceIn(0f, 1f))
+                    val goldGyroBackCol = StarkMarkGold.copy(alpha = (0.28f * goldScale).coerceIn(0f, 1f))
+                    val goldGyroAuraCol = StarkMarkGold.copy(alpha = (0.36f * goldScale).coerceIn(0f, 1f))
+                    val goldGyroFgCol = StarkMarkGoldGlow.copy(alpha = (0.88f * goldScale).coerceIn(0f, 1f))
+                    val goldBeadMidCol = StarkMarkGoldGlow.copy(alpha = (0.68f * goldScale).coerceIn(0f, 1f))
+                    val goldSpikeCol = StarkMarkGoldGlow.copy(alpha = (0.55f * goldScale).coerceIn(0f, 1f))
+
+                    onDrawBehind {
+                        // Read animation & RMS providers ONLY inside draw phase (0 recompositions/sec).
+                        val dialSpinDeg = dialSpinDegProvider()
+                        val outerSpinDeg = outerSpinDegProvider()
+                        val boltAnimRad = boltAnimRadProvider()
+                        val pulseWave01 = pulseWave01Provider()
+                        val coreBreath = coreBreathProvider()
+                        val rmsAnim = rmsProvider().coerceIn(0f, 1f)
+                        val energyPulse = computeSafeArcEnergyPulse(pulseWave01, 0f)
+
+                        // 1. Ambient radial halo + volumetric glass sphere shading
+                        drawCircle(brush = ambientBrush, radius = ambientRadius, center = center)
+                        drawCircle(brush = glassBrush, radius = glassR, center = center)
+
+                        // Back half of 3D tilted golden-plasma gyroscope halo (-18 deg)
+                        rotate(degrees = -18f, pivot = center) {
+                            drawPath(path = gyroBackPath, color = goldGyroBackCol, style = strokeGyroBack)
+                        }
+
+                        // 2. Outer graduation ruler (48 ticks) & 4 stepped diagonal caliper brackets
+                        rotate(degrees = outerSpinDeg * 0.25f, pivot = center) {
+                            drawCircle(coreColor.copy(alpha = 0.50f), rBase, center, style = strokeThin)
+                            drawCircle(accentColor.copy(alpha = 0.36f), rTickInner, center, style = strokeHair)
+
+                            for (i in 0 until 48) {
+                                val isMajor = i % 2 == 0
+                                val ca = outerTickCos[i]
+                                val sa = outerTickSin[i]
+                                val tickOuter = if (isMajor) radius * 0.928f else radius * 0.908f
+                                drawLine(
+                                    color = if (isMajor) goldTickColor else coreColor.copy(alpha = 0.42f),
+                                    start = Offset(cx + ca * rTickInner, cy + sa * rTickInner),
+                                    end = Offset(cx + ca * tickOuter, cy + sa * tickOuter),
+                                    strokeWidth = if (isMajor) majorTickW else minorTickW,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+
+                            for (diag in diagCenters) {
+                                val startAngle = diag - 25f
+                                drawArc(coreColor.copy(alpha = 0.24f), startAngle, 50f, false, outerArcTL, outerArcSz, style = strokeCaliperAura)
+                                drawArc(goldOuterCalBg, startAngle, 50f, false, outerArcTL, outerArcSz, style = strokeCaliperGoldBg)
+                                drawArc(goldOuterCalFg, startAngle, 50f, false, outerArcTL, outerArcSz, style = strokeCaliperGoldFg)
+                                drawArc(accentColor.copy(alpha = 0.68f), diag - 19f, 38f, false, innerArcTL, innerArcSz, style = strokeCaliperInner)
+                                for (edgeOffset in -1..1 step 2) {
+                                    val edgeRad = Math.toRadians((diag + edgeOffset * 25f).toDouble())
+                                    val ca = cos(edgeRad).toFloat()
+                                    val sa = sin(edgeRad).toFloat()
+                                    val sPt = Offset(cx + ca * rOuterArc, cy + sa * rOuterArc)
+                                    val ePt = Offset(cx + ca * rBase, cy + sa * rBase)
+                                    drawLine(goldOuterCalBg, sPt, ePt, caliperWallAuraW, StrokeCap.Square)
+                                    drawLine(goldOuterCalFg, sPt, ePt, caliperWallFgW, StrokeCap.Square)
+                                }
+                            }
+                        }
+
+                        // 3. Concentric multi-ring HUD tech dial + gold bezel
+                        drawCircle(coreColor.copy(alpha = 0.08f), rBandMid, center, style = strokeBand)
+                        drawCircle(coreColor.copy(alpha = 0.76f), radius * 0.81f, center, style = strokeDialOuter)
+                        drawCircle(goldBezelCol, radius * 0.76f, center, style = strokeThin)
+                        drawCircle(coreColor.copy(alpha = 0.62f), radius * 0.71f, center, style = strokeDialMid)
+                        drawCircle(coreColor.copy(alpha = 0.38f), radius * 0.62f, center, style = strokeHair)
+                        drawCircle(coreColor.copy(alpha = 0.28f), radius * 0.555f, center, style = strokeMidAura)
+                        drawCircle(accentColor.copy(alpha = 0.90f), radius * 0.555f, center, style = strokeMidMain)
+                        drawCircle(coreColor.copy(alpha = 0.52f), radius * 0.52f, center, style = strokeHair)
+                        drawCircle(coreColor.copy(alpha = 0.44f), radius * 0.42f, center, style = strokeHair)
+                        drawCircle(accentColor.copy(alpha = 0.36f), radius * 0.365f, center, style = strokeHair)
+
+                        // Rotating inner circuit/PCB arc traces + 24 inner ticks + 16 connectors
+                        rotate(degrees = dialSpinDeg * 0.45f, pivot = center) {
+                            for (i in 0 until 8) {
+                                val base = i * 45f
+                                val isGoldTrace = i % 2 == 1
+                                drawArc(
+                                    color = if (isGoldTrace) goldTraceOutCol else coreColor.copy(alpha = 0.52f),
+                                    startAngle = base + 8f,
+                                    sweepAngle = 22f,
+                                    useCenter = false,
+                                    topLeft = pcbOuterTL,
+                                    size = pcbOuterSz,
+                                    style = if (isGoldTrace) strokePcbGold else strokePcbCore
+                                )
+                                drawCircle(
+                                    color = goldViaCol,
+                                    radius = dotR,
+                                    center = Offset(cx + pcbDotCos[i] * rPcbOuter, cy + pcbDotSin[i] * rPcbOuter)
+                                )
+                            }
+                            for (i in 0 until 12) {
+                                if (i % 3 == 1) continue
+                                val isGoldArc = i % 2 == 1
+                                drawArc(
+                                    color = if (isGoldArc) goldTraceInCol else accentColor.copy(alpha = 0.48f),
+                                    startAngle = i * 30f + 5f,
+                                    sweepAngle = 14f,
+                                    useCenter = false,
+                                    topLeft = pcbInnerTL,
+                                    size = pcbInnerSz,
+                                    style = if (isGoldArc) strokePcbInGold else strokePcbInCore
+                                )
+                            }
+                            for (i in 0 until 24) {
+                                val ca = innerTickCos[i]
+                                val sa = innerTickSin[i]
+                                val isGoldTick = i % 3 == 0
+                                drawLine(
+                                    color = when {
+                                        isGoldTick -> goldInnerTickCol
+                                        i % 2 == 0 -> coreColor.copy(alpha = 0.62f)
+                                        else -> coreColor.copy(alpha = 0.34f)
+                                    },
+                                    start = Offset(cx + ca * (radius * 0.485f), cy + sa * (radius * 0.485f)),
+                                    end = Offset(cx + ca * (radius * 0.52f), cy + sa * (radius * 0.52f)),
+                                    strokeWidth = if (isGoldTick) majorTickW else minorTickW,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            for (i in 0 until 16) {
+                                val ca = strutCos[i]
+                                val sa = strutSin[i]
+                                drawLine(
+                                    color = coreColor.copy(alpha = if (i % 2 == 0) 0.48f else 0.26f),
+                                    start = Offset(cx + ca * (radius * 0.328f), cy + sa * (radius * 0.328f)),
+                                    end = Offset(cx + ca * (radius * 0.42f), cy + sa * (radius * 0.42f)),
+                                    strokeWidth = strutSubW,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+
+                        // Fixed 16 structural struts + 8 plasma & 8 golden pin nodes on 0.81*R
+                        for (i in 0 until 16) {
+                            val isMainAxis = i % 2 == 0
+                            val ca = strutCos[i]
+                            val sa = strutSin[i]
+                            drawLine(
+                                color = if (isMainAxis) accentColor.copy(alpha = 0.48f) else goldStrutCol,
+                                start = Offset(cx + ca * (radius * 0.555f), cy + sa * (radius * 0.555f)),
+                                end = Offset(cx + ca * (radius * 0.845f), cy + sa * (radius * 0.845f)),
+                                strokeWidth = if (isMainAxis) strutMainW else strutSubW,
+                                cap = StrokeCap.Round
+                            )
+                            val nodeCenter = Offset(cx + ca * rNodeRing, cy + sa * rNodeRing)
+                            val nodePulse = computeSafeArcEnergyPulse(pulseWave01, i * 0.42f)
+                            if (isMainAxis) {
+                                val nodeGlowR = (7.2f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
+                                drawCircle(coreColor.copy(alpha = (0.20f * nodePulse).coerceIn(0f, 1f)), nodeGlowR, nodeCenter)
+                                drawCircle(accentColor.copy(alpha = (0.52f * nodePulse).coerceIn(0f, 1f)), nodeGlowR * 0.56f, nodeCenter)
+                                drawCircle(Color.White.copy(alpha = 0.96f), nodeWhiteR, nodeCenter)
+                            } else {
+                                val goldGlowR = (5.4f * (0.85f + 0.25f * nodePulse)).dp.toPx().coerceAtLeast(1f)
+                                drawCircle(StarkGoldMid.copy(alpha = (0.24f * nodePulse * goldScale).coerceIn(0f, 1f)), goldGlowR, nodeCenter)
+                                drawCircle(StarkMarkGold.copy(alpha = (0.58f * nodePulse * goldScale).coerceIn(0f, 1f)), goldGlowR * 0.56f, nodeCenter)
+                                drawCircle(StarkMarkGoldGlow.copy(alpha = (0.94f * goldScale).coerceIn(0f, 1f)), nodeGoldR, nodeCenter)
+                            }
+                        }
+
+                        // 4. Inner plasma containment ring + brushed Stark Gold collar
+                        drawCircle(brush = poolBrush, radius = poolRadius, center = center)
+                        drawCircle(goldCollarCol, radius * 0.328f, center, style = goldCollarStroke)
+                        for (cIdx in 0 until 8) {
+                            val ca = collarCos[cIdx]
+                            val sa = collarSin[cIdx]
+                            drawLine(
+                                color = goldCouplingCol,
+                                start = Offset(cx + ca * (radius * 0.315f), cy + sa * (radius * 0.315f)),
+                                end = Offset(cx + ca * (radius * 0.355f), cy + sa * (radius * 0.355f)),
+                                strokeWidth = strutMainW,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        drawCircle(coreColor.copy(alpha = (0.34f * energyPulse).coerceIn(0f, 1f)), rPlasma, center, style = strokePlasmaGlow)
+                        drawCircle(accentColor.copy(alpha = 0.88f), rPlasma, center, style = strokePlasmaMid)
+                        drawCircle(Color.White.copy(alpha = 0.95f), rPlasma, center, style = strokePlasmaWhite)
+
+                        // 4 subtle jagged plasma wisps (6 steps each)
+                        for (wIdx in 0 until 4) {
+                            val baseAngle = boltAnimRad * 0.5f + wIdx * (PI.toFloat() * 0.5f)
+                            auxPath.reset()
+                            for (s in 0..6) {
+                                val f = s / 6f
+                                val ang = baseAngle + f * 0.95f
+                                val jitter = computeLightningLateralOffset(f, wIdx + 20, s, boltAnimRad, radius * 0.018f)
+                                val wr = radius * 0.268f + jitter
+                                val px = cx + cos(ang) * wr
+                                val py = cy + sin(ang) * wr
+                                if (s == 0) auxPath.moveTo(px, py) else auxPath.lineTo(px, py)
+                            }
+                            drawPath(auxPath, accentColor.copy(alpha = 0.52f), style = strokeWisp)
+                        }
+
+                        // 5a. Rotating liquid-plasma sweep shimmer (cached brush)
+                        rotate(degrees = dialSpinDeg * 1.15f, pivot = center) {
+                            drawCircle(brush = sweepBrush, radius = radius * 0.81f, center = center, style = strokeSweepOut)
+                        }
+                        rotate(degrees = -dialSpinDeg * 1.45f, pivot = center) {
+                            drawCircle(brush = sweepBrush, radius = radius * 0.555f, center = center, style = strokeSweepMid)
+                        }
+
+                        // 5b. 8 Segmented brushed Stark Gold turbine coil plates
+                        val rCoilHi = radius * 0.415f
+                        val coilHiTL = Offset(cx - rCoilHi, cy - rCoilHi)
+                        val coilHiSz = Size(rCoilHi * 2f, rCoilHi * 2f)
+                        for (c in 0 until 8) {
+                            val startDeg = c * 45f + 7f
+                            drawArc(goldCoilBgCol, startDeg, 31f, false, coilTL, coilSz, style = strokeCoil)
+                            drawArc(goldCoilFgCol, startDeg + 3f, 25f, false, coilHiTL, coilHiSz, style = strokeCoilHighlight)
+                        }
+
+                        // 5c. 24 Deterministic twinkling ambient micro-sparks
+                        for (idx in microSparks.indices) {
+                            val (ang, distFrac, isGold) = microSparks[idx]
+                            val spPulse = computeSafeArcEnergyPulse(pulseWave01, idx * 0.58f)
+                            val rotAng = ang + if (isGold) outerSpinDeg * 0.008f else dialSpinDeg * 0.011f
+                            val sr = radius * distFrac
+                            val sparkColor = if (isGold) {
+                                StarkMarkGoldGlow.copy(alpha = ((0.38f + 0.52f * spPulse) * goldScale).coerceIn(0f, 1f))
+                            } else {
+                                accentColor.copy(alpha = (0.35f + 0.50f * spPulse).coerceIn(0f, 1f))
+                            }
+                            drawCircle(
+                                color = sparkColor,
+                                radius = (if (isGold) sparkGoldR else sparkCoreR) * (0.75f + 0.35f * spPulse),
+                                center = Offset(cx + cos(rotAng) * sr, cy + sin(rotAng) * sr)
+                            )
+                        }
+
+                        // 5d. Phase-specific kinetic cues + 24-bar reactive voice equalizer
+                        if (resolvedPhase == JarvisVisualPhase.LISTENING || resolvedPhase == JarvisVisualPhase.SPEAKING) {
+                            for (rIdx in 0..1) {
+                                val p = (pulseWave01 + rIdx * 0.5f) % 1f
+                                val ripR = radius * (0.30f + p * 0.66f + rmsAnim * 0.04f)
+                                drawCircle(
+                                    color = accentColor.copy(alpha = ((1f - p) * (0.48f + rmsAnim * 0.28f)).coerceIn(0f, 1f)),
+                                    radius = ripR,
+                                    center = center,
+                                    style = strokeRipple
+                                )
+                            }
+                            val eqBaseR = radius * 0.562f
+                            for (b in 0 until 24) {
+                                val bWave = sin(pulseWave01 * PI.toFloat() * 4f + b * 0.78f) * 0.5f + 0.5f
+                                val barLen = radius * (0.018f + (0.048f * rmsAnim + 0.022f) * bWave)
+                                val ca = eqCos[b]
+                                val sa = eqSin[b]
+                                drawLine(
+                                    color = if (b % 3 == 0) goldEqCol else accentColor.copy(alpha = (0.58f + 0.32f * bWave).coerceIn(0f, 1f)),
+                                    start = Offset(cx + ca * eqBaseR, cy + sa * eqBaseR),
+                                    end = Offset(cx + ca * (eqBaseR + barLen), cy + sa * (eqBaseR + barLen)),
+                                    strokeWidth = eqBarW,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+                        if (resolvedPhase == JarvisVisualPhase.SCREEN_VISION) {
+                            val scanSpan = radius * 0.84f
+                            val scanY = cy - scanSpan + (sin(pulseWave01 * PI.toFloat() * 2f) * 0.5f + 0.5f) * (scanSpan * 2f)
+                            val dyNorm = ((scanY - cy) / scanSpan).coerceIn(-0.98f, 0.98f)
+                            val halfSpan = scanSpan * sqrt((1f - dyNorm * dyNorm).coerceAtLeast(0f))
+                            drawLine(coreColor.copy(alpha = 0.34f), Offset(cx - halfSpan, scanY), Offset(cx + halfSpan, scanY), scanGlowW, StrokeCap.Round)
+                            drawLine(Color.White.copy(alpha = 0.92f), Offset(cx - halfSpan, scanY), Offset(cx + halfSpan, scanY), scanCoreW, StrokeCap.Round)
+                        }
+                        if (resolvedPhase == JarvisVisualPhase.AI_THINKING ||
+                            resolvedPhase == JarvisVisualPhase.VOICE_UPLOAD ||
+                            resolvedPhase == JarvisVisualPhase.EXECUTING
+                        ) {
+                            val sweepStart = pulseWave01 * 360f
+                            for (arcIdx in 0 until 2) {
+                                val sAng = sweepStart + arcIdx * 180f
+                                drawArc(Color.White.copy(alpha = 0.82f), sAng, 52f, false, midTL, midSz, style = strokeArcThinkMid)
+                                drawArc(whiteHot.copy(alpha = 0.72f), -sAng + 40f, 44f, false, outTL, outSz, style = strokeArcThinkOut)
+                            }
+                        }
+
+                        // 6. 8 streamlined electric lightning bolts (8 segments, 2 strokes + micro-spark lines)
+                        for (boltIdx in 0 until 8) {
+                            val isCardinal = boltIdx % 2 == 0
+                            val dirX = boltCos[boltIdx]
+                            val dirY = boltSin[boltIdx]
+                            val boltLen = if (isCardinal) radius * (0.555f + rmsAnim * 0.025f) else radius * (0.485f + rmsAnim * 0.02f)
+                            val boltAmp = if (isCardinal) radius * (0.028f + rmsAnim * 0.014f) else radius * (0.022f + rmsAnim * 0.011f)
+
+                            drawElectricLightningBolt(
+                                cx = cx,
+                                cy = cy,
+                                dirX = dirX,
+                                dirY = dirY,
+                                perpX = -dirY,
+                                perpY = dirX,
+                                boltIndex = boltIdx,
+                                length = boltLen,
+                                segments = 8,
+                                amplitude = boltAmp,
+                                animRad = boltAnimRad,
+                                isCardinal = isCardinal,
+                                accentColor = accentColor,
+                                accentStroke = if (isCardinal) strokeBoltCardAccent else strokeBoltDiagAccent,
+                                whiteStroke = if (isCardinal) strokeBoltCardWhite else strokeBoltDiagWhite,
+                                sparkWidth = sparkLineW,
+                                mainPath = mainBoltPath
+                            )
+
+                            val fCenterInner = Offset(cx + dirX * rPlasma, cy + dirY * rPlasma)
+                            val fCenterTip = Offset(cx + dirX * boltLen, cy + dirY * boltLen)
+                            val flarePulse = computeSafeArcEnergyPulse(pulseWave01, boltIdx * 0.7f)
+                            val flareGlowR = ((if (isCardinal) 8.0f else 6.4f) * (0.85f + 0.25f * flarePulse)).dp.toPx().coerceAtLeast(1f)
+                            val dotRadius = if (isCardinal) flareCardR else flareDiagR
+                            drawCircle(accentColor.copy(alpha = (0.48f * flarePulse).coerceIn(0f, 1f)), flareGlowR * 0.56f, fCenterInner)
+                            drawCircle(Color.White, dotRadius, fCenterInner)
+                            drawCircle(accentColor.copy(alpha = (0.52f * flarePulse).coerceIn(0f, 1f)), flareGlowR * 0.56f, fCenterTip)
+                            drawCircle(Color.White, dotRadius, fCenterTip)
+                        }
+
+                        // Front half of 3D tilted golden-plasma gyroscope halo + 2 orbiting photon beads
+                        rotate(degrees = -18f, pivot = center) {
+                            drawPath(path = gyroFrontPath, color = goldGyroAuraCol, style = strokeGyroFrontAura)
+                            drawPath(path = gyroFrontPath, color = goldGyroFgCol, style = strokeGyroFront)
+                            for (beadIdx in 0..1) {
+                                val bt = pulseWave01 * PI.toFloat() * 2f + beadIdx * PI.toFloat()
+                                val beadCenter = Offset(cx + cos(bt) * gyroMajor, cy + sin(bt) * gyroMinor)
+                                drawCircle(coreColor.copy(alpha = 0.24f), beadGlowR, beadCenter)
+                                drawCircle(goldBeadMidCol, beadGlowR * 0.56f, beadCenter)
+                                drawCircle(Color.White, beadWhiteR, beadCenter)
+                            }
+                        }
+
+                        // Glass specular crescent
+                        drawArc(Color.White.copy(alpha = 0.22f), 208f, 44f, false, specTL, specSz, style = strokeSpecMain)
+                        drawArc(accentColor.copy(alpha = 0.30f), 216f, 28f, false, specInTL, specInSz, style = strokeSpecSub)
+
+                        if (screenCastEnabled && resolvedPhase != JarvisVisualPhase.SHIELD_ALERT) {
+                            drawCircle(accentColor.copy(alpha = 0.26f), minDim * 0.492f, center, style = strokeThin)
+                        }
+
+                        // Outer Gemini Task Progress Halo Arc (cached brush + zero-alloc tip glow)
+                        if (isTaskActive || taskProgressAnim > 0.01f) {
+                            drawCircle(Color.White.copy(alpha = 0.14f), rProg, center, style = strokeProgTrack)
+                            val sweepDeg = (360f * taskProgressAnim.coerceIn(0f, 1f)).coerceAtLeast(if (isTaskActive) 18f else 0f)
+                            drawArc(progBrush, -90f, sweepDeg, false, progTL, progSz, style = strokeProgArc)
+                            val tipRad = Math.toRadians((-90f + sweepDeg).toDouble()).toFloat()
+                            translate(
+                                left = cx + cos(tipRad) * rProg,
+                                top = cy + sin(tipRad) * rProg
+                            ) {
+                                drawCircle(
+                                    brush = tipGlowBrush,
+                                    radius = tipGlowR,
+                                    center = Offset.Zero
+                                )
+                            }
+                        }
+
+                        // 7. White-hot singularity star core (scaled cached brush, zero per-frame alloc)
+                        drawCircle(accentColor.copy(alpha = 0.56f), radius * 0.135f, center, style = strokeHair)
+                        drawCircle(Color.White.copy(alpha = 0.78f), radius * 0.095f, center, style = strokeHair)
+                        val coreScale = coreBreath * (1f + rmsAnim * 0.24f)
+                        scale(scale = coreScale, pivot = center) {
+                            drawCircle(brush = coreBrush, radius = baseCoreGlowR, center = center)
+                        }
+                        val spikeMain = radius * 0.21f * coreBreath
+                        val diagSpike = radius * 0.15f * coreBreath * 0.707f
+                        drawLine(Color.White.copy(alpha = 0.82f), Offset(cx - spikeMain, cy), Offset(cx + spikeMain, cy), spikeMainW, StrokeCap.Round)
+                        drawLine(Color.White.copy(alpha = 0.82f), Offset(cx, cy - spikeMain), Offset(cx, cy + spikeMain), spikeMainW, StrokeCap.Round)
+                        drawLine(goldSpikeCol, Offset(cx - diagSpike, cy - diagSpike), Offset(cx + diagSpike, cy + diagSpike), spikeCrossW, StrokeCap.Round)
+                        drawLine(goldSpikeCol, Offset(cx - diagSpike, cy + diagSpike), Offset(cx + diagSpike, cy - diagSpike), spikeCrossW, StrokeCap.Round)
+                        drawCircle(Color.White, (baseCoreR * coreScale * 0.60f).coerceAtLeast(1f), center)
+                    }
+                }
+        )
 
         // Only show a minimal icon when microphone permission is missing; keep core pure plasma otherwise.
         if (!micGranted) {
@@ -1258,20 +1039,23 @@ private fun DrawScope.drawElectricLightningBolt(
     amplitude: Float,
     animRad: Float,
     isCardinal: Boolean,
-    coreColor: Color,
     accentColor: Color,
-    mainPath: Path,
-    auxPath: Path
+    accentStroke: Stroke,
+    whiteStroke: Stroke,
+    sparkWidth: Float,
+    mainPath: Path
 ) {
-    // Primary jagged bolt path (half-length, docking crisply on mid double-ring)
     mainPath.reset()
-    val branchFracs = floatArrayOf(0.42f, 0.74f)
-    val branchX = FloatArray(branchFracs.size)
-    val branchY = FloatArray(branchFracs.size)
-    val branchCaptured = BooleanArray(branchFracs.size)
+    val segCount = segments.coerceAtLeast(1)
+    val branchA = segCount / 2
+    val branchB = (segCount * 3) / 4
+    var bAx = cx
+    var bAy = cy
+    var bBx = cx
+    var bBy = cy
 
-    for (s in 0..segments) {
-        val frac = s.toFloat() / segments.coerceAtLeast(1)
+    for (s in 0..segCount) {
+        val frac = s.toFloat() / segCount
         val dist = length * frac
         val offset = computeLightningLateralOffset(
             segmentFrac = frac,
@@ -1283,114 +1067,52 @@ private fun DrawScope.drawElectricLightningBolt(
         val px = cx + dirX * dist + perpX * offset
         val py = cy + dirY * dist + perpY * offset
         if (s == 0) mainPath.moveTo(px, py) else mainPath.lineTo(px, py)
-
-        for (b in branchFracs.indices) {
-            if (!branchCaptured[b] && frac >= branchFracs[b]) {
-                branchCaptured[b] = true
-                branchX[b] = px
-                branchY[b] = py
-            }
+        if (s == branchA) {
+            bAx = px
+            bAy = py
+        } else if (s == branchB) {
+            bBx = px
+            bBy = py
         }
     }
 
-    // 3 stacked plasma strokes scaled cleanly for the tighter half-length arc
+    // 2 crisp stacked strokes (accent plasma + white core) for smooth 60fps rendering.
     drawPath(
         path = mainPath,
-        color = coreColor.copy(alpha = if (isCardinal) 0.36f else 0.28f),
-        style = Stroke(
-            width = (if (isCardinal) 5.2f else 4.0f).dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
+        color = accentColor.copy(alpha = if (isCardinal) 0.90f else 0.78f),
+        style = accentStroke
     )
     drawPath(
         path = mainPath,
-        color = accentColor.copy(alpha = if (isCardinal) 0.90f else 0.80f),
-        style = Stroke(
-            width = (if (isCardinal) 2.1f else 1.7f).dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
-    )
-    drawPath(
-        path = mainPath,
-        color = Color.White.copy(alpha = if (isCardinal) 0.96f else 0.90f),
-        style = Stroke(
-            width = (if (isCardinal) 1.0f else 0.85f).dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
+        color = Color.White.copy(alpha = if (isCardinal) 0.96f else 0.88f),
+        style = whiteStroke
     )
 
-    // Delicate intertwined twin filament for cardinal bolts
-    if (isCardinal) {
-        auxPath.reset()
-        for (s in 0..segments) {
-            val frac = s.toFloat() / segments.coerceAtLeast(1)
-            val dist = length * frac
-            val offset = computeLightningLateralOffset(
-                segmentFrac = frac,
-                boltIndex = boltIndex + 9,
-                segIndex = s,
-                animRad = -animRad,
-                amplitude = amplitude * 0.72f
-            )
-            val px = cx + dirX * dist + perpX * offset
-            val py = cy + dirY * dist + perpY * offset
-            if (s == 0) auxPath.moveTo(px, py) else auxPath.lineTo(px, py)
-        }
-        drawPath(
-            path = auxPath,
-            color = accentColor.copy(alpha = 0.62f),
-            style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = auxPath,
-            color = Color.White.copy(alpha = 0.78f),
-            style = Stroke(width = 0.42.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
-
-    // 2 tight forked micro-tendrils branching at alternating ±24 degrees
-    val baseAngle = kotlin.math.atan2(dirY.toDouble(), dirX.toDouble())
-    val tendrilLen = length * (if (isCardinal) 0.16f else 0.135f)
-    for (b in branchFracs.indices) {
-        if (!branchCaptured[b]) continue
-        val sign = if ((b + boltIndex) % 2 == 0) 1.0 else -1.0
-        val forkRad = (baseAngle + Math.toRadians(24.0 * sign)).toFloat()
-        val fdx = cos(forkRad)
-        val fdy = sin(forkRad)
-        val fpx = -fdy
-        val fpy = fdx
-        val startX = branchX[b]
-        val startY = branchY[b]
-
-        auxPath.reset()
-        auxPath.moveTo(startX, startY)
-        val tSegs = 4
-        for (ts in 1..tSegs) {
-            val tf = ts.toFloat() / tSegs
-            val td = tendrilLen * tf
-            val tJitter = computeLightningLateralOffset(
-                segmentFrac = tf,
-                boltIndex = boltIndex * 3 + b + 30,
-                segIndex = ts,
-                animRad = animRad,
-                amplitude = amplitude * 0.42f
-            )
-            auxPath.lineTo(startX + fdx * td + fpx * tJitter, startY + fdy * td + fpy * tJitter)
-        }
-        drawPath(
-            path = auxPath,
-            color = accentColor.copy(alpha = 0.62f),
-            style = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = auxPath,
-            color = Color.White.copy(alpha = 0.72f),
-            style = Stroke(width = 0.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
+    // 2 lightweight single-segment micro-spark lines instead of nested forked paths.
+    val sparkLen = length * (if (isCardinal) 0.14f else 0.115f)
+    val signA = if (boltIndex % 2 == 0) 1f else -1f
+    val signB = -signA
+    val latScale = 0.42f
+    drawLine(
+        color = accentColor.copy(alpha = 0.65f),
+        start = Offset(bAx, bAy),
+        end = Offset(
+            bAx + (dirX * 0.88f + perpX * 0.46f * signA) * sparkLen,
+            bAy + (dirY * 0.88f + perpY * 0.46f * signA) * sparkLen
+        ),
+        strokeWidth = sparkWidth,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color.White.copy(alpha = 0.72f),
+        start = Offset(bBx, bBy),
+        end = Offset(
+            bBx + (dirX * 0.88f + perpX * latScale * signB) * sparkLen * 0.85f,
+            bBy + (dirY * 0.88f + perpY * latScale * signB) * sparkLen * 0.85f
+        ),
+        strokeWidth = sparkWidth * 0.8f,
+        cap = StrokeCap.Round
+    )
 }
 
 
