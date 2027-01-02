@@ -4897,7 +4897,7 @@ class JarvisEngine private constructor(context: Context) {
             }
             val endpointText = endpointRes?.getOrNull()
             if (endpointRes != null && endpointRes.isFailure) {
-                appendLog(LogLevel.WARNING, "Linked API fetch failed for ${app.displayLabel}: ${endpointRes.exceptionOrNull()?.message}")
+                appendLog(LogLevel.ERROR, "Linked API fetch failed for ${app.displayLabel}: ${endpointRes.exceptionOrNull()?.message}")
             }
             val notifs = if (app.syncNotifications && !app.isWebSource) {
                 com.jarvislite.app.linked.LinkedAppDataVault.getNotifications(app.packageName)
@@ -4915,9 +4915,30 @@ class JarvisEngine private constructor(context: Context) {
                 _state.update { it.copy(isProcessing = false, processingStage = JarvisProcessingStage.NONE, isAnalyzingScreenInsight = false) }
                 if (!app.isWebSource && app.allowControl && MyControlAccessibilityService.isConnected.value) {
                     val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
-                    val openStep = PlannedStep(ActionType.OPEN_APP, "open_app", "pkg:${app.packageName}", "", 2600L, if (isHi) "${app.displayLabel} खोलो" else "Open ${app.displayLabel}")
-                    val readStep = PlannedStep(ActionType.SCREEN_ACTION, "screen_action", "read_screen:$cleanQ", "", 900L, if (isHi) "डेटा पढ़ो" else "Read data")
-                    val backStep = PlannedStep(ActionType.SCREEN_ACTION, "screen_action", "go_back", "", 0L, if (isHi) "वापस आओ" else "Return")
+                    val openStep = PlannedStep(
+                        action = ActionType.OPEN_APP,
+                        rawActionName = "open_app",
+                        target = "pkg:${app.packageName}",
+                        spokenReply = "",
+                        delayAfterMs = 2600L,
+                        title = if (isHi) "${app.displayLabel} खोलो" else "Open ${app.displayLabel}"
+                    )
+                    val readStep = PlannedStep(
+                        action = ActionType.SCREEN_ACTION,
+                        rawActionName = "screen_action",
+                        target = "read_screen:$cleanQ",
+                        spokenReply = "",
+                        delayAfterMs = 900L,
+                        title = if (isHi) "डेटा पढ़ो" else "Read data"
+                    )
+                    val backStep = PlannedStep(
+                        action = ActionType.SCREEN_ACTION,
+                        rawActionName = "screen_action",
+                        target = "go_back",
+                        spokenReply = "",
+                        delayAfterMs = 0L,
+                        title = if (isHi) "वापस आओ" else "Return"
+                    )
                     val quickPeek = AssistantAction(
                         action = openStep.action,
                         rawActionName = openStep.rawActionName,
