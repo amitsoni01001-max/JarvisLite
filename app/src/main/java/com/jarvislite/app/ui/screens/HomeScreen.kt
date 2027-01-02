@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Forum
@@ -103,6 +104,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -111,6 +115,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.jarvislite.app.JarvisApplication
 import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.model.ChatTurn
@@ -149,7 +154,7 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * Electric Arc Plasma + Gold Stark HUD Core (v10.0).
+ * Electric Arc Plasma + Gold Stark HUD Core (v10.0.1).
  * All controls, Apple Notes, Reminders, 3D LiDAR Scanner, Custom Instructions, Operating Manual,
  * permissions, chat, and logs live inside the categorized Apple Control Center sheet.
  */
@@ -201,8 +206,12 @@ fun HomeScreen(
     onDismissTaskPlan: () -> Unit = {},
     onRerunTaskPlan: (String) -> Unit = {},
     onRetryFailedTaskStep: () -> Unit = {},
-    onSkipFailedTaskStep: () -> Unit = {}
+    onSkipFailedTaskStep: () -> Unit = {},
+    onSwitchToSafeMic: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var crashBannerText by remember { mutableStateOf(JarvisApplication.getLastCrashSummary(context)) }
     var controlCenterOpen by rememberSaveable { mutableStateOf(false) }
     var taskDialogOpen by rememberSaveable { mutableStateOf(false) }
     var taskCardExpanded by rememberSaveable(uiState.activeTaskPlan?.id) { mutableStateOf(true) }
@@ -361,6 +370,80 @@ fun HomeScreen(
                                 color = StarkMarkGold,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            if (crashBannerText.isNotBlank()) {
+                val preview = remember(crashBannerText) {
+                    crashBannerText.lineSequence().take(3).joinToString("\n")
+                }
+                Surface(
+                    color = Color(0xE6360D14),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, AppleColors.Red.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = "Diagnostic Alert",
+                                tint = AppleColors.Red,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Last Crash Diagnostic",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFE4E6)
+                            )
+                        }
+                        Text(
+                            text = preview,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFFFFD6DC),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(crashBannerText))
+                                }
+                            ) {
+                                Text("Copy", fontSize = 11.sp, color = Color(0xFFFFE4E6))
+                            }
+                            TextButton(
+                                onClick = {
+                                    onSwitchToSafeMic()
+                                    JarvisApplication.clearLastCrashSummary(context)
+                                    crashBannerText = ""
+                                }
+                            ) {
+                                Text("Safe Mic", fontSize = 11.sp, color = StarkEmerald, fontWeight = FontWeight.SemiBold)
+                            }
+                            TextButton(
+                                onClick = {
+                                    JarvisApplication.clearLastCrashSummary(context)
+                                    crashBannerText = ""
+                                }
+                            ) {
+                                Text("Dismiss", fontSize = 11.sp, color = StarkTextSecondary)
+                            }
                         }
                     }
                 }

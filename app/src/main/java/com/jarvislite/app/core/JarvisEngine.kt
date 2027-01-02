@@ -7,12 +7,12 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.jarvislite.app.JarvisApplication
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.accessibility.ScreenActionTargetParser
 import com.jarvislite.app.ai.CommandPatternLearner
@@ -67,6 +67,7 @@ import com.jarvislite.app.security.BiometricAuthHelper
 import com.jarvislite.app.security.BiometricHardwareStatus
 import com.jarvislite.app.voice.DirectAudioRecorder
 import com.jarvislite.app.voice.JarvisWakeWordManager
+import com.jarvislite.app.voice.MicStabilityPolicy
 import com.jarvislite.app.voice.SpeechRecognizerManager
 import com.jarvislite.app.voice.TextToSpeechManager
 import com.jarvislite.app.voice.VoiceprintEngine
@@ -543,7 +544,6 @@ class JarvisEngine private constructor(context: Context) {
                         _state.update { it.copy(lastMatchedSpeakerName = match.speakerName) }
                     }
                 }
-                playFeedbackTone(ToneGenerator.TONE_PROP_ACK, 55, 40)
                 processCapturedAudio(wavBytes, durationMs)
             }
         },
@@ -599,6 +599,12 @@ class JarvisEngine private constructor(context: Context) {
             } else {
                 handleOsSilencedMic(reason)
             }
+        },
+        onNativeAttemptStart = { stage ->
+            JarvisApplication.markMicNativeAttempt(appContext, stage)
+        },
+        onNativeAttemptClear = {
+            JarvisApplication.clearMicNativeAttempt(appContext)
         }
     )
 
@@ -670,17 +676,41 @@ class JarvisEngine private constructor(context: Context) {
         },
         onDiagnostic = { info ->
             appendLog(LogLevel.INFO, info)
+        },
+        onNativeAttemptStart = { stage ->
+            JarvisApplication.markMicNativeAttempt(appContext, stage)
+        },
+        onNativeAttemptClear = {
+            JarvisApplication.clearMicNativeAttempt(appContext)
         }
     )
 
     init {
         appendLog(
             LogLevel.INFO,
-            "Jarvis v10.0.0 (Crash-Proof Audio, Apple Design, Apple Notes, 3D LiDAR Orb Scan & Voice Reminders) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "Jarvis v10.0.1 (Zero-Crash Mic, Auto-Heal Audio, Apple Design, Notes, 3D LiDAR & Voice Reminders) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
+        val crashedStage = JarvisApplication.consumePreviousMicNativeCrash(appContext)
+        val recoveryDecision = crashedStage?.let { stage ->
+            val currentMode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode())
+            val decision = MicStabilityPolicy.decideRecoveryAfterNativeCrash(currentMode, stage)
+            decision.fallbackMode?.let { fallback ->
+                prefs.setVoiceCaptureMode(fallback.id)
+            }
+            appendLog(LogLevel.SAFETY, decision.userNotice)
+            decision
+        }
         observeAccessibilityState()
         observeScreenRecordState()
         refreshSystemStatuses()
+        if (recoveryDecision != null) {
+            _state.update {
+                it.copy(
+                    lastOverlayError = recoveryDecision.userNotice,
+                    suggestSystemVoicePopup = recoveryDecision.suggestGoogleMicPopup
+                )
+            }
+        }
     }
 
     private fun observeAccessibilityState() {
@@ -1326,104 +1356,110 @@ class JarvisEngine private constructor(context: Context) {
     }
 
     fun startVoiceListening(isAutoRetry: Boolean = false) {
-        refreshSystemStatuses()
-        if (!_state.value.micPermissionGranted) {
-            val msg = "Microphone permission is inactive. Grant RECORD_AUDIO in the app first."
-            appendLog(LogLevel.ERROR, msg)
+        try {
+            refreshSystemStatuses()
+            if (!_state.value.micPermissionGranted) {
+                val msg = "Microphone permission is inactive. Grant RECORD_AUDIO in the app first."
+                appendLog(LogLevel.ERROR, msg)
+                _state.update {
+                    it.copy(
+                        lastOverlayError = msg,
+                        pipeline = it.pipeline.copy(
+                            recognizedSpeech = msg,
+                            speechStatus = PipelineStageStatus.ERROR
+                        )
+                    )
+                }
+                return
+            }
+
+            // Always pause continuous wake-word SpeechRecognizer before opening active mic capture.
+            wakeWordManager.pause()
+
+            handsFreeJob?.cancel()
+            handsFreeJob = null
+            ttsFallbackJob?.cancel()
+            ttsFallbackJob = null
+            speakingIndicatorJob?.cancel()
+            speakingIndicatorJob = null
+            listenStartJob?.cancel()
+            listenStartJob = null
+            pendingAutoListenUtteranceId = null
+            currentListenWasAutoRetry = isAutoRetry
+            triedAndroidFallbackForCurrentTap = false
+            ttsManager.stop()
+            MyControlAccessibilityService.emergencyStopped.set(false)
+
+            val mode = _state.value.voiceCaptureMode
+            val hasKey = prefs.getApiKey().isNotEmpty()
+            val voiceLockRequiresDirect = _state.value.voiceLockEnabled && _state.value.voiceProfiles.any { it.enabled }
+            val useDirectAudio = voiceLockRequiresDirect ||
+                mode == VoiceCaptureMode.GEMINI_AUDIO ||
+                (mode == VoiceCaptureMode.AUTO && hasKey)
+
+            if (useDirectAudio && !hasKey) {
+                val msg = "Gemini Direct Audio needs your API key in Settings. Switching to Android Speech..."
+                appendLog(LogLevel.SAFETY, msg)
+                _state.update { it.copy(lastOverlayError = msg) }
+            }
+
+            val actuallyDirect = useDirectAudio && hasKey
+            usingDirectRecorderForCurrentSession = actuallyDirect
+
+            // Skip exclusive audio focus on quiet Auto-Listen retries so music/YouTube isn't paused repeatedly.
+            if (!isAutoRetry) {
+                requestRecordingAudioFocus()
+            }
+            acquireShortWakeLock(45_000L)
+
             _state.update {
                 it.copy(
-                    lastOverlayError = msg,
-                    pipeline = it.pipeline.copy(
-                        recognizedSpeech = msg,
-                        speechStatus = PipelineStageStatus.ERROR
+                    isListening = true,
+                    isAutoListenQuietCycle = isAutoRetry,
+                    isSpeaking = false,
+                    killSwitchBanner = null,
+                    suggestSystemVoicePopup = false,
+                    lastOverlayError = "",
+                    isHearingSpeech = false,
+                    partialTranscript = "",
+                    activeVoiceEngineLabel = if (actuallyDirect) "Gemini Direct Audio" else "Android Speech",
+                    pipeline = PipelineStatus(
+                        recognizedSpeech = if (isAutoRetry) {
+                            "Auto-Listen active..."
+                        } else if (actuallyDirect) {
+                            "Listening (${it.speechPauseMode.label})... bolte rahiye"
+                        } else {
+                            "Listening (${it.selectedLocale.tag})..."
+                        },
+                        speechStatus = PipelineStageStatus.RUNNING
                     )
                 )
             }
-            return
-        }
 
-        // Always pause continuous wake-word SpeechRecognizer before opening active mic capture.
-        wakeWordManager.pause()
-
-        handsFreeJob?.cancel()
-        handsFreeJob = null
-        ttsFallbackJob?.cancel()
-        ttsFallbackJob = null
-        speakingIndicatorJob?.cancel()
-        speakingIndicatorJob = null
-        listenStartJob?.cancel()
-        listenStartJob = null
-        pendingAutoListenUtteranceId = null
-        currentListenWasAutoRetry = isAutoRetry
-        triedAndroidFallbackForCurrentTap = false
-        ttsManager.stop()
-        MyControlAccessibilityService.emergencyStopped.set(false)
-
-        val mode = _state.value.voiceCaptureMode
-        val hasKey = prefs.getApiKey().isNotEmpty()
-        val voiceLockRequiresDirect = _state.value.voiceLockEnabled && _state.value.voiceProfiles.any { it.enabled }
-        val useDirectAudio = voiceLockRequiresDirect ||
-            mode == VoiceCaptureMode.GEMINI_AUDIO ||
-            (mode == VoiceCaptureMode.AUTO && hasKey)
-
-        if (useDirectAudio && !hasKey) {
-            val msg = "Gemini Direct Audio needs your API key in Settings. Switching to Android Speech..."
-            appendLog(LogLevel.SAFETY, msg)
-            _state.update { it.copy(lastOverlayError = msg) }
-        }
-
-        val actuallyDirect = useDirectAudio && hasKey
-        usingDirectRecorderForCurrentSession = actuallyDirect
-
-        // Skip exclusive audio focus on quiet Auto-Listen retries so music/YouTube isn't paused repeatedly.
-        if (!isAutoRetry) {
-            requestRecordingAudioFocus()
-        }
-        acquireShortWakeLock(45_000L)
-
-        _state.update {
-            it.copy(
-                isListening = true,
-                isAutoListenQuietCycle = isAutoRetry,
-                isSpeaking = false,
-                killSwitchBanner = null,
-                suggestSystemVoicePopup = false,
-                lastOverlayError = "",
-                isHearingSpeech = false,
-                partialTranscript = "",
-                activeVoiceEngineLabel = if (actuallyDirect) "Gemini Direct Audio" else "Android Speech",
-                pipeline = PipelineStatus(
-                    recognizedSpeech = if (isAutoRetry) {
-                        "Auto-Listen active..."
-                    } else if (actuallyDirect) {
-                        "Listening (${it.speechPauseMode.label})... bolte rahiye"
-                    } else {
-                        "Listening (${it.selectedLocale.tag})..."
-                    },
-                    speechStatus = PipelineStageStatus.RUNNING
-                )
-            )
-        }
-
-        val timeoutMs = if (_state.value.handsFreeMode || (_state.value.wakeWordAlwaysOn && wakeWordFallbackToDirectAudio)) {
-            AUTO_LISTEN_TIMEOUT_MS
-        } else {
-            DirectAudioRecorder.DEFAULT_NO_SPEECH_TIMEOUT_MS
-        }
-
-        // Play start beep cleanly BEFORE opening AudioRecord so the beep never poisons noise calibration.
-        // Skip beep entirely on Auto-Listen retries.
-        if (!isAutoRetry && !_state.value.isMuted) {
-            val turbo = _state.value.turboSpeedMode
-            listenStartJob = scope.launch {
-                playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, if (turbo) 40 else 55, 40)
-                delay(if (turbo) 80L else 180L)
-                if (!MyControlAccessibilityService.emergencyStopped.get() && _state.value.isListening) {
-                    launchActiveVoiceCapture(actuallyDirect, timeoutMs)
-                }
+            val timeoutMs = if (_state.value.handsFreeMode || (_state.value.wakeWordAlwaysOn && wakeWordFallbackToDirectAudio)) {
+                AUTO_LISTEN_TIMEOUT_MS
+            } else {
+                DirectAudioRecorder.DEFAULT_NO_SPEECH_TIMEOUT_MS
             }
-        } else {
+
+            // Launch capture immediately without ToneGenerator to avoid AudioFlinger/HAL contention.
             launchActiveVoiceCapture(actuallyDirect, timeoutMs)
+        } catch (t: Throwable) {
+            val detail = t.message ?: t.javaClass.simpleName
+            JarvisApplication.saveDiagnosticMessage(appContext, "MicStartError", detail)
+            appendLog(LogLevel.ERROR, "Mic start error: $detail")
+            abandonAudioFocus()
+            releaseWakeLock()
+            _state.update {
+                it.copy(
+                    isListening = false,
+                    isHearingSpeech = false,
+                    isAutoListenQuietCycle = false,
+                    voiceRmsLevel = 0f,
+                    lastOverlayError = "Mic start error: $detail",
+                    suggestSystemVoicePopup = true
+                )
+            }
         }
     }
 
@@ -1496,7 +1532,6 @@ class JarvisEngine private constructor(context: Context) {
         consecutiveEmptyAutoListenCount = 0
         consecutiveAutoErrorCount = 0
         val hasVoiceLock = _state.value.voiceLockEnabled && _state.value.voiceProfiles.any { it.enabled }
-        playFeedbackTone(ToneGenerator.TONE_PROP_BEEP, 55, 50)
         appendLog(LogLevel.SPEECH, "Wake word 'Jarvis' detected: \"$fullTranscript\"")
         if (!hasVoiceLock && commandAfterWake.isNotBlank() && !isPartial) {
             handleTranscript(commandAfterWake, "wake-word")
@@ -4231,16 +4266,9 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun playFeedbackTone(toneType: Int, durationMs: Int, volume: Int = 45) {
-        if (_state.value.isMuted) return
-        runCatching {
-            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, volume.coerceIn(0, 100))
-            tg.startTone(toneType, durationMs)
-            scope.launch {
-                delay(durationMs + 150L)
-                runCatching { tg.release() }
-            }
-        }
+        // Disabled in v10.0.1 to prevent native ToneGenerator/AudioFlinger contention with AudioRecord.
     }
 
     /**
@@ -4794,7 +4822,6 @@ class JarvisEngine private constructor(context: Context) {
             is VoiceprintEngine.VoiceprintExtractionResult.Success -> {
                 enrollmentSamples.add(res.embedding)
                 val count = enrollmentSamples.size
-                playFeedbackTone(ToneGenerator.TONE_PROP_ACK, 55, 45)
                 if (count < 3) {
                     releaseWakeLock()
                     val promptHint = if (count == 1) {

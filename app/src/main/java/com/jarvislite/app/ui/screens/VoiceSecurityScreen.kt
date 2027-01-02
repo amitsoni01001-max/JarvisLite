@@ -880,7 +880,7 @@ private fun VoiceLockTabContent(
             Text("Noise Cancellation & Stray-Voice Filter", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StarkMarkGold)
         }
         Text(
-            "Hardware NoiseSuppressor + EchoCanceler + 120Hz High-Pass + FFT Spectral Subtraction fan/TV/background noise kaat deta hai.",
+            "Safe Software DSP (120Hz High-Pass + FFT Spectral Subtraction — zero hardware HAL crash risk) fan/TV/background noise kaat deta hai.",
             fontSize = 11.5.sp,
             color = StarkTextSecondary
         )

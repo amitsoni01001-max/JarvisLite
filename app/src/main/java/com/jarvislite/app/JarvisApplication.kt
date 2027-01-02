@@ -26,6 +26,9 @@ class JarvisApplication : Application() {
     companion object {
         private const val CRASH_PREFS_NAME = "jarvislite_crash_diag"
         private const val KEY_LAST_CRASH = "last_crash_summary"
+        private const val KEY_MIC_IN_PROGRESS = "mic_native_in_progress"
+        private const val KEY_MIC_STAGE = "mic_native_stage"
+        private const val KEY_MIC_TS = "mic_native_ts"
 
         fun saveCrashSummary(context: Context, throwable: Throwable) {
             val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
@@ -35,6 +38,58 @@ class JarvisApplication : Application() {
                 .edit()
                 .putString(KEY_LAST_CRASH, summary.take(900))
                 .commit()
+        }
+
+        fun saveDiagnosticMessage(context: Context, tag: String, message: String) {
+            runCatching {
+                val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val summary = "[$timestamp] $tag: $message"
+                context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_LAST_CRASH, summary.take(900))
+                    .commit()
+            }
+        }
+
+        fun markMicNativeAttempt(context: Context, stage: String) {
+            runCatching {
+                context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_MIC_IN_PROGRESS, true)
+                    .putString(KEY_MIC_STAGE, stage)
+                    .putLong(KEY_MIC_TS, System.currentTimeMillis())
+                    .commit()
+            }
+        }
+
+        fun clearMicNativeAttempt(context: Context) {
+            runCatching {
+                context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_MIC_IN_PROGRESS, false)
+                    .remove(KEY_MIC_STAGE)
+                    .commit()
+            }
+        }
+
+        fun consumePreviousMicNativeCrash(context: Context): String? {
+            return runCatching {
+                val prefs = context.getSharedPreferences(CRASH_PREFS_NAME, Context.MODE_PRIVATE)
+                if (!prefs.getBoolean(KEY_MIC_IN_PROGRESS, false)) {
+                    return@runCatching null
+                }
+                val stage = prefs.getString(KEY_MIC_STAGE, "Mic:unknown").orEmpty().ifBlank { "Mic:unknown" }
+                prefs.edit()
+                    .putBoolean(KEY_MIC_IN_PROGRESS, false)
+                    .remove(KEY_MIC_STAGE)
+                    .commit()
+                saveDiagnosticMessage(
+                    context,
+                    "NativeMicCrash",
+                    "Previous mic session stopped abruptly at $stage — safe recovery triggered."
+                )
+                stage
+            }.getOrNull()
         }
 
         fun getLastCrashSummary(context: Context): String {

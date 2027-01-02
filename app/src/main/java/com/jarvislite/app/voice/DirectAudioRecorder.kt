@@ -4,8 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import com.jarvislite.app.model.NoiseCancellationLevel
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -21,10 +19,11 @@ import kotlin.math.min
 /**
  * Direct microphone recorder using Android AudioRecord (16kHz, 16-bit mono PCM -> WAV).
  *
- * v10.0 CRASH-PROOF RELIABILITY:
- * - CoroutineExceptionHandler + full try/catch/finally across AudioRecord init, FX, and read loop.
- * - Immediate VAD right after 64ms settle; OEM-safe AudioSource priority (VOICE_RECOGNITION -> MIC).
- * - Adaptive silence cutoff + hardware NoiseSuppressor & AcousticEchoCanceler (runCatching guarded).
+ * v10.0.1 ZERO-CRASH MIC STABILITY:
+ * - Removes hardware NoiseSuppressor/AcousticEchoCanceler JNI calls (major SIGABRT/SIGSEGV trigger on OEM HALs).
+ *   Pure-Kotlin AudioDspProcessor (120Hz High-Pass + STFT Spectral Subtraction) handles denoising safely.
+ * - Uses OEM-safe AudioSource priority (MIC -> VOICE_RECOGNITION -> DEFAULT, never VOICE_COMMUNICATION).
+ * - Reports synchronous native-crash sentinel start/clear hooks and throttles RMS callbacks (~85ms).
  */
 class DirectAudioRecorder(
     private val onListeningChanged: (Boolean) -> Unit,
@@ -33,11 +32,14 @@ class DirectAudioRecorder(
     private val onStatusUpdate: (String) -> Unit,
     private val onAudioCaptured: (wavBytes: ByteArray, cleanPcm: ShortArray, durationMs: Long) -> Unit,
     private val onError: (String) -> Unit,
-    private val onMicSilencedByOs: (String) -> Unit = {}
+    private val onMicSilencedByOs: (String) -> Unit = {},
+    private val onNativeAttemptStart: (String) -> Unit = {},
+    private val onNativeAttemptClear: () -> Unit = {}
 ) {
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         isRecordingActive = false
+        runCatching { onNativeAttemptClear() }
         scope.launch(Dispatchers.Main.immediate) {
             onRmsChanged(0f)
             onSpeechDetectedChanged(false)
@@ -71,33 +73,22 @@ class DirectAudioRecorder(
 
         recordingJob = scope.launch {
             var recorder: AudioRecord? = null
-            var noiseSuppressor: NoiseSuppressor? = null
-            var echoCanceler: AcousticEchoCanceler? = null
+            var nativeAttemptCleared = false
 
-            fun attachHardwareFx(target: AudioRecord) {
-                if (noiseCancellationLevel == NoiseCancellationLevel.OFF) return
-                val sessionId = runCatching { target.audioSessionId }.getOrDefault(0)
-                if (sessionId == 0) return
-                runCatching {
-                    if (NoiseSuppressor.isAvailable()) {
-                        noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-                    }
-                }
-                runCatching {
-                    if (AcousticEchoCanceler.isAvailable()) {
-                        echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
-                    }
+            fun clearNativeAttemptOnce() {
+                if (!nativeAttemptCleared) {
+                    nativeAttemptCleared = true
+                    runCatching { onNativeAttemptClear() }
                 }
             }
 
-            fun releaseRecorderAndFx() {
-                runCatching { noiseSuppressor?.release() }
-                noiseSuppressor = null
-                runCatching { echoCanceler?.release() }
-                echoCanceler = null
-                runCatching { recorder?.stop() }
-                runCatching { recorder?.release() }
+            fun releaseRecorder() {
+                val target = recorder
                 recorder = null
+                if (target != null) {
+                    runCatching { target.stop() }
+                    runCatching { target.release() }
+                }
             }
 
             try {
@@ -113,8 +104,10 @@ class DirectAudioRecorder(
                 }
 
                 val bufferBytes = max(minBufBytes * 2, sampleRate / 5 * 2) // >= 200ms buffer
-                val created = createRecorder(noiseCancellationLevel, sampleRate, channelConfig, audioFormat, bufferBytes)
+                runCatching { onNativeAttemptStart(MicStabilityPolicy.STAGE_DIRECT_AUDIO_INIT) }
+                val created = createRecorder(sampleRate, channelConfig, audioFormat, bufferBytes)
                 if (created == null) {
+                    clearNativeAttemptOnce()
                     emitMain {
                         onError("Could not initialize microphone AudioRecord. Check Mic permission or close other mic apps.")
                     }
@@ -123,8 +116,7 @@ class DirectAudioRecorder(
 
                 recorder = created.first
                 var activeSource = created.second
-                var retriedWithMic = (activeSource == MediaRecorder.AudioSource.MIC)
-                attachHardwareFx(created.first)
+                var retriedAlternateSource = false
 
                 val maxSec = if (enrollmentMode) ENROLLMENT_MAX_DURATION_SECONDS else MAX_DURATION_SECONDS
                 val maxSamples = sampleRate * maxSec
@@ -144,11 +136,14 @@ class DirectAudioRecorder(
                 }
 
                 val activeRecorderInit = recorder ?: run {
+                    clearNativeAttemptOnce()
                     emitMain { onError("Microphone unavailable.") }
                     return@launch
                 }
+                runCatching { onNativeAttemptStart(MicStabilityPolicy.STAGE_DIRECT_AUDIO_START) }
                 activeRecorderInit.startRecording()
                 if (activeRecorderInit.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    clearNativeAttemptOnce()
                     emitMain { onError("Microphone failed to enter RECORDING state.") }
                     return@launch
                 }
@@ -161,6 +156,7 @@ class DirectAudioRecorder(
                 }
 
                 var startTimeMs = System.currentTimeMillis()
+                var lastRmsEmitMs = 0L
                 var calibRmsSum = 0f
                 var calibCount = 0
                 var ambientRms = 0.02f
@@ -179,11 +175,22 @@ class DirectAudioRecorder(
 
                 while (!cancelRequested.get() && totalSamples < maxSamples) {
                     val activeRec = recorder ?: break
-                    val readCount = activeRec.read(rawChunk, 0, rawChunk.size)
-                    if (readCount <= 0) {
+                    val readCount = runCatching {
+                        activeRec.read(rawChunk, 0, rawChunk.size)
+                    }.getOrDefault(AudioRecord.ERROR_INVALID_OPERATION)
+                    if (readCount < 0) {
+                        clearNativeAttemptOnce()
+                        if (!stopRequested.get()) {
+                            emitMain { onError("AudioRecord read error ($readCount). Switching to safe mic mode.") }
+                            return@launch
+                        }
+                        break
+                    }
+                    if (readCount == 0) {
                         if (stopRequested.get()) break
                         continue
                     }
+                    clearNativeAttemptOnce()
 
                     // Keep raw PCM in captured[] from sample 0 so first syllable is never clipped.
                     val copyLen = min(readCount, maxSamples - totalSamples)
@@ -205,18 +212,26 @@ class DirectAudioRecorder(
                     val nowMs = System.currentTimeMillis()
                     val elapsedMs = nowMs - startTimeMs
 
-                    emitMain { onRmsChanged(rms) }
+                    if (MicStabilityPolicy.shouldEmitRms(nowMs, lastRmsEmitMs)) {
+                        lastRmsEmitMs = nowMs
+                        emitMain { onRmsChanged(rms) }
+                    }
 
-                    // Seamless 1-time fallback from VOICE_RECOGNITION/VOICE_COMMUNICATION to MIC if zero frames arrive.
+                    // Seamless 1-time fallback between MIC and VOICE_RECOGNITION if zero frames arrive (no hardware FX).
                     if (elapsedMs >= ZERO_RETRY_MIC_MS &&
                         maxPeakAbs == 0 &&
-                        !retriedWithMic &&
+                        !retriedAlternateSource &&
                         !stopRequested.get()
                     ) {
-                        retriedWithMic = true
+                        retriedAlternateSource = true
+                        val fallbackSource = if (activeSource == MediaRecorder.AudioSource.MIC) {
+                            MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        } else {
+                            MediaRecorder.AudioSource.MIC
+                        }
                         val fallbackRec = runCatching {
                             AudioRecord(
-                                MediaRecorder.AudioSource.MIC,
+                                fallbackSource,
                                 sampleRate,
                                 channelConfig,
                                 audioFormat,
@@ -224,10 +239,9 @@ class DirectAudioRecorder(
                             )
                         }.getOrNull()
                         if (fallbackRec != null && fallbackRec.state == AudioRecord.STATE_INITIALIZED) {
-                            releaseRecorderAndFx()
+                            releaseRecorder()
                             recorder = fallbackRec
-                            activeSource = MediaRecorder.AudioSource.MIC
-                            attachHardwareFx(fallbackRec)
+                            activeSource = fallbackSource
                             runCatching { fallbackRec.startRecording() }
                             hpFilter.reset()
                             totalSamples = 0
@@ -240,6 +254,7 @@ class DirectAudioRecorder(
                             speechLikeChunksTotal = 0
                             lastReportedSec = 0
                             startTimeMs = System.currentTimeMillis()
+                            lastRmsEmitMs = 0L
                             continue
                         } else {
                             fallbackRec?.let { runCatching { it.release() } }
@@ -429,7 +444,8 @@ class DirectAudioRecorder(
                 }
             } finally {
                 isRecordingActive = false
-                releaseRecorderAndFx()
+                clearNativeAttemptOnce()
+                releaseRecorder()
             }
         }
     }
@@ -454,30 +470,12 @@ class DirectAudioRecorder(
 
     @SuppressLint("MissingPermission")
     private fun createRecorder(
-        noiseCancellationLevel: NoiseCancellationLevel,
         sampleRate: Int,
         channelConfig: Int,
         audioFormat: Int,
         bufferBytes: Int
     ): Pair<AudioRecord, Int>? {
-        val sources = when (noiseCancellationLevel) {
-            NoiseCancellationLevel.AGGRESSIVE -> listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-            NoiseCancellationLevel.STANDARD -> listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-            NoiseCancellationLevel.OFF -> listOf(
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-        }
+        val sources = MicStabilityPolicy.preferredAudioSourceIds()
         for (source in sources) {
             val rec = runCatching {
                 AudioRecord(source, sampleRate, channelConfig, audioFormat, bufferBytes)
@@ -509,7 +507,7 @@ class DirectAudioRecorder(
         private const val ZERO_RETRY_MIC_MS = 450L
         private const val ZERO_AUDIO_DETECT_MS = 950L
         private const val MIN_SPEECH_MS = 280L
-        private const val MAX_DURATION_SECONDS = 60
+        private const val MAX_DURATION_SECONDS = MicStabilityPolicy.SAFE_MAX_RECORDING_SECONDS
         private const val ENROLLMENT_MAX_DURATION_SECONDS = 4
     }
 }

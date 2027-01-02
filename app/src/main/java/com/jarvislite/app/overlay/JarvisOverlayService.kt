@@ -49,6 +49,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.jarvislite.app.JarvisApplication
 import com.jarvislite.app.MainActivity
 import com.jarvislite.app.R
 import com.jarvislite.app.accessibility.MyControlAccessibilityService
@@ -65,6 +66,7 @@ import com.jarvislite.app.model.TaskRunStatus
 import com.jarvislite.app.model.TaskStepStatus
 import com.jarvislite.app.model.TapVisualEvent
 import com.jarvislite.app.model.computeLightningLateralOffset
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,17 +80,31 @@ import kotlin.math.sqrt
 /**
  * Lightweight WindowManager Floating Jarvis Orb & Translucent Sci-Fi Command HUD service.
  *
- * v9.7 (J.A.R.V.I.S. · Mr.Amit Edition):
- * - Photo-matched translucent cyan-glass chamfered HUD frame with side rails, vents, and reticles.
- * - Live Orb HUD Customizer (transparency, show/hide/remove built-in buttons, custom & linked-app buttons).
- * - Voice Task, Type Task launcher, and Retry/Skip Floating Step Tracker right over any app.
+ * v10.0.1 (Zero-Crash Mic & Bulletproof Android 14/15 FGS Edition):
+ * - CoroutineExceptionHandler + START_NOT_STICKY + guarded FGS fallback (SPECIAL_USE when MICROPHONE FGS blocked).
+ * - Caches chip/status signatures to eliminate 31/sec GradientDrawable thrashing while listening.
  */
 class JarvisOverlayService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val overlayExceptionHandler = CoroutineExceptionHandler { _, t ->
+        runCatching {
+            JarvisApplication.saveDiagnosticMessage(
+                applicationContext,
+                "OverlayScope",
+                t.message ?: t.javaClass.simpleName
+            )
+            if (::engine.isInitialized) {
+                engine.logUiMessage(
+                    LogLevel.ERROR,
+                    "Overlay error recovered: ${t.message ?: t.javaClass.simpleName}"
+                )
+            }
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + overlayExceptionHandler)
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var engine: JarvisEngine
-    private lateinit var windowManager: WindowManager
+    private var windowManager: WindowManager? = null
     private lateinit var layoutParams: WindowManager.LayoutParams
 
     private var rootView: LinearLayout? = null
@@ -145,14 +161,19 @@ class JarvisOverlayService : Service() {
     private var dockedRight: Boolean = true
     private var hudExpanded: Boolean = false
     private var micFgsActive: Boolean = false
+    private var micFgsBlockedByOs: Boolean = false
+    private var foregroundStartedOnce: Boolean = false
 
     private var lastShownText: String = ""
     private var lastDisplayedReplyId: Long = 0L
     private var lastDisplayedErrorText: String = ""
     private var lastNotificationSignature: String = ""
+    private var lastChipSignature: String = ""
+    private var lastActiveStatusSignature: String = ""
 
     private val hideStatusRunnable = Runnable {
         statusPill?.visibility = View.GONE
+        lastActiveStatusSignature = ""
     }
 
     private val hideTaskCardRunnable = Runnable {
@@ -166,59 +187,108 @@ class JarvisOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        engine = JarvisEngine.getInstance(applicationContext)
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        dockedRight = engine.isOverlayDockedRight()
-        createNotificationChannel()
-        startForegroundSafely(engine.state.value)
+        runCatching {
+            engine = JarvisEngine.getInstance(applicationContext)
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            dockedRight = engine.isOverlayDockedRight()
+            createNotificationChannel()
+            startForegroundSafely(engine.state.value)
 
-        if (!Settings.canDrawOverlays(this)) {
-            engine.logUiMessage(LogLevel.ERROR, "Overlay permission missing. Floating Jarvis Orb stopped.")
+            if (windowManager == null) {
+                engine.logUiMessage(LogLevel.ERROR, "WindowManager unavailable. Floating Jarvis Orb stopped.")
+                stopSelf()
+                return
+            }
+
+            if (!Settings.canDrawOverlays(this)) {
+                engine.logUiMessage(LogLevel.ERROR, "Overlay permission missing. Floating Jarvis Orb stopped.")
+                stopSelf()
+                return
+            }
+
+            attachOverlayView()
+            engine.setOverlayRunning(true, micFgsActive)
+            engine.logUiMessage(
+                LogLevel.INFO,
+                "Floating Jarvis HUD started (${if (micFgsActive) "BG Mic FGS active" else "specialUse FGS"}). Tap orb to speak or HUD for controls."
+            )
+            observeEngineState()
+            observeTapReticleEvents()
+        }.onFailure { err ->
+            JarvisApplication.saveDiagnosticMessage(
+                applicationContext,
+                "OverlayCreate",
+                err.message ?: err.javaClass.simpleName
+            )
+            runCatching {
+                createNotificationChannel()
+                if (!foregroundStartedOnce) {
+                    val fallback = buildMinimalFallbackNotification()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            fallback,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, fallback)
+                    }
+                    foregroundStartedOnce = true
+                }
+            }
             stopSelf()
-            return
         }
-
-        attachOverlayView()
-        engine.setOverlayRunning(true, micFgsActive)
-        engine.logUiMessage(
-            LogLevel.INFO,
-            "Floating Jarvis HUD started (${if (micFgsActive) "BG Mic FGS active" else "specialUse FGS"}). Tap orb to speak or HUD for controls."
-        )
-        observeEngineState()
-        observeTapReticleEvents()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
+        runCatching {
+            if (!::engine.isInitialized) {
+                engine = JarvisEngine.getInstance(applicationContext)
+            }
+            val action = intent?.action
+            if (action == ACTION_STOP) {
                 engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb stopped from notification.")
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_CANCEL_CMD -> {
-                engine.cancelCurrentCommand()
-                showTemporaryStatus("Command stopped — Ready", isError = false, autoHide = true)
-            }
-            ACTION_LISTEN -> {
-                if (hudExpanded) toggleHudExpanded()
-                engine.toggleVoiceListening()
-            }
-            ACTION_TOGGLE_CAST -> {
-                engine.setScreenCastEnabled(!engine.state.value.screenCastEnabled)
-            }
-            ACTION_TOGGLE_AUTOLISTEN -> {
-                engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
-            }
-            ACTION_REFRESH_FGS -> {
+            if (!foregroundStartedOnce) {
+                createNotificationChannel()
                 startForegroundSafely(engine.state.value)
-                engine.setOverlayRunning(true, micFgsActive)
-                engine.logUiMessage(
-                    LogLevel.INFO,
-                    "Refreshed foreground service (BG Mic FGS=${if (micFgsActive) "ON" else "OFF"})."
-                )
             }
+            when (action) {
+                ACTION_CANCEL_CMD -> {
+                    engine.cancelCurrentCommand()
+                    showTemporaryStatus("Command stopped — Ready", isError = false, autoHide = true)
+                }
+                ACTION_LISTEN -> {
+                    if (hudExpanded) toggleHudExpanded()
+                    engine.toggleVoiceListening()
+                }
+                ACTION_TOGGLE_CAST -> {
+                    engine.setScreenCastEnabled(!engine.state.value.screenCastEnabled)
+                }
+                ACTION_TOGGLE_AUTOLISTEN -> {
+                    engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
+                }
+                ACTION_REFRESH_FGS -> {
+                    if (!micFgsBlockedByOs) {
+                        startForegroundSafely(engine.state.value)
+                        engine.setOverlayRunning(true, micFgsActive)
+                        engine.logUiMessage(
+                            LogLevel.INFO,
+                            "Refreshed foreground service (BG Mic FGS=${if (micFgsActive) "ON" else "OFF"})."
+                        )
+                    }
+                }
+            }
+        }.onFailure { err ->
+            JarvisApplication.saveDiagnosticMessage(
+                applicationContext,
+                "OverlayCmd",
+                err.message ?: err.javaClass.simpleName
+            )
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -243,9 +313,11 @@ class JarvisOverlayService : Service() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        val notification = buildNotification(state)
+        val notification = runCatching { buildNotification(state) }
+            .getOrElse { buildMinimalFallbackNotification() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val preferredType = if (hasMic) {
+            val tryMic = hasMic && !micFgsBlockedByOs
+            val preferredType = if (tryMic) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
@@ -253,47 +325,81 @@ class JarvisOverlayService : Service() {
             }
             try {
                 startForeground(NOTIFICATION_ID, notification, preferredType)
-                micFgsActive = hasMic
+                micFgsActive = tryMic
+                foregroundStartedOnce = true
             } catch (t: Throwable) {
                 micFgsActive = false
+                if (tryMic) micFgsBlockedByOs = true
                 runCatching {
                     startForeground(
                         NOTIFICATION_ID,
                         notification,
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                     )
+                    foregroundStartedOnce = true
                 }.onFailure { fallbackErr ->
-                    engine.logUiMessage(
-                        LogLevel.ERROR,
-                        "Overlay foreground service blocked by OS (${t.javaClass.simpleName}/${fallbackErr.javaClass.simpleName})."
+                    JarvisApplication.saveDiagnosticMessage(
+                        applicationContext,
+                        "OverlayFGS",
+                        "Blocked by OS (${t.javaClass.simpleName}/${fallbackErr.javaClass.simpleName})"
                     )
-                    stopSelf()
+                    if (::engine.isInitialized) {
+                        engine.logUiMessage(
+                            LogLevel.ERROR,
+                            "Overlay foreground service blocked by OS (${t.javaClass.simpleName}/${fallbackErr.javaClass.simpleName})."
+                        )
+                    }
+                    if (!foregroundStartedOnce) {
+                        stopSelf()
+                    }
                 }
             }
         } else {
             micFgsActive = hasMic
             runCatching {
                 startForeground(NOTIFICATION_ID, notification)
+                foregroundStartedOnce = true
             }.onFailure { err ->
-                engine.logUiMessage(
-                    LogLevel.ERROR,
-                    "Overlay foreground start failed: ${err.message ?: err.javaClass.simpleName}"
+                JarvisApplication.saveDiagnosticMessage(
+                    applicationContext,
+                    "OverlayFGS",
+                    err.message ?: err.javaClass.simpleName
                 )
-                stopSelf()
+                if (::engine.isInitialized) {
+                    engine.logUiMessage(
+                        LogLevel.ERROR,
+                        "Overlay foreground start failed: ${err.message ?: err.javaClass.simpleName}"
+                    )
+                }
+                if (!foregroundStartedOnce) {
+                    stopSelf()
+                }
             }
         }
     }
 
+    private fun buildMinimalFallbackNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_jarvis)
+            .setContentTitle("Jarvis")
+            .setContentText("Floating assistant active")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
     private fun createNotificationChannel() {
-        val nm = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.overlay_notification_channel),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            setShowBadge(false)
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.overlay_notification_channel),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
     }
 
     private fun buildNotification(state: AssistantUiState): Notification {
@@ -726,7 +832,7 @@ class JarvisOverlayService : Service() {
                         val curW = container.width.takeIf { it > 0 } ?: orbSize
                         params.x = (dragStartWinX + dx).coerceIn(0, (screenW - curW).coerceAtLeast(0))
                         params.y = (dragStartWinY + dy).coerceIn(dp(24), (curScreenH - orbSize - dp(32)).coerceAtLeast(dp(24)))
-                        runCatching { windowManager.updateViewLayout(container, params) }
+                        runCatching { windowManager?.updateViewLayout(container, params) }
                     }
                     true
                 }
@@ -771,8 +877,14 @@ class JarvisOverlayService : Service() {
         confirmAllowSafeBtn = allowSafeBtn
         layoutParams = params
 
+        val wm = windowManager
+        if (wm == null) {
+            engine.logUiMessage(LogLevel.ERROR, "WindowManager unavailable — floating orb skipped.")
+            stopSelf()
+            return
+        }
         runCatching {
-            windowManager.addView(container, params)
+            wm.addView(container, params)
         }.onFailure { e ->
             engine.logUiMessage(LogLevel.ERROR, "Failed to attach floating orb: ${e.message}")
             stopSelf()
@@ -800,7 +912,7 @@ class JarvisOverlayService : Service() {
             interpolator = DecelerateInterpolator()
             addUpdateListener { va ->
                 params.x = va.animatedValue as Int
-                runCatching { windowManager.updateViewLayout(container, params) }
+                runCatching { windowManager?.updateViewLayout(container, params) }
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -819,7 +931,7 @@ class JarvisOverlayService : Service() {
         container.gravity = if (toRight) Gravity.END else Gravity.START
         params.gravity = Gravity.TOP or (if (toRight) Gravity.END else Gravity.START)
         params.x = dp(6)
-        runCatching { windowManager.updateViewLayout(container, params) }
+        runCatching { windowManager?.updateViewLayout(container, params) }
     }
 
     private fun toggleHudExpanded() {
@@ -1764,13 +1876,21 @@ class JarvisOverlayService : Service() {
     private fun detachOverlayView() {
         val view = rootView ?: return
         rootView = null
-        runCatching { windowManager.removeView(view) }
+        runCatching { windowManager?.removeView(view) }
     }
 
     private fun observeEngineState() {
         scope.launch {
             engine.state.collect { state ->
-                renderState(state)
+                runCatching {
+                    renderState(state)
+                }.onFailure { err ->
+                    JarvisApplication.saveDiagnosticMessage(
+                        applicationContext,
+                        "OverlayRender",
+                        err.message ?: err.javaClass.simpleName
+                    )
+                }
             }
         }
     }
@@ -1780,7 +1900,7 @@ class JarvisOverlayService : Service() {
             MyControlAccessibilityService.tapVisualEvent.collect { event ->
                 if (event != null && event.timestampMs > lastTapTimestamp) {
                     lastTapTimestamp = event.timestampMs
-                    showTapReticle(event)
+                    runCatching { showTapReticle(event) }
                 }
             }
         }
@@ -1788,6 +1908,7 @@ class JarvisOverlayService : Service() {
 
     private fun showTapReticle(event: TapVisualEvent) {
         if (!Settings.canDrawOverlays(this)) return
+        val wm = windowManager ?: return
         val sizePx = dp(76)
         val half = sizePx / 2
         val targetX = (event.xPx - half).toInt()
@@ -1807,7 +1928,7 @@ class JarvisOverlayService : Service() {
                 x = targetX
                 y = targetY
             }
-            val added = runCatching { windowManager.addView(rv, lp) }.isSuccess
+            val added = runCatching { wm.addView(rv, lp) }.isSuccess
             if (!added) return
             reticleView = rv
             reticleParams = lp
@@ -1816,7 +1937,7 @@ class JarvisOverlayService : Service() {
         reticleParams?.let { lp ->
             lp.x = targetX
             lp.y = targetY
-            runCatching { windowManager.updateViewLayout(view, lp) }
+            runCatching { wm.updateViewLayout(view, lp) }
         }
         view.visibility = View.VISIBLE
         view.playPulse {
@@ -1829,7 +1950,7 @@ class JarvisOverlayService : Service() {
         reticleView = null
         reticleParams = null
         rv.cancelAnimation()
-        runCatching { windowManager.removeView(rv) }
+        runCatching { windowManager?.removeView(rv) }
     }
 
     private fun buildFloatingInsightCard(): LinearLayout {
@@ -2111,12 +2232,16 @@ class JarvisOverlayService : Service() {
                 chipTextColor = coreArgb
             }
         }
-        hudToggleChip?.text = chipLabel
-        hudToggleChip?.setTextColor(chipTextColor)
-        hudToggleChip?.background = GradientDrawable().apply {
-            setColor(chipBgColor)
-            cornerRadius = dp(10).toFloat()
-            setStroke(dp(1), chipBorderColor)
+        val chipSig = "$chipLabel|$chipBgColor|$chipBorderColor|$chipTextColor"
+        if (chipSig != lastChipSignature) {
+            lastChipSignature = chipSig
+            hudToggleChip?.text = chipLabel
+            hudToggleChip?.setTextColor(chipTextColor)
+            hudToggleChip?.background = GradientDrawable().apply {
+                setColor(chipBgColor)
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), chipBorderColor)
+            }
         }
 
         val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null || state.totalStepsCount > 1
@@ -2256,6 +2381,7 @@ class JarvisOverlayService : Service() {
         if (engine.isUiVisible()) {
             mainHandler.removeCallbacks(hideStatusRunnable)
             statusPill?.visibility = View.GONE
+            lastActiveStatusSignature = ""
             return
         }
 
@@ -2268,6 +2394,7 @@ class JarvisOverlayService : Service() {
         if (state.isListening && state.isAutoListenQuietCycle && !state.isHearingSpeech) {
             mainHandler.removeCallbacks(hideStatusRunnable)
             statusPill?.visibility = View.GONE
+            lastActiveStatusSignature = ""
             return
         }
 
@@ -2284,16 +2411,21 @@ class JarvisOverlayService : Service() {
                 state.isProcessing -> state.partialTranscript.ifBlank { "विश्लेषण कर रही हूँ..." }
                 else -> state.latestAssistantReply.ifBlank { "Speaking..." }
             }
-            lastShownText = activeText
-            showTemporaryStatus(
-                text = activeText,
-                isError = false,
-                autoHide = false,
-                borderHex = colorToHex(accentArgb),
-                bgHex = colorToHex(darkTintBg(coreArgb))
-            )
+            val activeSig = "$activeText|$coreArgb|$accentArgb"
+            if (activeSig != lastActiveStatusSignature || statusPill?.visibility != View.VISIBLE) {
+                lastActiveStatusSignature = activeSig
+                lastShownText = activeText
+                showTemporaryStatus(
+                    text = activeText,
+                    isError = false,
+                    autoHide = false,
+                    borderHex = colorToHex(accentArgb),
+                    bgHex = colorToHex(darkTintBg(coreArgb))
+                )
+            }
             return
         }
+        lastActiveStatusSignature = ""
 
         // Idle popups: show each brand-new result or error ONCE (never repeat stale commands!).
         when {

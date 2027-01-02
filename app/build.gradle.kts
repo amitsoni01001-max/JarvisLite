@@ -12,8 +12,8 @@ android {
         applicationId = "com.jarvislite.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "10.0.0"
+        versionCode = 22
+        versionName = "10.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

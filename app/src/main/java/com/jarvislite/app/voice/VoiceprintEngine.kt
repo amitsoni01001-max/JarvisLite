@@ -340,19 +340,19 @@ object VoiceprintEngine {
             )
         }
 
-        val extraction = extractEmbedding(pcm, SAMPLE_RATE)
-        if (extraction is VoiceprintExtractionResult.InsufficientSpeech) {
-            return VoiceMatchResult(
-                matched = false,
-                speakerName = null,
-                profileId = null,
-                bestScore = 0f,
-                threshold = sensitivity.threshold,
-                reason = extraction.reason
-            )
+        val queryEmbedding = when (val extraction = extractEmbedding(pcm, SAMPLE_RATE)) {
+            is VoiceprintExtractionResult.InsufficientSpeech -> {
+                return VoiceMatchResult(
+                    matched = false,
+                    speakerName = null,
+                    profileId = null,
+                    bestScore = 0f,
+                    threshold = sensitivity.threshold,
+                    reason = extraction.reason
+                )
+            }
+            is VoiceprintExtractionResult.Success -> extraction.embedding
         }
-
-        val queryEmbedding = (extraction as VoiceprintExtractionResult.Success).embedding
         var bestProfile: VoiceProfile? = null
         var bestScore = -1f
         for (profile in activeProfiles) {

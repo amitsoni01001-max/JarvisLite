@@ -688,7 +688,12 @@ class MainActivity : ComponentActivity() {
                                 onDismissTaskPlan = { assistantViewModel.dismissActiveTaskPlan() },
                                 onRerunTaskPlan = { assistantViewModel.rerunTaskPlan(it) },
                                 onRetryFailedTaskStep = { assistantViewModel.retryFailedTaskStep() },
-                                onSkipFailedTaskStep = { assistantViewModel.skipFailedTaskStep() }
+                                onSkipFailedTaskStep = { assistantViewModel.skipFailedTaskStep() },
+                                onSwitchToSafeMic = {
+                                    assistantViewModel.setVoiceCaptureMode(
+                                        com.jarvislite.app.model.VoiceCaptureMode.ANDROID_SPEECH
+                                    )
+                                }
                             )
                         }
                     }
@@ -710,6 +715,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startOverlayService(viewModel: AssistantViewModel) {
+        if (!Settings.canDrawOverlays(this)) return
         val intent = Intent(this, JarvisOverlayService::class.java)
         runCatching {
             ContextCompat.startForegroundService(this, intent)
@@ -727,8 +733,6 @@ class MainActivity : ComponentActivity() {
         }
         runCatching {
             startService(intent)
-        }.onFailure {
-            runCatching { ContextCompat.startForegroundService(this, intent) }
         }
     }
 

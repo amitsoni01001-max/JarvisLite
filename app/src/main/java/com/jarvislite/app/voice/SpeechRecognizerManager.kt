@@ -32,7 +32,9 @@ class SpeechRecognizerManager(
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
     private val onError: (message: String, shouldOfferSystemPopup: Boolean) -> Unit,
-    private val onDiagnostic: (String) -> Unit = {}
+    private val onDiagnostic: (String) -> Unit = {},
+    private val onNativeAttemptStart: (String) -> Unit = {},
+    private val onNativeAttemptClear: () -> Unit = {}
 ) {
 
     private val appContext = context.applicationContext
@@ -48,7 +50,7 @@ class SpeechRecognizerManager(
             destroyCurrentRecognizer()
 
             try {
-                if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+                if (!runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)) {
                     onListeningChanged(false)
                     onRmsChanged(0f)
                     onError(
@@ -58,94 +60,114 @@ class SpeechRecognizerManager(
                     return@runOnMain
                 }
 
-                val chosenService = selectPreferredRecognitionService()
-                onDiagnostic(
-                    if (chosenService != null) {
-                        "Android Speech service: ${chosenService.flattenToShortString()}"
-                    } else {
-                        "Android Speech service: system default"
-                    }
-                )
-
-                val recognizer = try {
-                    if (chosenService != null) {
-                        SpeechRecognizer.createSpeechRecognizer(appContext, chosenService)
-                    } else {
-                        SpeechRecognizer.createSpeechRecognizer(appContext)
-                    }
-                } catch (e: Throwable) {
-                    runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
-                        ?: run {
-                            onListeningChanged(false)
-                            onRmsChanged(0f)
-                            onError(
-                                "Could not create SpeechRecognizer: ${e.message ?: e.javaClass.simpleName}",
-                                true
-                            )
-                            return@runOnMain
+                // Prefer system default SpeechRecognizer first (most stable on Android 12–15 OEMs).
+                val recognizer = runCatching {
+                    onDiagnostic("Android Speech service: system default")
+                    SpeechRecognizer.createSpeechRecognizer(appContext)
+                }.getOrNull() ?: run {
+                    val chosenService = selectPreferredRecognitionService()
+                    onDiagnostic(
+                        if (chosenService != null) {
+                            "Android Speech service fallback: ${chosenService.flattenToShortString()}"
+                        } else {
+                            "Android Speech service fallback: unavailable"
                         }
+                    )
+                    if (chosenService != null) {
+                        runCatching {
+                            SpeechRecognizer.createSpeechRecognizer(appContext, chosenService)
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                } ?: run {
+                    onListeningChanged(false)
+                    onRmsChanged(0f)
+                    onError(
+                        "Could not create SpeechRecognizer. Use Google Mic popup or Direct Audio.",
+                        true
+                    )
+                    return@runOnMain
                 }
 
                 recognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
-                        if (mySessionId != sessionCounter.get()) return
-                        cancelWatchdog()
-                        onListeningChanged(true)
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            runCatching { onNativeAttemptClear() }
+                            cancelWatchdog()
+                            onListeningChanged(true)
+                        }
                     }
 
                     override fun onBeginningOfSpeech() {
-                        if (mySessionId != sessionCounter.get()) return
-                        cancelWatchdog()
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            runCatching { onNativeAttemptClear() }
+                            cancelWatchdog()
+                        }
                     }
 
                     override fun onRmsChanged(rmsdB: Float) {
-                        if (mySessionId != sessionCounter.get()) return
-                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        onRmsChanged(normalized)
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                            onRmsChanged(normalized)
+                        }
                     }
 
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                     override fun onEndOfSpeech() {
-                        if (mySessionId != sessionCounter.get()) return
-                        onRmsChanged(0f)
-                        onListeningChanged(false)
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            onRmsChanged(0f)
+                            onListeningChanged(false)
+                        }
                     }
 
                     override fun onError(error: Int) {
-                        if (mySessionId != sessionCounter.get()) return
-                        cancelWatchdog()
-                        onRmsChanged(0f)
-                        onListeningChanged(false)
-                        destroyCurrentRecognizer()
-                        val (msg, offerPopup) = mapError(error)
-                        onError(msg, offerPopup)
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            runCatching { onNativeAttemptClear() }
+                            cancelWatchdog()
+                            onRmsChanged(0f)
+                            onListeningChanged(false)
+                            scheduleDestroyRecognizer(recognizer)
+                            val (msg, offerPopup) = mapError(error)
+                            onError(msg, offerPopup)
+                        }
                     }
 
                     override fun onResults(results: Bundle?) {
-                        if (mySessionId != sessionCounter.get()) return
-                        cancelWatchdog()
-                        onRmsChanged(0f)
-                        onListeningChanged(false)
-                        destroyCurrentRecognizer()
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val best = matches?.firstOrNull()?.trim().orEmpty()
-                        if (best.isNotEmpty()) {
-                            onFinalResult(best)
-                        } else {
-                            onError("No speech text returned. Try speaking clearly or use Gemini Audio.", false)
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            runCatching { onNativeAttemptClear() }
+                            cancelWatchdog()
+                            onRmsChanged(0f)
+                            onListeningChanged(false)
+                            scheduleDestroyRecognizer(recognizer)
+                            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            val best = matches?.firstOrNull()?.trim().orEmpty()
+                            if (best.isNotEmpty()) {
+                                onFinalResult(best)
+                            } else {
+                                onError("No speech text returned. Try speaking clearly or use Gemini Audio.", false)
+                            }
                         }
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
-                        if (mySessionId != sessionCounter.get()) return
-                        val partial = partialResults
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (partial.isNotEmpty()) {
-                            onPartialResult(partial)
+                        runCatching {
+                            if (mySessionId != sessionCounter.get()) return
+                            val partial = partialResults
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                            if (partial.isNotEmpty()) {
+                                onPartialResult(partial)
+                            }
                         }
                     }
 
@@ -174,6 +196,7 @@ class SpeechRecognizerManager(
 
                 val watchdog = Runnable {
                     if (mySessionId != sessionCounter.get()) return@Runnable
+                    runCatching { onNativeAttemptClear() }
                     destroyCurrentRecognizer()
                     onRmsChanged(0f)
                     onListeningChanged(false)
@@ -185,9 +208,11 @@ class SpeechRecognizerManager(
                 watchdogRunnable = watchdog
                 mainHandler.postDelayed(watchdog, READY_WATCHDOG_MS)
 
+                runCatching { onNativeAttemptStart(MicStabilityPolicy.STAGE_SPEECH_RECOGNIZER) }
                 recognizer.startListening(intent)
                 onListeningChanged(true)
             } catch (e: Throwable) {
+                runCatching { onNativeAttemptClear() }
                 cancelWatchdog()
                 destroyCurrentRecognizer()
                 onListeningChanged(false)
@@ -209,6 +234,7 @@ class SpeechRecognizerManager(
     fun cancel() {
         runOnMain {
             sessionCounter.incrementAndGet()
+            runCatching { onNativeAttemptClear() }
             cancelWatchdog()
             destroyCurrentRecognizer()
             onRmsChanged(0f)
@@ -236,7 +262,7 @@ class SpeechRecognizerManager(
 
         val components = services.mapNotNull { info ->
             val si = info.serviceInfo ?: return@mapNotNull null
-            if (si.packageName.isNullOrBlank() || si.name.isNullOrBlank()) return@mapNotNull null
+            if (!si.exported || si.packageName.isNullOrBlank() || si.name.isNullOrBlank()) return@mapNotNull null
             ComponentName(si.packageName, si.name)
         }
 
@@ -250,6 +276,17 @@ class SpeechRecognizerManager(
     private fun cancelWatchdog() {
         watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
         watchdogRunnable = null
+    }
+
+    private fun scheduleDestroyRecognizer(target: SpeechRecognizer?) {
+        if (target == null) return
+        if (speechRecognizer === target) {
+            speechRecognizer = null
+        }
+        mainHandler.post {
+            runCatching { target.cancel() }
+            runCatching { target.destroy() }
+        }
     }
 
     private fun destroyCurrentRecognizer() {
