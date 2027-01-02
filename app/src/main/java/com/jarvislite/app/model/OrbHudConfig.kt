@@ -19,11 +19,13 @@ enum class OrbHudButtonId(
     // Tasks & Linked Apps row (wide)
     VOICE_TASK("voice_task", "✦ Voice Task", "Tasks & Apps", isWide = true),
     TYPE_TASK("type_task", "✦ Type Task", "Tasks & Apps", isWide = true),
+    ASK_SCREEN("ask_screen", "✦ Ask Screen", "Tasks & Apps", isWide = true),
     CHAT("chat", "💬 Chat", "Tasks & Apps", isWide = true),
     LINKED_APPS("linked_apps", "Linked Apps", "Tasks & Apps", isWide = true),
 
     // Quick controls row
     SCAN("scan", "Scan", "Controls"),
+    REMINDER("reminder", "Reminder", "Controls"),
     TORCH("torch", "Torch", "Controls"),
     VOL_UP("vol_up", "Vol +", "Controls"),
     VOL_DOWN("vol_down", "Vol -", "Controls"),
@@ -39,6 +41,7 @@ enum class OrbHudButtonId(
     OPEN_APP("open_app", "Open App", "Navigation"),
 
     // Capture row (wide)
+    SCANNER("scanner", "Scan Lens", "Capture", isWide = true),
     SCREENSHOT("screenshot", "Screenshot", "Capture", isWide = true),
     SCREEN_REC("screen_rec", "Screen Rec", "Capture", isWide = true);
 
@@ -166,8 +169,10 @@ data class OrbHudConfig(
             OrbHudButtonId.KILL,
             OrbHudButtonId.VOICE_TASK,
             OrbHudButtonId.TYPE_TASK,
+            OrbHudButtonId.ASK_SCREEN,
             OrbHudButtonId.CHAT,
             OrbHudButtonId.SCAN,
+            OrbHudButtonId.REMINDER,
             OrbHudButtonId.TORCH,
             OrbHudButtonId.VOL_UP,
             OrbHudButtonId.VOL_DOWN,
@@ -179,6 +184,7 @@ data class OrbHudConfig(
             OrbHudButtonId.SWIPE_RIGHT,
             OrbHudButtonId.PLAY_PAUSE,
             OrbHudButtonId.OPEN_APP,
+            OrbHudButtonId.SCANNER,
             OrbHudButtonId.SCREENSHOT,
             OrbHudButtonId.SCREEN_REC
         )

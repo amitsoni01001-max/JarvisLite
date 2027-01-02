@@ -192,6 +192,16 @@ data class AssistantUiState(
     val fetchModelsStatus: String = "",
     val pipeline: PipelineStatus = PipelineStatus(),
     val logs: List<DebugLogEntry> = emptyList(),
+    val cameraPermissionGranted: Boolean = false,
+    val exactAlarmPermissionGranted: Boolean = true,
+    val reminders: List<com.jarvislite.app.model.ReminderItem> = emptyList(),
+    val reminderDefaults: com.jarvislite.app.model.ReminderDefaults = com.jarvislite.app.model.ReminderDefaults(),
+    val permanentHumorEnabled: Boolean = true,
+    val isAnalyzingVisual: Boolean = false,
+    val lastVisualResult: com.jarvislite.app.scanner.VisualAnalysisResult? = null,
+    val visualAnalysisError: String = "",
+    val activeScreenInsight: com.jarvislite.app.scanner.ScreenInsightResult? = null,
+    val isAnalyzingScreenInsight: Boolean = false,
     val pendingConfirmation: PendingConfirmation? = null,
     val killSwitchBanner: String? = null
 )
@@ -253,6 +263,12 @@ class JarvisEngine private constructor(context: Context) {
         },
         onScreenRecord = { rawTarget ->
             handleScreenRecordCommand(rawTarget)
+        },
+        onSetReminder = { rawTarget ->
+            handleVoiceReminderTarget(rawTarget)
+        },
+        onOpenScanner = { modeId ->
+            openScannerScreen(modeId)
         },
         getLocaleTag = { _state.value.selectedLocale.tag },
         linkedAppsProvider = { _state.value.linkedApps }
@@ -365,6 +381,9 @@ class JarvisEngine private constructor(context: Context) {
                 operatingManualCustomText = prefs.getOperatingManualCustomText(),
                 linkedApps = prefs.getLinkedApps(),
                 orbHudConfig = prefs.getOrbHudConfig(),
+                reminders = prefs.getReminders(),
+                reminderDefaults = prefs.getReminderDefaults(),
+                permanentHumorEnabled = prefs.isPermanentHumorEnabled(),
                 chatHistory = prefs.getChatHistory(),
                 chatReplyMode = prefs.getChatReplyMode(),
                 voiceLockEnabled = prefs.isVoiceLockEnabled(),
@@ -1067,6 +1086,11 @@ class JarvisEngine private constructor(context: Context) {
         } else {
             true
         }
+        val cameraGranted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val exactAlarmGranted = com.jarvislite.app.reminder.ReminderScheduler.canScheduleExactAlarms(appContext)
         val overlayGranted = Settings.canDrawOverlays(appContext)
         val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
         val rawBattery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
@@ -1087,12 +1111,17 @@ class JarvisEngine private constructor(context: Context) {
                 micPermissionGranted = micGranted,
                 contactsPermissionGranted = contactsGranted,
                 notificationsPermissionGranted = notificationsGranted,
+                cameraPermissionGranted = cameraGranted,
+                exactAlarmPermissionGranted = exactAlarmGranted,
                 overlayPermissionGranted = overlayGranted,
                 batteryOptimizationIgnored = batteryIgnored,
                 batteryPercent = batteryPct,
                 isCharging = charging,
                 starkHudTheme = prefs.isStarkHudThemeEnabled(),
                 savedNotesCount = prefs.getSavedNotes().size,
+                reminders = prefs.getReminders(),
+                reminderDefaults = prefs.getReminderDefaults(),
+                permanentHumorEnabled = prefs.isPermanentHumorEnabled(),
                 accessibilityEnabledInSettings = a11yEnabled,
                 accessibilityServiceConnected = a11yConnected,
                 screenCastEnabled = castEnabled,
@@ -1531,10 +1560,20 @@ class JarvisEngine private constructor(context: Context) {
         startVoiceListening(isAutoRetry = false)
     }
 
+    fun setPermanentHumorEnabled(enabled: Boolean) {
+        prefs.setPermanentHumorEnabled(enabled)
+        _state.update { it.copy(permanentHumorEnabled = enabled) }
+        appendLog(
+            LogLevel.INFO,
+            "Permanent Humor/Banter Instruction: ${if (enabled) "ON (Hansi-Majak enabled)" else "OFF (Serious mode)"}."
+        )
+    }
+
     private fun activeCustomInstructionsBlock(): String {
         return CustomInstructionFormatter.formatForPrompt(
             instructions = _state.value.customInstructions,
-            enabled = _state.value.customInstructionsEnabled
+            enabled = _state.value.customInstructionsEnabled,
+            humorEnabled = _state.value.permanentHumorEnabled
         )
     }
 
@@ -1542,7 +1581,8 @@ class JarvisEngine private constructor(context: Context) {
         return CustomInstructionFormatter.formatTurnReminder(
             instructions = _state.value.customInstructions,
             enabled = _state.value.customInstructionsEnabled,
-            suggestedHonorific = honorificHint
+            suggestedHonorific = honorificHint,
+            humorEnabled = _state.value.permanentHumorEnabled
         )
     }
 
@@ -3763,7 +3803,9 @@ class JarvisEngine private constructor(context: Context) {
                         fallbackReply = rawSpoken,
                         localeTag = localeTag,
                         preferredAddress = preferredAddr,
-                        preferredLanguage = preferredLang
+                        preferredLanguage = preferredLang,
+                        humorEnabled = _state.value.permanentHumorEnabled,
+                        humorSeed = replyHonorificTurn.get()
                     )
                 }
                 if (currentTaskForceTracked) {
@@ -5216,6 +5258,465 @@ class JarvisEngine private constructor(context: Context) {
                     )
                 }
                 appendLog(LogLevel.ERROR, "Model fetch failed: $msg")
+            }
+        }
+    }
+
+    // --- v9.9 Customizable Reminders, Apple Camera Scanner & Gemini Live Screen Cast Q&A ---
+
+    fun reloadRemindersFromStorage() {
+        val loaded = prefs.getReminders()
+        val defaults = prefs.getReminderDefaults()
+        _state.update { it.copy(reminders = loaded, reminderDefaults = defaults) }
+    }
+
+    fun addOrUpdateReminder(item: com.jarvislite.app.model.ReminderItem): com.jarvislite.app.model.ReminderItem {
+        val clean = item.sanitized()
+        val existing = prefs.getReminders().filterNot { it.id == clean.id }
+        val saved = prefs.saveReminders(existing + clean)
+        if (clean.enabled && !clean.completed) {
+            com.jarvislite.app.reminder.ReminderScheduler.scheduleReminder(appContext, clean)
+        } else {
+            com.jarvislite.app.reminder.ReminderScheduler.cancelReminder(appContext, clean)
+        }
+        _state.update { it.copy(reminders = saved) }
+        appendLog(LogLevel.INFO, "Reminder saved: '${clean.title}' (${clean.repeatMode.label}, ${clean.category.label}).")
+        return clean
+    }
+
+    fun toggleReminderEnabled(id: String) {
+        val updated = prefs.getReminders().map { item ->
+            if (item.id != id) {
+                item
+            } else {
+                val now = System.currentTimeMillis()
+                val nextEnabled = !item.enabled
+                val nextTrigger = if (nextEnabled && item.triggerAtMs <= now + 5_000L && item.repeatMode != com.jarvislite.app.model.ReminderRepeatMode.ONCE) {
+                    com.jarvislite.app.model.ReminderScheduleHelper.computeNextOccurrenceMs(item.copy(enabled = true, completed = false), now)
+                        ?: (now + 3_600_000L)
+                } else {
+                    item.triggerAtMs
+                }
+                val toggled = item.copy(
+                    enabled = nextEnabled,
+                    completed = if (nextEnabled) false else item.completed,
+                    triggerAtMs = nextTrigger
+                )
+                if (nextEnabled) {
+                    com.jarvislite.app.reminder.ReminderScheduler.scheduleReminder(appContext, toggled, now)
+                } else {
+                    com.jarvislite.app.reminder.ReminderScheduler.cancelReminder(appContext, toggled)
+                }
+                toggled
+            }
+        }
+        val saved = prefs.saveReminders(updated)
+        _state.update { it.copy(reminders = saved) }
+    }
+
+    fun markReminderCompleted(id: String) {
+        val now = System.currentTimeMillis()
+        val updated = prefs.getReminders().map { item ->
+            if (item.id != id) {
+                item
+            } else if (item.repeatMode == com.jarvislite.app.model.ReminderRepeatMode.ONCE) {
+                com.jarvislite.app.reminder.ReminderScheduler.cancelReminder(appContext, item)
+                item.copy(completed = true, enabled = false, lastFiredAtMs = now)
+            } else {
+                val nextMs = com.jarvislite.app.model.ReminderScheduleHelper.computeNextOccurrenceMs(item, now + 60_000L)
+                    ?: (now + 86_400_000L)
+                val next = item.copy(triggerAtMs = nextMs, lastFiredAtMs = now)
+                com.jarvislite.app.reminder.ReminderScheduler.scheduleReminder(appContext, next, now)
+                next
+            }
+        }
+        val saved = prefs.saveReminders(updated)
+        _state.update { it.copy(reminders = saved) }
+    }
+
+    fun snoozeReminderNow(id: String, customMinutes: Int? = null) {
+        val updated = prefs.getReminders().map { item ->
+            if (item.id != id) {
+                item
+            } else {
+                val mins = customMinutes ?: item.snoozeMinutes
+                val nextMs = com.jarvislite.app.reminder.ReminderScheduler.scheduleSnooze(appContext, item, mins)
+                appendLog(LogLevel.INFO, "Reminder '${item.title}' snoozed for ${mins}m.")
+                item.copy(triggerAtMs = nextMs, enabled = true, completed = false)
+            }
+        }
+        val saved = prefs.saveReminders(updated)
+        _state.update { it.copy(reminders = saved) }
+    }
+
+    fun deleteReminder(id: String) {
+        val existing = prefs.getReminders()
+        existing.firstOrNull { it.id == id }?.let {
+            com.jarvislite.app.reminder.ReminderScheduler.cancelReminder(appContext, it)
+        }
+        val saved = prefs.saveReminders(existing.filterNot { it.id == id })
+        _state.update { it.copy(reminders = saved) }
+        appendLog(LogLevel.INFO, "Reminder deleted.")
+    }
+
+    fun updateReminderDefaults(defaults: com.jarvislite.app.model.ReminderDefaults) {
+        val saved = prefs.saveReminderDefaults(defaults)
+        _state.update { it.copy(reminderDefaults = saved) }
+        appendLog(LogLevel.INFO, "Reminder defaults updated (snooze=${saved.snoozeMinutes}m, lead=${saved.leadMinutes}m).")
+    }
+
+    private fun handleVoiceReminderTarget(rawTarget: String): ExecutionResult {
+        val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
+        val parsed = com.jarvislite.app.ai.ReminderParser.parseVoiceOrTarget(
+            raw = rawTarget,
+            nowMs = System.currentTimeMillis(),
+            defaultCategory = prefs.getReminderDefaults().category
+        ) ?: return ExecutionResult.Error("Could not understand reminder time/title from '$rawTarget'.")
+
+        if (parsed.isListQuery) {
+            val active = prefs.getReminders().filter { it.enabled && !it.completed }
+            if (active.isEmpty()) {
+                val msg = if (isHi) "जी सर, अभी कोई सक्रिय रिमाइंडर नहीं है।" else "No active reminders right now, Sir."
+                return ExecutionResult.Success("No active reminders.", spokenOverride = msg)
+            }
+            val now = System.currentTimeMillis()
+            val lines = active.take(4).joinToString(", ") { r ->
+                val rel = com.jarvislite.app.model.ReminderScheduleHelper.formatRelativeTime(r.triggerAtMs, now, isHi)
+                "${r.title} ($rel)"
+            }
+            val spoken = if (isHi) {
+                "जी सर, आपके ${active.size} रिमाइंडर हैं: $lines।"
+            } else {
+                "You have ${active.size} active reminders, Sir: $lines."
+            }
+            return ExecutionResult.Success(spoken, spokenOverride = spoken)
+        }
+
+        val defaults = prefs.getReminderDefaults()
+        val item = com.jarvislite.app.model.ReminderItem(
+            id = "rem_${System.currentTimeMillis()}_${(100..999).random()}",
+            title = parsed.title,
+            triggerAtMs = parsed.triggerAtMs,
+            repeatMode = parsed.repeatMode,
+            customDaysOfWeek = parsed.customDaysOfWeek,
+            alertStyle = defaults.alertStyle,
+            snoozeMinutes = defaults.snoozeMinutes,
+            leadMinutes = defaults.leadMinutes,
+            category = parsed.category,
+            enabled = true,
+            completed = false,
+            createdAtMs = System.currentTimeMillis()
+        )
+        addOrUpdateReminder(item)
+        val whenText = com.jarvislite.app.model.ReminderScheduleHelper.formatRelativeTime(
+            triggerAtMs = item.triggerAtMs,
+            nowMs = System.currentTimeMillis(),
+            isHindi = isHi
+        )
+        val repeatSuffix = if (item.repeatMode != com.jarvislite.app.model.ReminderRepeatMode.ONCE) {
+            " (${if (isHi) item.repeatMode.labelHi else item.repeatMode.label})"
+        } else {
+            ""
+        }
+        val spoken = if (isHi) {
+            "जी सर, '${item.title}' का रिमाइंडर $whenText$repeatSuffix के लिए सेट कर दिया है।"
+        } else {
+            "Reminder set for '${item.title}' — $whenText$repeatSuffix, Sir."
+        }
+        return ExecutionResult.Success("Scheduled '${item.title}' at $whenText$repeatSuffix.", spokenOverride = spoken)
+    }
+
+    fun announceTriggeredReminder(item: com.jarvislite.app.model.ReminderItem) {
+        val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
+        val defaults = prefs.getReminderDefaults()
+        val honorific = nextDynamicHonorific() ?: if (isHi) "सर" else "Sir"
+        val spoken = if (defaults.speakTitleOnFire) {
+            if (isHi) {
+                "$honorific, आपका रिमाइंडर है: ${item.title}।"
+            } else {
+                "$honorific, this is your reminder: ${item.title}."
+            }
+        } else {
+            if (isHi) "$honorific, आपका एक रिमाइंडर अभी का है।" else "$honorific, you have a scheduled reminder now."
+        }
+        appendLog(LogLevel.INFO, "⏰ Reminder fired: ${item.title}")
+        val turn = ChatTurn(
+            userText = "⏰ Reminder Alert",
+            assistantReply = "${item.title}${if (item.notes.isNotBlank()) "\n${item.notes}" else ""}",
+            actionSummary = "Reminder · ${item.category.label}",
+            timestamp = shortTimeFormatter.format(Date()),
+            isTaskOrAction = true,
+            modelUsed = "Reminder"
+        )
+        _state.update { s ->
+            val updated = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+            prefs.saveChatHistory(updated)
+            s.copy(
+                chatHistory = updated,
+                latestAssistantReply = spoken,
+                latestReplyId = nextReplyId()
+            )
+        }
+        if (!prefs.isMuted() && !MyControlAccessibilityService.isSensitiveAppActive.value) {
+            speakReply(spoken, autoFollowUp = false)
+        }
+    }
+
+    fun openScannerScreen(modeId: String = "document"): ExecutionResult {
+        val cleanMode = com.jarvislite.app.scanner.ScanMode.fromId(modeId).id
+        return try {
+            val intent = Intent(appContext, com.jarvislite.app.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(com.jarvislite.app.MainActivity.EXTRA_OPEN_ROUTE, com.jarvislite.app.MainActivity.ROUTE_SCANNER)
+                putExtra(com.jarvislite.app.MainActivity.EXTRA_SCANNER_MODE, cleanMode)
+            }
+            appContext.startActivity(intent)
+            ExecutionResult.Success("Opened Apple-style Scanner ($cleanMode).")
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open Scanner: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    fun clearVisualAnalysis() {
+        _state.update { it.copy(isAnalyzingVisual = false, lastVisualResult = null, visualAnalysisError = "") }
+    }
+
+    fun analyzeCameraImage(
+        jpegBytes: ByteArray,
+        question: String,
+        mode: com.jarvislite.app.scanner.ScanMode,
+        useGoogleSearch: Boolean
+    ) {
+        if (jpegBytes.isEmpty()) {
+            _state.update { it.copy(visualAnalysisError = "No image captured to analyze.") }
+            return
+        }
+        val key = prefs.getApiKey()
+        if (key.isEmpty()) {
+            _state.update { it.copy(visualAnalysisError = "Save your Gemini API key in Settings first.") }
+            return
+        }
+        _state.update {
+            it.copy(
+                isAnalyzingVisual = true,
+                lastVisualResult = null,
+                visualAnalysisError = ""
+            )
+        }
+        scope.launch {
+            val honorific = nextDynamicHonorific() ?: "Sir"
+            val prompt = com.jarvislite.app.scanner.VisualPromptBuilder.buildScannerPrompt(
+                mode = mode,
+                userQuestion = question,
+                localeTag = _state.value.selectedLocale.tag,
+                honorific = honorific
+            )
+            val res = geminiClient.analyzeVisualWithGrounding(
+                apiKey = key,
+                model = resolveActiveModelForRequest(),
+                imageJpeg = jpegBytes,
+                prompt = prompt,
+                localeTag = _state.value.selectedLocale.tag,
+                useGoogleSearch = useGoogleSearch,
+                customInstructionsBlock = activeCustomInstructionsBlock(),
+                customInstructionsReminder = activeCustomInstructionsReminder(honorific)
+            )
+            res.onSuccess { visual ->
+                val userLabel = question.trim().ifBlank { "📷 ${mode.label}" }
+                val turn = ChatTurn(
+                    userText = userLabel,
+                    assistantReply = visual.answerText,
+                    actionSummary = if (visual.usedWebGrounding) "Lens + Search" else "Scanner · ${mode.label}",
+                    timestamp = shortTimeFormatter.format(Date()),
+                    isTaskOrAction = false,
+                    modelUsed = visual.usedModel
+                )
+                _state.update { s ->
+                    val updated = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                    prefs.saveChatHistory(updated)
+                    s.copy(
+                        isAnalyzingVisual = false,
+                        lastVisualResult = visual,
+                        visualAnalysisError = "",
+                        chatHistory = updated,
+                        latestAssistantReply = visual.answerText,
+                        latestReplyId = nextReplyId()
+                    )
+                }
+                appendLog(
+                    LogLevel.API,
+                    "Visual Lens OK (${visual.usedModel}, ${visual.latencyMs}ms, search=${visual.usedWebGrounding}, sources=${visual.sources.size})"
+                )
+            }.onFailure { err ->
+                val msg = err.message ?: err.javaClass.simpleName
+                _state.update {
+                    it.copy(
+                        isAnalyzingVisual = false,
+                        visualAnalysisError = msg
+                    )
+                }
+                appendLog(LogLevel.ERROR, "Visual Lens failed: $msg")
+            }
+        }
+    }
+
+    fun dismissScreenInsight() {
+        _state.update { it.copy(activeScreenInsight = null, isAnalyzingScreenInsight = false) }
+    }
+
+    fun speakScreenInsightNow() {
+        val text = _state.value.activeScreenInsight?.answer?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            speakReply(text, autoFollowUp = false)
+        }
+    }
+
+    fun askAboutLiveScreen(
+        question: String,
+        useGoogleSearch: Boolean = true,
+        speakSummary: Boolean = true
+    ) {
+        if (!MyControlAccessibilityService.isConnected.value) {
+            val msg = "Enable JarvisLite Screen Control in Accessibility Settings to ask about your live screen."
+            appendLog(LogLevel.ERROR, msg)
+            _state.update { it.copy(lastOverlayError = msg, isAnalyzingScreenInsight = false) }
+            return
+        }
+        val fgPkg = MyControlAccessibilityService.foregroundPackage.value
+        val paymentSite = MyControlAccessibilityService.activePaymentSiteLabel.value
+        if (SensitiveAppBlocklist.isBlockedPackage(fgPkg) || !paymentSite.isNullOrBlank()) {
+            val reason = if (!paymentSite.isNullOrBlank()) {
+                "Blocked for safety: $paymentSite is a protected payment/checkout site."
+            } else {
+                "Blocked for safety: ${SensitiveAppBlocklist.describeBlockedPackage(fgPkg)} is protected."
+            }
+            appendLog(LogLevel.SAFETY, reason)
+            _state.update { it.copy(lastOverlayError = reason, isAnalyzingScreenInsight = false) }
+            speakReply(
+                if (_state.value.selectedLocale.tag.startsWith("hi", true)) {
+                    "माफ़ कीजिए सर, सुरक्षा कारणों से मैं इस बैंकिंग या पेमेंट स्क्रीन को नहीं देख सकती।"
+                } else {
+                    "Sorry Sir, I cannot inspect banking or payment screens for your safety."
+                },
+                autoFollowUp = false
+            )
+            return
+        }
+        val apiKey = prefs.getApiKey()
+        if (apiKey.isEmpty()) {
+            val msg = "Save your Gemini API key in Settings first."
+            _state.update { it.copy(lastOverlayError = msg, isAnalyzingScreenInsight = false) }
+            return
+        }
+        if (!_state.value.screenCastEnabled) {
+            setScreenCastEnabled(true)
+        }
+
+        val cleanQ = question.trim().ifBlank {
+            if (_state.value.selectedLocale.tag.startsWith("hi", true)) {
+                "Is screen par kya dikh raha hai? Mukhya jankari aur explanation batao."
+            } else {
+                "Explain what is on this screen clearly and concisely."
+            }
+        }
+        _state.update {
+            it.copy(
+                isAnalyzingScreenInsight = true,
+                processingStage = JarvisProcessingStage.SCREEN_SCANNING,
+                lastOverlayError = ""
+            )
+        }
+        scope.launch {
+            val snapshot = withTimeoutOrNull(3500L) {
+                suspendCancellableCoroutine<ScreenSnapshot?> { cont ->
+                    MyControlAccessibilityService.captureLiveSnapshot(includeScreenshot = true) { snap ->
+                        if (cont.isActive) cont.resume(snap)
+                    }
+                }
+            }
+            if (snapshot == null || (snapshot.elements.isEmpty() && snapshot.screenshotJpeg == null)) {
+                _state.update {
+                    it.copy(
+                        isAnalyzingScreenInsight = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        lastOverlayError = "Could not capture the active screen."
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(processingStage = JarvisProcessingStage.AI_THINKING) }
+            val appLabel = snapshot.packageName.substringAfterLast('.').replaceFirstChar { it.uppercaseChar() }.ifBlank { "App" }
+            val honorific = nextDynamicHonorific() ?: "Sir"
+            val prompt = com.jarvislite.app.scanner.VisualPromptBuilder.buildLiveScreenPrompt(
+                question = cleanQ,
+                appLabel = appLabel,
+                localeTag = _state.value.selectedLocale.tag,
+                honorific = honorific
+            )
+            val res = geminiClient.analyzeVisualWithGrounding(
+                apiKey = apiKey,
+                model = resolveActiveModelForRequest(),
+                imageJpeg = snapshot.screenshotJpeg,
+                prompt = prompt,
+                localeTag = _state.value.selectedLocale.tag,
+                useGoogleSearch = useGoogleSearch,
+                screenContextText = snapshot.toPromptContext(),
+                customInstructionsBlock = activeCustomInstructionsBlock(),
+                customInstructionsReminder = activeCustomInstructionsReminder(honorific)
+            )
+            res.onSuccess { visual ->
+                val insight = com.jarvislite.app.scanner.ScreenInsightResult(
+                    id = System.currentTimeMillis(),
+                    question = cleanQ,
+                    answer = visual.answerText,
+                    appLabel = appLabel,
+                    sources = visual.sources,
+                    usedWebGrounding = visual.usedWebGrounding,
+                    timestampMs = System.currentTimeMillis()
+                )
+                val turn = ChatTurn(
+                    userText = "✦ Screen ($appLabel): $cleanQ",
+                    assistantReply = visual.answerText,
+                    actionSummary = if (visual.usedWebGrounding) "Ask Screen + Search" else "Ask Screen",
+                    timestamp = shortTimeFormatter.format(Date()),
+                    isTaskOrAction = false,
+                    modelUsed = visual.usedModel
+                )
+                _state.update { s ->
+                    val updated = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                    prefs.saveChatHistory(updated)
+                    s.copy(
+                        isAnalyzingScreenInsight = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        activeScreenInsight = insight,
+                        chatHistory = updated,
+                        latestAssistantReply = visual.answerText,
+                        latestReplyId = nextReplyId()
+                    )
+                }
+                appendLog(
+                    LogLevel.API,
+                    "Ask Screen OK on $appLabel (${visual.usedModel}, ${visual.latencyMs}ms, sources=${visual.sources.size})"
+                )
+                if (speakSummary) {
+                    val spokenShort = ShortReplyFormatter.compress(
+                        visual.answerText.replace("**", "").replace("#", ""),
+                        maxWords = 38,
+                        maxChars = 260,
+                        maxSentences = 2
+                    )
+                    if (spokenShort.isNotBlank()) speakReply(spokenShort, autoFollowUp = false)
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: err.javaClass.simpleName
+                _state.update {
+                    it.copy(
+                        isAnalyzingScreenInsight = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        lastOverlayError = msg
+                    )
+                }
+                appendLog(LogLevel.ERROR, "Ask Screen failed: $msg")
             }
         }
     }

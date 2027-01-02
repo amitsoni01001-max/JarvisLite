@@ -92,7 +92,8 @@ fun InstructionsScreen(
     onClearAll: () -> Unit,
     initialTab: Int = 0,
     onToggleOperatingManual: (Boolean) -> Unit = {},
-    onSaveOperatingManualNotes: (String) -> Unit = {}
+    onSaveOperatingManualNotes: (String) -> Unit = {},
+    onTogglePermanentHumor: (Boolean) -> Unit = {}
 ) {
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var draftRule by rememberSaveable { mutableStateOf("") }
@@ -124,7 +125,9 @@ fun InstructionsScreen(
 
     val lockedRules = uiState.customInstructions.filter { it.locked }
     val userRules = uiState.customInstructions.filterNot { it.locked }
-    val activeCount = lockedRules.size + if (uiState.customInstructionsEnabled) userRules.count { it.enabled } else 0
+    val activeCount = lockedRules.size +
+        (if (uiState.permanentHumorEnabled) 1 else 0) +
+        (if (uiState.customInstructionsEnabled) userRules.count { it.enabled } else 0)
 
     if (showClearConfirm) {
         AlertDialog(
@@ -502,7 +505,7 @@ fun InstructionsScreen(
                     }
                 }
 
-                // Permanently Locked Built-in Rules
+                // Permanently Locked Built-in Rules + Permanent Toggleable Humor Rule
                 if (lockedRules.isNotEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -515,7 +518,7 @@ fun InstructionsScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Locked Built-in Rules (${lockedRules.size})",
+                            text = "Permanent Built-in Rules (${lockedRules.size + 1})",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = StarkMarkGold
@@ -559,6 +562,79 @@ fun InstructionsScreen(
                                     color = StarkTextPrimary
                                 )
                             }
+                        }
+                    }
+
+                    // Permanent Humor / Hansi-Majak Instruction with dedicated ON/OFF Switch
+                    Surface(
+                        color = if (uiState.permanentHumorEnabled) Color(0xFF0E2233) else Color(0xFF121824),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.permanentHumorEnabled) StarkNeonCyan.copy(alpha = 0.72f)
+                            else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = "Permanent Humor Mode",
+                                        tint = if (uiState.permanentHumorEnabled) StarkNeonCyan else StarkTextSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "PERMANENT · ON/OFF TOGGLE",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (uiState.permanentHumorEnabled) StarkNeonCyan else StarkTextSecondary
+                                    )
+                                    Surface(
+                                        color = if (uiState.permanentHumorEnabled) StarkEmerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = if (uiState.permanentHumorEnabled) "ON · Hansi-Majak" else "OFF · Serious",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (uiState.permanentHumorEnabled) StarkEmerald else StarkTextSecondary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = uiState.permanentHumorEnabled,
+                                    onCheckedChange = onTogglePermanentHumor
+                                )
+                            }
+                            Text(
+                                text = "Command & Topic Hansi-Majak Mode (Witty Banter)",
+                                fontSize = 12.6.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StarkTextPrimary
+                            )
+                            Text(
+                                text = CustomInstructionFormatter.PERMANENT_HUMOR_RULE_TEXT,
+                                fontSize = 11.8.sp,
+                                lineHeight = 17.sp,
+                                color = StarkTextSecondary
+                            )
                         }
                     }
                 }

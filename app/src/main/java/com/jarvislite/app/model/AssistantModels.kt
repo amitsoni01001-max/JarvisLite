@@ -10,6 +10,7 @@ enum class ActionType(val wireName: String) {
     MEDIA_CONTROL("media_control"),
     SET_TIMER("set_timer"),
     SET_ALARM("set_alarm"),
+    SET_REMINDER("set_reminder"),
     ADJUST_VOLUME("adjust_volume"),
     TOGGLE_FLASHLIGHT("toggle_flashlight"),
     SEARCH_WEB("search_web"),
@@ -17,11 +18,13 @@ enum class ActionType(val wireName: String) {
     QUICK_NOTE("quick_note"),
     MAKE_CALL("make_call"),
     SEND_WHATSAPP("send_whatsapp"),
+    SEND_SMS("send_sms"),
     OPEN_SETTINGS("open_settings"),
     DEVICE_STATUS("device_status"),
     SCREEN_CAST("screen_cast"),
     TAKE_SCREENSHOT("take_screenshot"),
     SCREEN_RECORD("screen_record"),
+    OPEN_SCANNER("open_scanner"),
     SCREEN_ACTION("screen_action"),
     NONE("none");
 
@@ -202,13 +205,13 @@ data class ScreenSnapshot(
             "LIVE SCREEN CAST ACTIVE (app=$packageName, screen=${screenWidth}x${screenHeight}, " +
                 "coords normalized 0..1000, screenshot=${if (screenshotJpeg != null) "attached" else "unavailable"}):\n"
         )
-        elements.take(45).forEach { e ->
+        elements.take(60).forEach { e ->
             val flags = buildString {
                 if (e.clickable) append(",click")
                 if (e.editable) append(",edit")
                 if (e.scrollable) append(",scroll")
             }
-            val cleanLabel = e.label.replace("\n", " ").replace("\"", "'").take(64)
+            val cleanLabel = e.label.replace("\n", " ").replace("\"", "'").take(90)
             append("[#${e.id}] \"$cleanLabel\" (${e.classNameShort}$flags) @(${e.centerXNorm},${e.centerYNorm})\n")
         }
     }.trimEnd()

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BubbleChart
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Forum
@@ -148,6 +150,8 @@ private val PhaseRed = Color(0xFFFF3B30)
 fun HomeScreen(
     uiState: AssistantUiState,
     onOpenChat: () -> Unit = {},
+    onOpenReminders: () -> Unit = {},
+    onOpenScanner: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenInstructions: () -> Unit,
@@ -1286,6 +1290,23 @@ private fun ControlCenterSheet(
                             title = "Gemini Chat (Long + Tasks)",
                             subtitle = "${uiState.chatHistory.size} turns · ${uiState.chatReplyMode.label} · ${uiState.modelName}",
                             onClick = onOpenChat
+                        )
+                        MenuHairline()
+                        val upcomingReminders = uiState.reminders.count { it.enabled && !it.completed }
+                        AppleMenuRow(
+                            icon = Icons.Rounded.Alarm,
+                            iconTint = StarkMarkGold,
+                            title = "Reminders (Custom Alerts)",
+                            subtitle = if (upcomingReminders > 0) "$upcomingReminders active · Voice + Repeat + Snooze" else "Set timed & repeating reminders by voice",
+                            onClick = onOpenReminders
+                        )
+                        MenuHairline()
+                        AppleMenuRow(
+                            icon = Icons.Rounded.DocumentScanner,
+                            iconTint = Color(0xFF4CA8FF),
+                            title = "Apple Scanner & Visual Lens",
+                            subtitle = "Scan documents to PDF · Scan anything & Google Search",
+                            onClick = onOpenScanner
                         )
                         MenuHairline()
                         AppleMenuRow(

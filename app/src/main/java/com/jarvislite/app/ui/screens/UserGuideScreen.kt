@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.8.0",
+                        text = "User Guide · v9.9.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )

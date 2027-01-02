@@ -41,6 +41,8 @@ import com.jarvislite.app.ui.screens.InstructionsScreen
 import com.jarvislite.app.ui.screens.LinkedAppsScreen
 import com.jarvislite.app.ui.screens.ChatScreen
 import com.jarvislite.app.ui.screens.OrbCustomizerScreen
+import com.jarvislite.app.ui.screens.RemindersScreen
+import com.jarvislite.app.ui.screens.ScannerLensScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
 import com.jarvislite.app.ui.screens.UserGuideScreen
 import com.jarvislite.app.ui.screens.VoiceSecurityScreen
@@ -50,6 +52,8 @@ import com.jarvislite.app.viewmodel.AssistantViewModel
 private enum class AppRoute {
     HOME,
     CHAT,
+    REMINDERS,
+    SCANNER,
     SETTINGS,
     GUIDE,
     INSTRUCTIONS,
@@ -61,16 +65,19 @@ private enum class AppRoute {
 class MainActivity : ComponentActivity() {
 
     private var pendingIntentRoute by mutableStateOf<String?>(null)
+    private var pendingScannerMode by mutableStateOf("document")
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingIntentRoute = intent.getStringExtra(EXTRA_OPEN_ROUTE)
+        intent.getStringExtra(EXTRA_SCANNER_MODE)?.let { pendingScannerMode = it }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingIntentRoute = intent?.getStringExtra(EXTRA_OPEN_ROUTE)
+        intent?.getStringExtra(EXTRA_SCANNER_MODE)?.let { pendingScannerMode = it }
 
         setContent {
             val assistantViewModel: AssistantViewModel = viewModel()
@@ -99,6 +106,14 @@ class MainActivity : ComponentActivity() {
                     when (pendingIntentRoute) {
                         ROUTE_CHAT -> {
                             currentRoute = AppRoute.CHAT
+                            pendingIntentRoute = null
+                        }
+                        ROUTE_REMINDERS -> {
+                            currentRoute = AppRoute.REMINDERS
+                            pendingIntentRoute = null
+                        }
+                        ROUTE_SCANNER -> {
+                            currentRoute = AppRoute.SCANNER
                             pendingIntentRoute = null
                         }
                         ROUTE_LINKED_APPS -> {
@@ -131,6 +146,17 @@ class MainActivity : ComponentActivity() {
                         if (granted) LogLevel.INFO else LogLevel.ERROR,
                         if (granted) "Microphone permission granted."
                         else "Microphone permission denied. Tap Mic badge to enable in Settings."
+                    )
+                }
+
+                val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    assistantViewModel.refreshSystemStatuses()
+                    assistantViewModel.logUiMessage(
+                        if (granted) LogLevel.INFO else LogLevel.ERROR,
+                        if (granted) "Camera permission granted (Apple Scanner & Visual Lens ready)."
+                        else "Camera permission denied. You can still import photos from Gallery."
                     )
                 }
 
@@ -353,7 +379,8 @@ class MainActivity : ComponentActivity() {
                                 onClearAll = { assistantViewModel.clearCustomInstructions() },
                                 initialTab = instructionsInitialTab,
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
-                                onSaveOperatingManualNotes = { assistantViewModel.setOperatingManualCustomText(it) }
+                                onSaveOperatingManualNotes = { assistantViewModel.setOperatingManualCustomText(it) },
+                                onTogglePermanentHumor = { assistantViewModel.setPermanentHumorEnabled(it) }
                             )
                         }
 
@@ -452,6 +479,45 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppRoute.REMINDERS -> {
+                            RemindersScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onSaveReminder = { assistantViewModel.addOrUpdateReminder(it) },
+                                onToggleEnabled = { assistantViewModel.toggleReminderEnabled(it) },
+                                onMarkCompleted = { assistantViewModel.markReminderCompleted(it) },
+                                onSnoozeNow = { id, mins -> assistantViewModel.snoozeReminderNow(id, mins) },
+                                onDeleteReminder = { assistantViewModel.deleteReminder(it) },
+                                onSaveDefaults = { assistantViewModel.updateReminderDefaults(it) },
+                                onOpenExactAlarmSettings = {
+                                    suppressNextAutoLock = true
+                                    openExactAlarmSettings()
+                                },
+                                onOpenNotificationSettings = {
+                                    suppressNextAutoLock = true
+                                    openAppSettings()
+                                }
+                            )
+                        }
+
+                        AppRoute.SCANNER -> {
+                            ScannerLensScreen(
+                                uiState = uiState,
+                                initialModeId = pendingScannerMode,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onRequestCameraPermission = {
+                                    suppressNextAutoLock = true
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                onAnalyzeImage = { bytes, question, mode, useSearch ->
+                                    assistantViewModel.analyzeCameraImage(bytes, question, mode, useSearch)
+                                },
+                                onClearAnalysis = { assistantViewModel.clearVisualAnalysis() },
+                                onSpeakText = { assistantViewModel.speakTextNow(it) },
+                                onOpenChat = { currentRoute = AppRoute.CHAT }
+                            )
+                        }
+
                         AppRoute.SETTINGS -> {
                             SettingsScreen(
                                 uiState = uiState,
@@ -468,6 +534,11 @@ class MainActivity : ComponentActivity() {
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
                                 onOpenLinkedApps = { currentRoute = AppRoute.LINKED_APPS },
                                 onOpenOrbCustomizer = { currentRoute = AppRoute.ORB_CUSTOMIZER },
+                                onOpenReminders = { currentRoute = AppRoute.REMINDERS },
+                                onOpenScanner = {
+                                    pendingScannerMode = "document"
+                                    currentRoute = AppRoute.SCANNER
+                                },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onSaveSettings = { key, model, confirmAll ->
                                     assistantViewModel.saveSettings(key, model, confirmAll)
@@ -507,6 +578,11 @@ class MainActivity : ComponentActivity() {
                             HomeScreen(
                                 uiState = uiState,
                                 onOpenChat = { currentRoute = AppRoute.CHAT },
+                                onOpenReminders = { currentRoute = AppRoute.REMINDERS },
+                                onOpenScanner = {
+                                    pendingScannerMode = "document"
+                                    currentRoute = AppRoute.SCANNER
+                                },
                                 onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                                 onOpenGuide = { currentRoute = AppRoute.GUIDE },
                                 onOpenInstructions = {
@@ -674,6 +750,19 @@ class MainActivity : ComponentActivity() {
         runCatching { startActivity(intent) }
     }
 
+    private fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val ok = runCatching { startActivity(intent) }.isSuccess
+            if (!ok) openAppSettings()
+        } else {
+            openAppSettings()
+        }
+    }
+
     private fun openAccessibilitySettings() {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -693,7 +782,10 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_ROUTE = "extra_open_route"
+        const val EXTRA_SCANNER_MODE = "extra_scanner_mode"
         const val ROUTE_CHAT = "chat"
+        const val ROUTE_REMINDERS = "reminders"
+        const val ROUTE_SCANNER = "scanner"
         const val ROUTE_LINKED_APPS = "linked_apps"
         const val ROUTE_ORB_CUSTOMIZER = "orb_customizer"
     }

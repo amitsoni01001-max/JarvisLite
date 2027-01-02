@@ -1,0 +1,129 @@
+package com.jarvislite.app.scanner
+
+import java.util.Locale
+
+enum class ScanMode(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val defaultUseSearch: Boolean
+) {
+    DOCUMENT("document", "Document", "Apple-style clean scan & PDF", false),
+    LENS_SEARCH("lens", "Scan & Search", "Identify anything + Google Search", true),
+    OCR_TEXT("ocr", "Extract Text", "Read & copy printed/handwritten text", false),
+    SMART_SOLVE("solve", "Smart Solve", "Solve math, study & questions", true);
+
+    companion object {
+        fun fromId(id: String?): ScanMode {
+            val clean = id?.trim()?.lowercase(Locale.US).orEmpty()
+            return entries.firstOrNull { it.id == clean } ?: when {
+                clean.contains("ocr") || clean.contains("text") -> OCR_TEXT
+                clean.contains("solve") || clean.contains("math") -> SMART_SOLVE
+                clean.contains("lens") || clean.contains("search") || clean.contains("identify") -> LENS_SEARCH
+                else -> DOCUMENT
+            }
+        }
+    }
+}
+
+enum class DocumentFilterStyle(val id: String, val label: String) {
+    COLOR("color", "Color"),
+    APPLE_ENHANCED("enhanced", "Apple Scan"),
+    GRAYSCALE("grayscale", "Grayscale"),
+    BLACK_WHITE("bw", "B&W")
+}
+
+data class GroundingSource(
+    val title: String,
+    val url: String
+)
+
+data class VisualAnalysisResult(
+    val answerText: String,
+    val sources: List<GroundingSource> = emptyList(),
+    val searchQueries: List<String> = emptyList(),
+    val usedModel: String = "",
+    val latencyMs: Long = 0L,
+    val usedWebGrounding: Boolean = false
+)
+
+data class ScreenInsightResult(
+    val id: Long,
+    val question: String,
+    val answer: String,
+    val appLabel: String,
+    val sources: List<GroundingSource> = emptyList(),
+    val usedWebGrounding: Boolean = false,
+    val timestampMs: Long = 0L
+)
+
+object VisualPromptBuilder {
+
+    fun buildScannerPrompt(
+        mode: ScanMode,
+        userQuestion: String,
+        localeTag: String,
+        honorific: String = "Sir"
+    ): String {
+        val isHindi = localeTag.trim().lowercase(Locale.US).startsWith("hi")
+        val langInstruction = if (isHindi) {
+            "Respond in clear, polished Hindi/Hinglish using feminine J.A.R.V.I.S. grammar (e.g., 'देख रही हूँ', 'समझा रही हूँ'). Address the user respectfully as '$honorific'."
+        } else {
+            "Respond in crisp, refined English like Iron Man's J.A.R.V.I.S., addressing the user as '$honorific'."
+        }
+        val cleanQuestion = userQuestion.trim()
+
+        val modeInstruction = when (mode) {
+            ScanMode.DOCUMENT ->
+                if (cleanQuestion.isNotEmpty()) {
+                    "Analyze this scanned document carefully and answer the user's question: $cleanQuestion"
+                } else {
+                    "Summarize this scanned document clearly: document type, key points, important dates/numbers (never repeat sensitive card numbers, CVVs, passwords, or OTPs), and actionable takeaways."
+                }
+            ScanMode.LENS_SEARCH ->
+                if (cleanQuestion.isNotEmpty()) {
+                    "Identify what is shown in this camera photo and answer thoroughly using live web search if helpful: $cleanQuestion"
+                } else {
+                    "Identify the object, product, medicine label, plant, gadget, food, place, or text shown in this photo. Give its exact name, purpose/key details, estimated typical usage/info (for medicines remind the user to verify with a doctor/pharmacist), and helpful facts."
+                }
+            ScanMode.OCR_TEXT ->
+                if (cleanQuestion.isNotEmpty()) {
+                    "Extract the visible text accurately from this image and also address: $cleanQuestion"
+                } else {
+                    "Extract ALL printed and handwritten text from this image verbatim, preserving clean line breaks, headings, and lists. Do not invent missing words."
+                }
+            ScanMode.SMART_SOLVE ->
+                if (cleanQuestion.isNotEmpty()) {
+                    "Read the problem/question in this image and solve it step-by-step clearly. User request: $cleanQuestion"
+                } else {
+                    "Read the math problem, study question, chart, or worksheet in this image and provide a clear, step-by-step solution with the final answer highlighted."
+                }
+        }
+
+        return "$modeInstruction\n\nSafety: If the image shows bank cards, CVV, OTP, UPI PIN, or passwords, warn the user and do NOT read or transcribe those secrets.\nStyle: $langInstruction"
+    }
+
+    fun buildLiveScreenPrompt(
+        question: String,
+        appLabel: String,
+        localeTag: String,
+        honorific: String = "Sir"
+    ): String {
+        val isHindi = localeTag.trim().lowercase(Locale.US).startsWith("hi")
+        val langInstruction = if (isHindi) {
+            "Reply clearly in natural Hindi/Hinglish (Devanagari preferred, feminine J.A.R.V.I.S. tone), addressing the user as '$honorific'."
+        } else {
+            "Reply in clear, poised English, addressing the user as '$honorific'."
+        }
+        val cleanQ = question.trim().ifBlank {
+            "Is screen par kya dikh raha hai? Mukhya jankari aur helpful explanation batao."
+        }
+        return "You are J.A.R.V.I.S. Live Screen Cast Vision (like Gemini Live). The user is currently viewing '$appLabel'. " +
+            "Ignore the tiny floating J.A.R.V.I.S. orb overlay on the screen edge. " +
+            "Answer the user's request accurately using the screenshot, UI text map, and Google Search when helpful for facts/definitions/news/product info.\n\n" +
+            "User Request: $cleanQ\n\n" +
+            "Safety: Never expose, read, or process passwords, OTPs, bank account numbers, CVVs, or UPI PINs.\n" +
+            "Format: Give a direct, well-structured, easy-to-read answer (concise enough to scan in a floating card, thorough enough to be genuinely useful).\n" +
+            "Style: $langInstruction"
+    }
+}

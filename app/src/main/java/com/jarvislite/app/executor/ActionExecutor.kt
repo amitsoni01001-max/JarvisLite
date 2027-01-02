@@ -51,6 +51,12 @@ class ActionExecutor(
     private val onScreenRecord: (String) -> ExecutionResult = {
         ExecutionResult.Error("Screen recorder unavailable.")
     },
+    private val onSetReminder: (String) -> ExecutionResult = {
+        ExecutionResult.Error("Reminder controller unavailable.")
+    },
+    private val onOpenScanner: (String) -> ExecutionResult = {
+        ExecutionResult.Error("Scanner unavailable.")
+    },
     private val getLocaleTag: () -> String = { "hi-IN" },
     private val linkedAppsProvider: () -> List<LinkedAppItem> = { emptyList() }
 ) {
@@ -86,10 +92,12 @@ class ActionExecutor(
         return when (action.action) {
             ActionType.OPEN_APP -> openApp(action.target)
             ActionType.OPEN_CAMERA -> openCamera(action.target)
+            ActionType.OPEN_SCANNER -> onOpenScanner(action.target)
             ActionType.PLAY_YOUTUBE -> playYouTube(action.target)
             ActionType.MEDIA_CONTROL -> mediaControl(action.target)
             ActionType.SET_TIMER -> setTimer(action.target)
             ActionType.SET_ALARM -> setAlarm(action.target)
+            ActionType.SET_REMINDER -> onSetReminder(action.target)
             ActionType.ADJUST_VOLUME -> adjustVolume(action.target)
             ActionType.TOGGLE_FLASHLIGHT -> toggleFlashlight(action.target)
             ActionType.SEARCH_WEB -> searchWeb(action.target)
@@ -97,6 +105,7 @@ class ActionExecutor(
             ActionType.QUICK_NOTE -> quickNote(action.target)
             ActionType.MAKE_CALL -> makeCall(action.target)
             ActionType.SEND_WHATSAPP -> sendWhatsApp(action.target)
+            ActionType.SEND_SMS -> sendSms(action.target)
             ActionType.OPEN_SETTINGS -> openSettings(action.target)
             ActionType.DEVICE_STATUS -> deviceStatus(action.target)
             ActionType.SCREEN_CAST -> onToggleScreenCast(action.target)
@@ -571,6 +580,48 @@ class ActionExecutor(
             )
         } catch (e: Exception) {
             ExecutionResult.Error("Failed to open WhatsApp: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun sendSms(rawTarget: String): ExecutionResult {
+        val parts = rawTarget.split("|", limit = 2)
+        val recipientRaw = if (parts.size == 2) parts[0].trim() else ""
+        val message = if (parts.size == 2) parts[1].trim() else parts[0].trim()
+        if (message.isEmpty()) {
+            return ExecutionResult.Error("SMS message text is empty.")
+        }
+
+        val resolvedPhone = if (recipientRaw.isNotEmpty()) {
+            val rawDigits = recipientRaw.replace(Regex("[^0-9+]"), "")
+            if (rawDigits.count { it.isDigit() } >= 5) {
+                rawDigits
+            } else {
+                lookupContactNumber(recipientRaw)?.second?.replace(Regex("[^0-9+]"), "").orEmpty()
+            }
+        } else {
+            ""
+        }
+
+        val smsUri = Uri.parse("smsto:${Uri.encode(resolvedPhone)}")
+        val smsIntent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+            putExtra("sms_body", message)
+        }
+        return try {
+            startExternalActivity(smsIntent)
+            val who = when {
+                recipientRaw.isNotBlank() && resolvedPhone.isNotBlank() -> recipientRaw
+                resolvedPhone.isNotBlank() -> resolvedPhone
+                else -> "choose recipient"
+            }
+            ExecutionResult.Success("Opened SMS composer ($who).")
+        } catch (_: ActivityNotFoundException) {
+            ExecutionResult.Error("No SMS messaging app found on this device.")
+        } catch (e: SecurityException) {
+            ExecutionResult.Error(
+                "Blocked opening SMS app: allow 'Display pop-up windows while running in the background' in App Info."
+            )
+        } catch (e: Exception) {
+            ExecutionResult.Error("Failed to open SMS app: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 

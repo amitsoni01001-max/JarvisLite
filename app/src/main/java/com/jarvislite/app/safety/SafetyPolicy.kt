@@ -93,6 +93,12 @@ object SafetyPolicy {
             )
         }
 
+        if (action.action == ActionType.SEND_SMS) {
+            return SafetyDecision.RequireConfirmation(
+                "Sending an SMS message requires your confirmation."
+            )
+        }
+
         if (action.action == ActionType.OPEN_APP &&
             SensitiveAppBlocklist.isSensitiveAppName(action.target)
         ) {

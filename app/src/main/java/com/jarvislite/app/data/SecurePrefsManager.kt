@@ -863,6 +863,132 @@ class SecurePrefsManager(context: Context) {
         writeDurableString(KEY_CHAT_HISTORY, "[]")
     }
 
+    // --- v9.9 Customizable Reminders (non-secret durable mirror) ---
+    @Synchronized
+    fun getReminders(): List<com.jarvislite.app.model.ReminderItem> {
+        val raw = readDurableString(KEY_REMINDERS_JSON)
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val triggerAt = obj.optLong("triggerAtMs", 0L)
+                    if (id.isEmpty() || title.isEmpty() || triggerAt <= 0L) continue
+                    val daysArr = obj.optJSONArray("customDays")
+                    val days = buildSet {
+                        if (daysArr != null) {
+                            for (j in 0 until daysArr.length()) {
+                                val d = daysArr.optInt(j, -1)
+                                if (d in 1..7) add(d)
+                            }
+                        }
+                    }
+                    add(
+                        com.jarvislite.app.model.ReminderItem(
+                            id = id,
+                            title = title,
+                            notes = obj.optString("notes"),
+                            triggerAtMs = triggerAt,
+                            repeatMode = com.jarvislite.app.model.ReminderRepeatMode.fromId(obj.optString("repeatMode")),
+                            customDaysOfWeek = days,
+                            alertStyle = com.jarvislite.app.model.ReminderAlertStyle.fromId(obj.optString("alertStyle")),
+                            snoozeMinutes = obj.optInt("snoozeMinutes", 10),
+                            leadMinutes = obj.optInt("leadMinutes", 0),
+                            category = com.jarvislite.app.model.ReminderCategory.fromId(obj.optString("category")),
+                            enabled = obj.optBoolean("enabled", true),
+                            completed = obj.optBoolean("completed", false),
+                            createdAtMs = obj.optLong("createdAtMs", 0L),
+                            lastFiredAtMs = obj.optLong("lastFiredAtMs", 0L)
+                        ).sanitized()
+                    )
+                }
+            }.sortedWith(
+                compareBy<com.jarvislite.app.model.ReminderItem> { it.completed }
+                    .thenBy { !it.enabled }
+                    .thenBy { it.triggerAtMs }
+            ).take(com.jarvislite.app.model.ReminderScheduleHelper.MAX_REMINDERS)
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveReminders(items: List<com.jarvislite.app.model.ReminderItem>): List<com.jarvislite.app.model.ReminderItem> {
+        val clean = items
+            .map { it.sanitized() }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareBy<com.jarvislite.app.model.ReminderItem> { it.completed }
+                    .thenBy { !it.enabled }
+                    .thenBy { it.triggerAtMs }
+            )
+            .take(com.jarvislite.app.model.ReminderScheduleHelper.MAX_REMINDERS)
+        val arr = JSONArray()
+        clean.forEach { item ->
+            val daysArr = JSONArray()
+            item.customDaysOfWeek.sorted().forEach { daysArr.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("title", item.title)
+                    .put("notes", item.notes)
+                    .put("triggerAtMs", item.triggerAtMs)
+                    .put("repeatMode", item.repeatMode.id)
+                    .put("customDays", daysArr)
+                    .put("alertStyle", item.alertStyle.id)
+                    .put("snoozeMinutes", item.snoozeMinutes)
+                    .put("leadMinutes", item.leadMinutes)
+                    .put("category", item.category.id)
+                    .put("enabled", item.enabled)
+                    .put("completed", item.completed)
+                    .put("createdAtMs", item.createdAtMs)
+                    .put("lastFiredAtMs", item.lastFiredAtMs)
+            )
+        }
+        writeDurableString(KEY_REMINDERS_JSON, arr.toString())
+        return clean
+    }
+
+    @Synchronized
+    fun getReminderDefaults(): com.jarvislite.app.model.ReminderDefaults {
+        val raw = readDurableString(KEY_REMINDER_DEFAULTS_JSON)
+        if (raw.isBlank()) return com.jarvislite.app.model.ReminderDefaults()
+        return runCatching {
+            val obj = JSONObject(raw)
+            com.jarvislite.app.model.ReminderDefaults(
+                alertStyle = com.jarvislite.app.model.ReminderAlertStyle.fromId(obj.optString("alertStyle")),
+                snoozeMinutes = obj.optInt("snoozeMinutes", 10),
+                leadMinutes = obj.optInt("leadMinutes", 0),
+                category = com.jarvislite.app.model.ReminderCategory.fromId(obj.optString("category")),
+                speakTitleOnFire = obj.optBoolean("speakTitleOnFire", true)
+            ).sanitized()
+        }.getOrDefault(com.jarvislite.app.model.ReminderDefaults())
+    }
+
+    @Synchronized
+    fun saveReminderDefaults(defaults: com.jarvislite.app.model.ReminderDefaults): com.jarvislite.app.model.ReminderDefaults {
+        val clean = defaults.sanitized()
+        val obj = JSONObject()
+            .put("alertStyle", clean.alertStyle.id)
+            .put("snoozeMinutes", clean.snoozeMinutes)
+            .put("leadMinutes", clean.leadMinutes)
+            .put("category", clean.category.id)
+            .put("speakTitleOnFire", clean.speakTitleOnFire)
+        writeDurableString(KEY_REMINDER_DEFAULTS_JSON, obj.toString())
+        return clean
+    }
+
+    // --- v9.9 Permanent Toggleable Humor ("Hansi-Majak") Built-in Rule (non-secret durable mirror) ---
+    fun isPermanentHumorEnabled(): Boolean {
+        val raw = readDurableString(KEY_PERMANENT_HUMOR_ENABLED)
+        return if (raw.isBlank()) true else raw.equals("true", ignoreCase = true)
+    }
+
+    fun setPermanentHumorEnabled(enabled: Boolean) {
+        writeDurableString(KEY_PERMANENT_HUMOR_ENABLED, if (enabled) "true" else "false")
+    }
+
     companion object {
         const val DEFAULT_MODEL = com.jarvislite.app.ai.GeminiModelCatalog.DEFAULT_MODEL_ID
         const val DEFAULT_SPEECH_LOCALE = "hi-IN"
@@ -898,6 +1024,9 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_V98_HELIUM_MODEL_MIGRATED = "v98_helium_model_migrated"
         private const val KEY_CHAT_REPLY_MODE = "chat_reply_mode"
         private const val KEY_CHAT_HISTORY = "chat_history_json"
+        private const val KEY_REMINDERS_JSON = "reminders_list_json"
+        private const val KEY_REMINDER_DEFAULTS_JSON = "reminder_defaults_json"
+        private const val KEY_PERMANENT_HUMOR_ENABLED = "permanent_humor_instruction_enabled"
         private const val KEY_SPEECH_LOCALE = "speech_locale"
         private const val KEY_CONFIRM_ALL_ACTIONS = "confirm_all_actions"
         private const val KEY_V5_SMART_CONFIRM_MIGRATED = "v5_smart_confirm_migrated"

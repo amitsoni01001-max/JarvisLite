@@ -104,6 +104,8 @@ fun SettingsScreen(
     onToggleOperatingManual: (Boolean) -> Unit,
     onOpenLinkedApps: () -> Unit = {},
     onOpenOrbCustomizer: () -> Unit = {},
+    onOpenReminders: () -> Unit = {},
+    onOpenScanner: () -> Unit = {},
     onOpenVoiceSecurity: () -> Unit,
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
@@ -168,7 +170,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.8.0",
+                        text = "Settings · v9.9.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -472,6 +474,38 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Orb HUD",
+                                fontSize = 11.5.sp,
+                                color = colors.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenReminders,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "⏰ Reminders (${uiState.reminders.count { it.enabled && !it.completed }})",
+                                fontSize = 11.5.sp,
+                                color = colors.primary,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenScanner,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "📷 Scan & Lens",
                                 fontSize = 11.5.sp,
                                 color = colors.primary,
                                 maxLines = 1

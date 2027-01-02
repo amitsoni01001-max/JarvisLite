@@ -403,6 +403,224 @@ class GeminiApiClient {
         }
     }
 
+    suspend fun analyzeVisualWithGrounding(
+        apiKey: String,
+        model: String,
+        imageJpeg: ByteArray?,
+        prompt: String,
+        localeTag: String,
+        useGoogleSearch: Boolean = true,
+        screenContextText: String = "",
+        customInstructionsBlock: String = "",
+        customInstructionsReminder: String = ""
+    ): Result<com.jarvislite.app.scanner.VisualAnalysisResult> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("Gemini API key is empty. Add it in Settings first."))
+        }
+        val cleanModel = sanitizeModelName(model)
+        val systemText = buildString {
+            if (customInstructionsBlock.isNotBlank()) {
+                append(customInstructionsBlock)
+                append("\n\n")
+            }
+            append(
+                "You are J.A.R.V.I.S (JarvisLite Mr.Amit Edition), an intelligent multimodal AI assistant " +
+                    "with Apple-clean Document Scanning, Visual Lens search, and Live Screen Cast Q&A. " +
+                    "Answer clearly in plain readable text (short headings/bullets allowed, no raw JSON). " +
+                    "Preferred locale: $localeTag."
+            )
+        }
+        val userText = buildString {
+            if (screenContextText.isNotBlank()) {
+                append(screenContextText)
+                append("\n\n")
+            }
+            if (customInstructionsReminder.isNotBlank()) {
+                append(customInstructionsReminder)
+                append("\n")
+            }
+            append(prompt.trim())
+        }
+        val userParts = JSONArray().put(JSONObject().put("text", userText))
+        if (imageJpeg != null && imageJpeg.isNotEmpty()) {
+            val base64Jpeg = Base64.encodeToString(imageJpeg, Base64.NO_WRAP)
+            userParts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject()
+                        .put("mime_type", "image/jpeg")
+                        .put("data", base64Jpeg)
+                )
+            )
+        }
+
+        fun buildGroundedPayload(candidateModel: String, includeSearchTool: Boolean): JSONObject {
+            val genCfg = JSONObject().put("maxOutputTokens", 4096)
+            if (!GeminiModelCatalog.shouldOmitTemperature(candidateModel)) {
+                genCfg.put("temperature", 0.3)
+            }
+            GeminiModelCatalog.thinkingLevelFor(
+                modelId = candidateModel,
+                isDetailedChat = true,
+                isTaskPlanning = false
+            )?.let { level ->
+                genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", level))
+            }
+            return JSONObject()
+                .put(
+                    "system_instruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText)))
+                )
+                .put(
+                    "contents",
+                    JSONArray().put(JSONObject().put("role", "user").put("parts", userParts))
+                )
+                .put("generationConfig", genCfg)
+                .apply {
+                    if (includeSearchTool) {
+                        put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                    }
+                }
+        }
+
+        fun executeVisualOnce(
+            candidateModel: String,
+            includeSearchTool: Boolean
+        ): Triple<Boolean, Int, String> {
+            val url = buildGenerateContentUrl(candidateModel)
+            val payload = buildGroundedPayload(candidateModel, includeSearchTool)
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", cleanKey)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            return client.newCall(req).execute().use { resp ->
+                Triple(resp.isSuccessful, resp.code, resp.body?.string().orEmpty())
+            }
+        }
+
+        val startMs = System.currentTimeMillis()
+        return@withContext try {
+            val candidates = buildList {
+                add(cleanModel)
+                addAll(
+                    ActionParser.buildFailoverCandidates(
+                        initialModel = cleanModel,
+                        errorMessage = "",
+                        isAudio = false,
+                        isRetired = false
+                    )
+                )
+            }.distinct()
+
+            var lastErr = "Visual analysis failed."
+            for (candidate in candidates) {
+                val attempts = if (useGoogleSearch) listOf(true, false) else listOf(false)
+                for (withSearch in attempts) {
+                    val (ok, code, body) = executeVisualOnce(candidate, withSearch)
+                    if (ok) {
+                        val parsed = parseVisualGroundingResponse(
+                            body = body,
+                            usedModel = candidate,
+                            latencyMs = System.currentTimeMillis() - startMs,
+                            requestedSearch = withSearch
+                        )
+                        if (parsed != null) {
+                            return@withContext Result.success(parsed)
+                        }
+                        lastErr = "Model returned an empty visual response."
+                        break
+                    }
+                    lastErr = ActionParser.extractErrorMessage(body, code)
+                    val isRetired = ActionParser.isRetiredModelError(code, lastErr)
+                    val isOverloaded = ActionParser.isTransientOverloadError(code, lastErr)
+                    // If search tool caused 400/403/429 on this model, loop retries without search tool.
+                    if (withSearch && (code == 400 || code == 403 || code == 429)) {
+                        continue
+                    }
+                    if (isRetired || isOverloaded) {
+                        break // try next failover model
+                    }
+                    return@withContext Result.failure(IllegalStateException(lastErr))
+                }
+            }
+            Result.failure(IllegalStateException(lastErr))
+        } catch (e: IOException) {
+            val msg = if (e.message?.contains("Canceled", ignoreCase = true) == true) {
+                "Visual request canceled."
+            } else {
+                "Network error: ${e.message ?: e.javaClass.simpleName}"
+            }
+            Result.failure(IllegalStateException(msg))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Visual API error: ${e.message ?: e.javaClass.simpleName}"))
+        }
+    }
+
+    private fun parseVisualGroundingResponse(
+        body: String,
+        usedModel: String,
+        latencyMs: Long,
+        requestedSearch: Boolean
+    ): com.jarvislite.app.scanner.VisualAnalysisResult? {
+        return runCatching {
+            val root = JSONObject(body)
+            val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return null
+            val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
+            val textBuilder = StringBuilder()
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    if (p.optBoolean("thought", false)) continue
+                    val t = p.optString("text")
+                    if (t.isNotBlank()) {
+                        if (textBuilder.isNotEmpty()) textBuilder.append("\n")
+                        textBuilder.append(t.trim())
+                    }
+                }
+            }
+            val answer = textBuilder.toString().trim()
+            if (answer.isEmpty()) return null
+
+            val sources = mutableListOf<com.jarvislite.app.scanner.GroundingSource>()
+            val queries = mutableListOf<String>()
+            val meta = candidate.optJSONObject("groundingMetadata")
+            if (meta != null) {
+                val qArr = meta.optJSONArray("webSearchQueries")
+                if (qArr != null) {
+                    for (i in 0 until qArr.length()) {
+                        val q = qArr.optString(i).trim()
+                        if (q.isNotEmpty()) queries.add(q)
+                    }
+                }
+                val chunks = meta.optJSONArray("groundingChunks")
+                if (chunks != null) {
+                    for (i in 0 until chunks.length()) {
+                        val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                        val uri = web.optString("uri").trim()
+                        if (uri.startsWith("http://") || uri.startsWith("https://")) {
+                            val title = web.optString("title").trim().ifBlank {
+                                runCatching { java.net.URI(uri).host.orEmpty() }.getOrDefault("Source")
+                            }.ifBlank { "Source" }
+                            sources.add(com.jarvislite.app.scanner.GroundingSource(title = title.take(64), url = uri))
+                        }
+                    }
+                }
+            }
+            val distinctSources = sources.distinctBy { it.url }.take(6)
+            com.jarvislite.app.scanner.VisualAnalysisResult(
+                answerText = answer,
+                sources = distinctSources,
+                searchQueries = queries.distinct().take(5),
+                usedModel = usedModel,
+                latencyMs = latencyMs,
+                usedWebGrounding = requestedSearch && (distinctSources.isNotEmpty() || queries.isNotEmpty())
+            )
+        }.getOrNull()
+    }
+
     private fun sanitizeModelName(rawModel: String): String {
         return rawModel.trim()
             .removePrefix("models/")
@@ -495,10 +713,12 @@ class GeminiApiClient {
         val actionEnum = JSONArray()
             .put("open_app")
             .put("open_camera")
+            .put("open_scanner")
             .put("play_youtube")
             .put("media_control")
             .put("set_timer")
             .put("set_alarm")
+            .put("set_reminder")
             .put("adjust_volume")
             .put("toggle_flashlight")
             .put("search_web")
@@ -506,6 +726,7 @@ class GeminiApiClient {
             .put("quick_note")
             .put("make_call")
             .put("send_whatsapp")
+            .put("send_sms")
             .put("open_settings")
             .put("device_status")
             .put("screen_cast")
@@ -671,7 +892,7 @@ Confidence rule:
 - Set "confidence": "high" whenever the command is clear and unambiguous.
 - Set "confidence": "low" ONLY when the audio is muffled, noisy, cut off, or the intended action/target is uncertain.
 
-Supported actions (20 total) and exact target formats:
+Supported actions (23 total) and exact target formats:
 1. open_app -> English app name OR exact "pkg:<packageName>" for Personal Linked Apps
 2. open_camera -> "photo", "selfie", or "video"
 3. play_youtube -> song/video search query (ONLY when user names a song/video to search; if user says "play first video" with Screen Cast active, use screen_action tap_id/tap_xy!)
@@ -691,7 +912,10 @@ Supported actions (20 total) and exact target formats:
 17. take_screenshot -> "" (captures current screen PNG to Gallery; never run on banking/UPI apps or payment websites)
 18. screen_record -> "start", "stop", or "toggle" (starts/stops screen video recording saved to Gallery; never start on banking/UPI apps or payment websites)
 19. screen_action -> "tap_id:<id>", "tap_xy:<x>,<y>", "long_press_xy:<x>,<y>", "click_text:<exact visible text>", "type_text:<text>[|enter]", "type_into:<x>,<y>|<text>[|enter]", "type_into_label:<field>|<text>[|enter]", "read_screen:<question>", "scroll_down", "scroll_up", "swipe_left", "swipe_right", "go_back", "go_home", "open_recents", "open_notifications", "open_quick_settings"
-20. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
+20. set_reminder -> "YYYY-MM-DD HH:mm|title|repeat|category", "+15m|title|once|personal", "HH:mm|title|daily|health", or "list"
+21. open_scanner -> "document", "lens", "ocr", or "solve" (opens Apple-style camera document scanner & Visual Search lens)
+22. send_sms -> "recipient|message" or "|message" (opens safe pre-filled SMS composer; always requires user confirmation)
+23. none -> "" (general Q&A, jokes, screen descriptions, greetings, or refused unsafe requests; if audio is silent/unclear, return empty transcript/reply)
 
 Safety rules:
 - NEVER execute payment transfers, UPI actions, OTP reading, card/CVV entry, or clicks inside banking/payment apps (PhonePe, Google Pay, Paytm, BHIM, banking apps) OR money/payment/checkout/netbanking websites (Razorpay, PayU, BillDesk, CCAvenue, Cashfree, Stripe, PayPal, bank portals). Decline politely in calm, respectful language with action "none".

@@ -48,12 +48,14 @@ object CommandPatternLearner {
         ActionType.SET_ALARM,
         ActionType.OPEN_APP,
         ActionType.OPEN_CAMERA,
+        ActionType.OPEN_SCANNER,
         ActionType.OPEN_SETTINGS,
         ActionType.DEVICE_STATUS,
         ActionType.MEDIA_CONTROL,
         ActionType.QUICK_NOTE,
         ActionType.MAKE_CALL,
         ActionType.SEND_WHATSAPP,
+        ActionType.SEND_SMS,
         ActionType.NAVIGATE_MAPS,
         ActionType.SCREEN_CAST,
         ActionType.TAKE_SCREENSHOT,
@@ -105,6 +107,7 @@ object CommandPatternLearner {
 
         val allowsBlankTarget = action.action in setOf(
             ActionType.OPEN_CAMERA,
+            ActionType.OPEN_SCANNER,
             ActionType.DEVICE_STATUS,
             ActionType.SCREEN_CAST,
             ActionType.TAKE_SCREENSHOT

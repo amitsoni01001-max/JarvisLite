@@ -256,4 +256,35 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun stopSpeakingNow() = engine.stopSpeakingNow()
 
     fun fetchAvailableGeminiModels() = engine.fetchAvailableGeminiModels()
+
+    // --- v9.9 Customizable Reminders, Apple Camera Scanner & Live Screen Cast Q&A ---
+    fun addOrUpdateReminder(item: com.jarvislite.app.model.ReminderItem) = engine.addOrUpdateReminder(item)
+
+    fun toggleReminderEnabled(id: String) = engine.toggleReminderEnabled(id)
+
+    fun markReminderCompleted(id: String) = engine.markReminderCompleted(id)
+
+    fun snoozeReminderNow(id: String, customMinutes: Int? = null) = engine.snoozeReminderNow(id, customMinutes)
+
+    fun deleteReminder(id: String) = engine.deleteReminder(id)
+
+    fun updateReminderDefaults(defaults: com.jarvislite.app.model.ReminderDefaults) = engine.updateReminderDefaults(defaults)
+
+    fun analyzeCameraImage(
+        jpegBytes: ByteArray,
+        question: String,
+        mode: com.jarvislite.app.scanner.ScanMode,
+        useGoogleSearch: Boolean
+    ) = engine.analyzeCameraImage(jpegBytes, question, mode, useGoogleSearch)
+
+    fun clearVisualAnalysis() = engine.clearVisualAnalysis()
+
+    fun askAboutLiveScreen(question: String, useGoogleSearch: Boolean = true, speakSummary: Boolean = true) =
+        engine.askAboutLiveScreen(question, useGoogleSearch, speakSummary)
+
+    fun dismissScreenInsight() = engine.dismissScreenInsight()
+
+    fun speakScreenInsightNow() = engine.speakScreenInsightNow()
+
+    fun setPermanentHumorEnabled(enabled: Boolean) = engine.setPermanentHumorEnabled(enabled)
 }

@@ -104,6 +104,12 @@ class JarvisOverlayService : Service() {
     private var hudTranscript: TextView? = null
     private var hudButtonsContainer: LinearLayout? = null
     private var hudLegendRow: LinearLayout? = null
+    private var liveCastBar: LinearLayout? = null
+    private var liveCastLabelTv: TextView? = null
+    private var insightCard: LinearLayout? = null
+    private var insightMetaTv: TextView? = null
+    private var insightBodyTv: TextView? = null
+    private var lastInsightRenderKey: String = ""
     private var btnSpeak: TextView? = null
     private var btnCast: TextView? = null
     private var btnAuto: TextView? = null
@@ -454,6 +460,9 @@ class JarvisOverlayService : Service() {
 
         // Floating Gemini-style Step-by-Step Task Tracker Card (v9.6)
         val tCard = buildFloatingTaskCard()
+
+        // Floating Gemini Live Screen Cast Insight Card (v9.9)
+        val sInsightCard = buildFloatingInsightCard()
 
         // Tappable live status pill
         val pill = TextView(this).apply {
@@ -810,10 +819,11 @@ class JarvisOverlayService : Service() {
         }
     }
 
-    private fun launchOrbTaskInput() {
+    private fun launchOrbTaskInput(mode: String = OrbTaskInputActivity.MODE_TASK) {
         if (hudExpanded) toggleHudExpanded()
         val intent = Intent(this, OrbTaskInputActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(OrbTaskInputActivity.EXTRA_MODE, mode)
         }
         runCatching { startActivity(intent) }
     }
@@ -934,6 +944,70 @@ class JarvisOverlayService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(7); bottomMargin = dp(7) }
+        )
+
+        // Live Screen Cast Gemini Quick Vision Bar (visible when Cast ON)
+        val castBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(180, 14, 34, 48),
+                strokeColor = Color.parseColor("#F3CE7A"),
+                chamferPx = dp(6).toFloat()
+            )
+        }
+        val castLabelTv = TextView(this).apply {
+            text = "● CAST LIVE · GEMINI SCREEN Q&A"
+            textSize = 8.6f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F3CE7A"))
+            maxLines = 1
+        }
+        val castChipsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        val castChipFill = Color.argb(190, 8, 52, 62)
+        val castChipStroke = Color.parseColor("#4CEEFF")
+        castChipsRow.addView(
+            makeChamferedBtn("✦ Ask", castChipFill, Color.parseColor("#F3CE7A"), "#FFF3CD", 8.8f) {
+                launchOrbTaskInput(OrbTaskInputActivity.MODE_ASK_SCREEN)
+            },
+            weightParams(endMargin = 4)
+        )
+        castChipsRow.addView(
+            makeChamferedBtn("Explain", castChipFill, castChipStroke, "#E4FBFF", 8.8f) {
+                if (hudExpanded) toggleHudExpanded()
+                engine.askAboutLiveScreen("Is screen ko detail me samjhao.", useGoogleSearch = true, speakSummary = true)
+            },
+            weightParams(endMargin = 4)
+        )
+        castChipsRow.addView(
+            makeChamferedBtn("OCR", castChipFill, castChipStroke, "#E4FBFF", 8.8f) {
+                if (hudExpanded) toggleHudExpanded()
+                engine.askAboutLiveScreen("Is screen par likha saara text exact extract karo.", useGoogleSearch = false, speakSummary = false)
+            },
+            weightParams(endMargin = 4)
+        )
+        castChipsRow.addView(
+            makeChamferedBtn("Translate", castChipFill, castChipStroke, "#E4FBFF", 8.8f) {
+                if (hudExpanded) toggleHudExpanded()
+                engine.askAboutLiveScreen("Is screen ke content ko simple Hindi me translate aur explain karo.", useGoogleSearch = false, speakSummary = true)
+            },
+            weightParams(endMargin = 0)
+        )
+        castBar.addView(castLabelTv)
+        castBar.addView(castChipsRow)
+        liveCastBar = castBar
+        liveCastLabelTv = castLabelTv
+        card.addView(
+            castBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(6) }
         )
 
         // Cancel command banner (shown only when busy & enabled)
@@ -1132,21 +1206,25 @@ class JarvisOverlayService : Service() {
         val taskAppViews = listOf(
             OrbHudButtonId.VOICE_TASK,
             OrbHudButtonId.TYPE_TASK,
+            OrbHudButtonId.ASK_SCREEN,
             OrbHudButtonId.CHAT,
             OrbHudButtonId.LINKED_APPS
         ).filter { config.isBuiltInEnabled(it) }.map { id ->
             when (id) {
-                OrbHudButtonId.VOICE_TASK -> makeChamferedBtn("✦ Voice Task", taskFill, taskStroke, "#FFF3CD", 9.6f) {
+                OrbHudButtonId.VOICE_TASK -> makeChamferedBtn("✦ Voice Task", taskFill, taskStroke, "#FFF3CD", 9.4f) {
                     if (hudExpanded) toggleHudExpanded()
                     engine.startVoiceGuidedTask()
                 }
-                OrbHudButtonId.TYPE_TASK -> makeChamferedBtn("✦ Type Task", taskFill, taskStroke, "#FFF3CD", 9.6f) {
-                    launchOrbTaskInput()
+                OrbHudButtonId.TYPE_TASK -> makeChamferedBtn("✦ Type Task", taskFill, taskStroke, "#FFF3CD", 9.4f) {
+                    launchOrbTaskInput(OrbTaskInputActivity.MODE_TASK)
                 }
-                OrbHudButtonId.CHAT -> makeChamferedBtn("💬 Chat", taskFill, Color.parseColor("#6CF5FF"), "#E4FBFF", 9.6f) {
+                OrbHudButtonId.ASK_SCREEN -> makeChamferedBtn("✦ Ask Screen", Color.argb(btnAlpha, 16, 46, 52), taskStroke, "#FFF3CD", 9.4f) {
+                    launchOrbTaskInput(OrbTaskInputActivity.MODE_ASK_SCREEN)
+                }
+                OrbHudButtonId.CHAT -> makeChamferedBtn("💬 Chat", taskFill, Color.parseColor("#6CF5FF"), "#E4FBFF", 9.4f) {
                     openMainAppRoute(MainActivity.ROUTE_CHAT)
                 }
-                else -> makeChamferedBtn("Linked Apps", taskFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 9.6f) {
+                else -> makeChamferedBtn("Linked Apps", taskFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 9.4f) {
                     openMainAppRoute(MainActivity.ROUTE_LINKED_APPS)
                 }
             }
@@ -1156,6 +1234,7 @@ class JarvisOverlayService : Service() {
         // 3. Utility Controls & Navigation (4 per row)
         val utilityIds = listOf(
             OrbHudButtonId.SCAN,
+            OrbHudButtonId.REMINDER,
             OrbHudButtonId.TORCH,
             OrbHudButtonId.VOL_UP,
             OrbHudButtonId.VOL_DOWN,
@@ -1169,12 +1248,13 @@ class JarvisOverlayService : Service() {
             OrbHudButtonId.OPEN_APP
         ).filter { config.isBuiltInEnabled(it) }
         val utilityViews = utilityIds.map { id ->
-            makeChamferedBtn(id.defaultLabel, tealFill, tealStroke, "#B5FFF0", 9.0f) {
+            makeChamferedBtn(id.defaultLabel, tealFill, tealStroke, "#B5FFF0", 8.8f) {
                 when (id) {
                     OrbHudButtonId.SCAN -> {
                         if (hudExpanded) toggleHudExpanded()
-                        engine.runQuickCommand("screen par kya dikh raha hai")
+                        engine.askAboutLiveScreen("Is screen par kya dikh raha hai? Short me batao.", useGoogleSearch = false, speakSummary = true)
                     }
+                    OrbHudButtonId.REMINDER -> openMainAppRoute(MainActivity.ROUTE_REMINDERS)
                     OrbHudButtonId.TORCH -> engine.runQuickCommand("torch toggle")
                     OrbHudButtonId.VOL_UP -> engine.runQuickCommand("volume up")
                     OrbHudButtonId.VOL_DOWN -> engine.runQuickCommand("volume down")
@@ -1192,13 +1272,17 @@ class JarvisOverlayService : Service() {
         }
         utilityViews.chunked(4).forEach { chunk -> addRow(chunk, topMarginDp = 5) }
 
-        // 4. Capture Row (Screenshot | Screen Rec)
+        // 4. Capture Row (Scan Lens | Screenshot | Screen Rec)
         val captureViews = listOf(
+            OrbHudButtonId.SCANNER,
             OrbHudButtonId.SCREENSHOT,
             OrbHudButtonId.SCREEN_REC
         ).filter { config.isBuiltInEnabled(it) }.map { id ->
             when (id) {
-                OrbHudButtonId.SCREENSHOT -> makeChamferedBtn("Screenshot", tealFill, tealStroke, "#ECFFF8", 9.6f) {
+                OrbHudButtonId.SCANNER -> makeChamferedBtn("Scan Lens", Color.argb(btnAlpha, 10, 42, 74), Color.parseColor("#0A84FF"), "#E4F2FF", 9.2f) {
+                    openMainAppRoute(MainActivity.ROUTE_SCANNER)
+                }
+                OrbHudButtonId.SCREENSHOT -> makeChamferedBtn("Screenshot", tealFill, tealStroke, "#ECFFF8", 9.2f) {
                     if (hudExpanded) toggleHudExpanded()
                     mainHandler.removeCallbacks(hideStatusRunnable)
                     statusPill?.visibility = View.GONE
@@ -1206,7 +1290,7 @@ class JarvisOverlayService : Service() {
                         engine.triggerVoiceScreenshot()
                     }, 260L)
                 }.also { btnShotHud = it }
-                else -> makeChamferedBtn("Screen Rec", tealFill, Color.parseColor("#C084FC"), "#F3E8FF", 9.6f) {
+                else -> makeChamferedBtn("Screen Rec", tealFill, Color.parseColor("#C084FC"), "#F3E8FF", 9.2f) {
                     val starting = !engine.state.value.isScreenRecording
                     if (starting && hudExpanded) toggleHudExpanded()
                     engine.toggleScreenRecording()
@@ -1709,6 +1793,151 @@ class JarvisOverlayService : Service() {
         runCatching { windowManager.removeView(rv) }
     }
 
+    private fun buildFloatingInsightCard(): LinearLayout {
+        val cfg = engine.state.value.orbHudConfig
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = SciFiHudFrameDrawable(
+                bgAlpha = cfg.computePanelBgAlpha().coerceAtLeast(210),
+                density = resources.displayMetrics.density,
+                drawCornerReticles = true
+            )
+            elevation = dp(12).toFloat()
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleTv = TextView(this).apply {
+            text = "✦ Gemini Screen Insight"
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F3CE7A"))
+        }
+        val metaTv = TextView(this).apply {
+            text = ""
+            textSize = 8.5f
+            setTextColor(Color.parseColor("#4CEEFF"))
+            setPadding(dp(6), 0, dp(4), 0)
+            maxLines = 1
+        }
+        val closeTv = TextView(this).apply {
+            text = "✕"
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#94C7DC"))
+            setPadding(dp(6), 0, dp(2), 0)
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.dismissScreenInsight()
+            }
+        }
+        header.addView(titleTv)
+        header.addView(metaTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(closeTv)
+        card.addView(header)
+
+        val bodyScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val bodyTv = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.parseColor("#ECFDFF"))
+            setLineSpacing(dp(2).toFloat(), 1.15f)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        bodyScroll.addView(
+            bodyTv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        card.addView(
+            bodyScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(150)
+            ).apply { topMargin = dp(2); bottomMargin = dp(6) }
+        )
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val fill = Color.argb(190, 6, 48, 56)
+        val stroke = Color.parseColor("#4CEEFF")
+        footer.addView(
+            makeChamferedBtn("🔊 Speak", fill, stroke, "#E4FBFF", 9.0f) {
+                engine.speakScreenInsightNow()
+            },
+            weightParams(endMargin = 4)
+        )
+        footer.addView(
+            makeChamferedBtn("Copy", fill, stroke, "#E4FBFF", 9.0f) {
+                val txt = engine.state.value.activeScreenInsight?.answer.orEmpty()
+                if (txt.isNotBlank()) {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis Screen Insight", txt))
+                    showTemporaryStatus("Copied to clipboard", isError = false, autoHide = true)
+                }
+            },
+            weightParams(endMargin = 4)
+        )
+        footer.addView(
+            makeChamferedBtn("Chat", fill, Color.parseColor("#F3CE7A"), "#FFF3CD", 9.0f) {
+                openMainAppRoute(MainActivity.ROUTE_CHAT)
+            },
+            weightParams(endMargin = 0)
+        )
+        card.addView(footer)
+
+        insightCard = card
+        insightMetaTv = metaTv
+        insightBodyTv = bodyTv
+        return card
+    }
+
+    private fun renderScreenInsightCard(state: AssistantUiState) {
+        val card = insightCard ?: return
+        val metaTv = insightMetaTv ?: return
+        val bodyTv = insightBodyTv ?: return
+        val insight = state.activeScreenInsight
+        val busy = state.isAnalyzingScreenInsight
+        if (!busy && insight == null) {
+            if (lastInsightRenderKey != "HIDDEN") {
+                lastInsightRenderKey = "HIDDEN"
+                card.visibility = View.GONE
+            }
+            return
+        }
+        val key = if (busy) "BUSY" else "${insight?.id}|${insight?.sources?.size ?: 0}"
+        if (key == lastInsightRenderKey) return
+        lastInsightRenderKey = key
+        card.visibility = View.VISIBLE
+        if (busy) {
+            metaTv.text = "Scanning…"
+            bodyTv.text = "Analyzing live screen with Gemini Vision & Search..."
+        } else if (insight != null) {
+            val srcBadge = if (insight.usedWebGrounding && insight.sources.isNotEmpty()) {
+                "🌐 ${insight.sources.size} src · ${insight.appLabel}"
+            } else {
+                insight.appLabel
+            }
+            metaTv.text = srcBadge
+            val srcLines = if (insight.sources.isNotEmpty()) {
+                "\n\nSources: " + insight.sources.joinToString(" · ") { it.title }
+            } else {
+                ""
+            }
+            bodyTv.text = insight.answer + srcLines
+        }
+    }
+
     private fun renderState(state: AssistantUiState) {
         val orb = orbView ?: return
         val hasOverlayErr = state.lastOverlayError.isNotBlank() && !engine.isUiVisible()
@@ -1738,6 +1967,12 @@ class JarvisOverlayService : Service() {
             isTaskActive = state.activeTaskPlan?.isActive == true
         )
         renderFloatingTaskCard(state)
+        renderScreenInsightCard(state)
+        liveCastBar?.visibility = if (state.screenCastEnabled && !state.sensitiveAppActive) View.VISIBLE else View.GONE
+        if (state.screenCastEnabled) {
+            val fgLabel = state.foregroundPackage?.substringAfterLast('.')?.replaceFirstChar { it.uppercaseChar() }.orEmpty().ifBlank { "ACTIVE APP" }
+            liveCastLabelTv?.text = "● CAST LIVE · $fgLabel · GEMINI Q&A"
+        }
 
         val chipLabel: String
         val chipBgColor: Int

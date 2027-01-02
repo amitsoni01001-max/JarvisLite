@@ -57,9 +57,11 @@ object ShortReplyFormatter {
                 val time = t.substringBefore('|').trim()
                 if (time.isNotEmpty()) "Alarm $time." else "Alarm set."
             }
+            ActionType.SET_REMINDER -> if (lower == "list") compress(fallbackReply, maxWords = 18, maxChars = 120, maxSentences = 2) else "Reminder set."
             ActionType.SEARCH_WEB -> "Search open."
             ActionType.NAVIGATE_MAPS -> "Maps started."
             ActionType.OPEN_CAMERA -> "Camera open."
+            ActionType.OPEN_SCANNER -> "Scanner open."
             ActionType.OPEN_SETTINGS -> "Settings open."
             ActionType.SCREEN_CAST -> when (lower) {
                 "off" -> "Cast OFF."
@@ -82,6 +84,7 @@ object ShortReplyFormatter {
             }
             ActionType.MAKE_CALL -> "Dialer open."
             ActionType.SEND_WHATSAPP -> "WhatsApp open."
+            ActionType.SEND_SMS -> "SMS open."
             ActionType.QUICK_NOTE,
             ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 14, maxChars = 96, maxSentences = 2)
             ActionType.NONE -> compress(fallbackReply, maxWords = 20, maxChars = 135, maxSentences = 2)
@@ -146,9 +149,11 @@ object ShortReplyFormatter {
             ActionType.MEDIA_CONTROL -> lower.replaceFirstChar { it.uppercaseChar() }.take(10).ifBlank { "Media" }
             ActionType.SET_TIMER -> "Timer"
             ActionType.SET_ALARM -> "Alarm"
+            ActionType.SET_REMINDER -> "Reminder"
             ActionType.SEARCH_WEB -> "Search"
             ActionType.NAVIGATE_MAPS -> "Maps"
             ActionType.OPEN_CAMERA -> "Camera"
+            ActionType.OPEN_SCANNER -> "Scanner"
             ActionType.OPEN_SETTINGS -> "Settings"
             ActionType.SCREEN_CAST -> if (lower == "off") "Cast OFF" else "Cast ON"
             ActionType.TAKE_SCREENSHOT -> "Screenshot"
@@ -164,6 +169,7 @@ object ShortReplyFormatter {
             }
             ActionType.MAKE_CALL -> "Call"
             ActionType.SEND_WHATSAPP -> "WhatsApp"
+            ActionType.SEND_SMS -> "SMS"
             ActionType.QUICK_NOTE -> "Note"
             ActionType.DEVICE_STATUS -> "Status"
             ActionType.NONE -> "Reply"
@@ -225,7 +231,9 @@ object ShortReplyFormatter {
         fallbackReply: String,
         localeTag: String = "hi-IN",
         preferredAddress: String? = null,
-        preferredLanguage: PreferredSpeechLanguage? = null
+        preferredLanguage: PreferredSpeechLanguage? = null,
+        humorEnabled: Boolean = false,
+        humorSeed: Int = 0
     ): String {
         val isHindi = resolveUseHindi(localeTag, preferredLanguage)
         val t = target.trim()
@@ -266,9 +274,15 @@ object ShortReplyFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "जी सर, $time का अलार्म लगा दिया है।" else "जी सर, अलार्म सेट कर दिया है।"
                 }
+                ActionType.SET_REMINDER -> if (lower == "list") {
+                    compress(fallbackReply, maxWords = 24, maxChars = 160, maxSentences = 2)
+                } else {
+                    "जी सर, रिमाइंडर सेट कर दिया है। समय पर याद दिला दूँगी।"
+                }
                 ActionType.SEARCH_WEB -> "जी सर, गूगल सर्च खोल दिया है।"
                 ActionType.NAVIGATE_MAPS -> "जी सर, मैप्स पर रास्ता शुरू कर दिया है।"
                 ActionType.OPEN_CAMERA -> "जी सर, कैमरा तैयार है।"
+                ActionType.OPEN_SCANNER -> "जी सर, स्कैनर लेंस खोल रही हूँ।"
                 ActionType.OPEN_SETTINGS -> "जी सर, सेटिंग्स खोल दी हैं।"
                 ActionType.SCREEN_CAST -> when (lower) {
                     "off" -> "जी सर, स्क्रीन कास्ट बंद कर दिया है।"
@@ -296,6 +310,7 @@ object ShortReplyFormatter {
                 }
                 ActionType.MAKE_CALL -> "जी सर, डायलर तैयार है।"
                 ActionType.SEND_WHATSAPP -> "जी सर, व्हाट्सएप खोल दिया है।"
+                ActionType.SEND_SMS -> "जी सर, एसएमएस मैसेज तैयार है।"
                 ActionType.QUICK_NOTE,
                 ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 20, maxChars = 140, maxSentences = 2)
                 ActionType.NONE -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
@@ -333,9 +348,15 @@ object ShortReplyFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "Alarm set for $time, Sir." else "Alarm is set, Sir."
                 }
+                ActionType.SET_REMINDER -> if (lower == "list") {
+                    compress(fallbackReply, maxWords = 24, maxChars = 160, maxSentences = 2)
+                } else {
+                    "Reminder scheduled, Sir. I will notify you on time."
+                }
                 ActionType.SEARCH_WEB -> "Search results are ready, Sir."
                 ActionType.NAVIGATE_MAPS -> "Navigation engaged, Sir."
                 ActionType.OPEN_CAMERA -> "Camera is ready, Sir."
+                ActionType.OPEN_SCANNER -> "Scanner lens is ready, Sir."
                 ActionType.OPEN_SETTINGS -> "Settings opened, Sir."
                 ActionType.SCREEN_CAST -> if (lower == "off") "Screen cast offline, Sir." else "Screen cast is now online, Sir."
                 ActionType.TAKE_SCREENSHOT -> "Screenshot captured and saved, Sir."
@@ -357,12 +378,85 @@ object ShortReplyFormatter {
                 }
                 ActionType.MAKE_CALL -> "Dialer is ready, Sir."
                 ActionType.SEND_WHATSAPP -> "WhatsApp is ready, Sir."
+                ActionType.SEND_SMS -> "SMS composer is ready, Sir."
                 ActionType.QUICK_NOTE,
                 ActionType.DEVICE_STATUS -> compress(fallbackReply, maxWords = 20, maxChars = 140, maxSentences = 2)
                 ActionType.NONE -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
             }
         }
-        return applyNaturalAddress(base, preferredAddress)
+        val finalBase = if (humorEnabled) {
+            applyCommandHumorTwist(base, action, lower, isHindi, humorSeed)
+        } else {
+            base
+        }
+        return applyNaturalAddress(finalBase, preferredAddress)
+    }
+
+    private fun applyCommandHumorTwist(
+        base: String,
+        action: ActionType,
+        targetLower: String,
+        isHindi: Boolean,
+        seed: Int
+    ): String {
+        val pick = kotlin.math.abs(seed) % 2
+        return if (isHindi) {
+            when (action) {
+                ActionType.TOGGLE_FLASHLIGHT -> when (targetLower) {
+                    "on" -> if (pick == 0) "जी सर, टॉर्च चालू कर दी है — अब अँधेरे की छुट्टी!" else "जी सर, रोशनी हाज़िर है — अब कुछ छुप नहीं पाएगा!"
+                    "off" -> if (pick == 0) "जी सर, टॉर्च बंद कर दी है — बैटरी भी खुश होगी!" else base
+                    else -> base
+                }
+                ActionType.ADJUST_VOLUME -> when {
+                    targetLower == "up" || targetLower == "max" ->
+                        if (pick == 0) "जी सर, आवाज़ बढ़ा दी है — अब माहौल बन जाएगा!" else "जी सर, आवाज़ तेज़ कर दी है — पड़ोसियों को भी थोड़ी रौनक मिले!"
+                    targetLower == "mute" -> "जी सर, सन्नाटा लागू कर दिया है।"
+                    else -> base
+                }
+                ActionType.PLAY_YOUTUBE ->
+                    if (pick == 0) "बिल्कुल सर, यूट्यूब चला दिया है — काम से थोड़ा ब्रेक तो बनता है!" else "बिल्कुल सर, यूट्यूब तैयार है — पॉपकॉर्न का इंतज़ाम आप देख लीजिए!"
+                ActionType.TAKE_SCREENSHOT ->
+                    if (pick == 0) "बिल्कुल सर, स्क्रीनशॉट सेव कर लिया है — पक्का सबूत तैयार है!" else "हो गया सर, फोटो खींचकर लॉक कर दी है!"
+                ActionType.SET_REMINDER ->
+                    if (targetLower != "list") {
+                        if (pick == 0) "जी सर, रिमाइंडर लॉक कर दिया है — आप भूल भी जाएँ, मैं नहीं भूलूँगी!" else "जी सर, रिमाइंडर सेट है — मेरी याददाश्त पर भरोसा रखिए!"
+                    } else base
+                ActionType.OPEN_SCANNER ->
+                    if (pick == 0) "जी सर, स्कैनर लेंस तैयार है — लाइए, क्या जासूसों की तरह स्कैन करना है?" else "जी सर, स्कैनर खोल दिया है — कुछ भी दिखाइए, पता लगा दूँगी!"
+                ActionType.OPEN_APP -> base.trimEnd('।') + " — चलिए, काम या मस्ती शुरू!"
+                ActionType.DEVICE_STATUS ->
+                    if (targetLower.contains("battery")) "$base थोड़ा चार्जिंग का भी ख्याल रखिएगा।" else base
+                else -> base
+            }
+        } else {
+            when (action) {
+                ActionType.TOGGLE_FLASHLIGHT -> when (targetLower) {
+                    "on" -> if (pick == 0) "Right away, Sir. Torch is on — darkness officially retired." else "Let there be light, Sir — torch is online."
+                    "off" -> if (pick == 0) "Torch is off, Sir — your battery sends its thanks." else base
+                    else -> base
+                }
+                ActionType.ADJUST_VOLUME -> when {
+                    targetLower == "up" || targetLower == "max" ->
+                        if (pick == 0) "Volume turned up, Sir. Let's hope the neighbors appreciate your taste." else "Audio boosted, Sir — concert mode activated."
+                    targetLower == "mute" -> "Silence engaged, Sir. Peaceful already."
+                    else -> base
+                }
+                ActionType.PLAY_YOUTUBE ->
+                    if (pick == 0) "Right away, Sir. YouTube is live — a little break never hurts." else "YouTube is ready, Sir — I'll handle the tech, you handle the popcorn."
+                ActionType.TAKE_SCREENSHOT ->
+                    if (pick == 0) "Screenshot captured and saved, Sir — evidence secured." else "Snapped and saved, Sir — not a pixel missed."
+                ActionType.SET_REMINDER ->
+                    if (targetLower != "list") {
+                        if (pick == 0) "Reminder locked in, Sir — even if you forget, I certainly won't." else "Reminder scheduled, Sir — my memory never naps."
+                    } else base
+                ActionType.OPEN_SCANNER ->
+                    if (pick == 0) "Scanner lens ready, Sir. Show me what we're investigating." else "Apple-style scanner online, Sir — ready for detective work."
+                ActionType.OPEN_APP -> base.trimEnd('.') + " — shall we get productive, or just pretend?"
+                ActionType.DEVICE_STATUS ->
+                    if (targetLower.contains("battery")) "$base Do keep a charger handy, just in case." else base
+                else -> base
+            }
+        }
     }
 
     private fun summarizeStepLabelNatural(step: PlannedStep, isHindi: Boolean): String {
@@ -386,9 +480,11 @@ object ShortReplyFormatter {
                 ActionType.MEDIA_CONTROL -> "मीडिया"
                 ActionType.SET_TIMER -> "टाइमर"
                 ActionType.SET_ALARM -> "अलार्म"
+                ActionType.SET_REMINDER -> "रिमाइंडर"
                 ActionType.SEARCH_WEB -> "सर्च"
                 ActionType.NAVIGATE_MAPS -> "मैप्स"
                 ActionType.OPEN_CAMERA -> "कैमरा"
+                ActionType.OPEN_SCANNER -> "स्कैनर"
                 ActionType.OPEN_SETTINGS -> "सेटिंग्स"
                 ActionType.SCREEN_CAST -> if (lower == "off") "कास्ट बंद" else "कास्ट चालू"
                 ActionType.TAKE_SCREENSHOT -> "स्क्रीनशॉट"
@@ -404,6 +500,7 @@ object ShortReplyFormatter {
                 }
                 ActionType.MAKE_CALL -> "कॉल"
                 ActionType.SEND_WHATSAPP -> "व्हाट्सएप"
+                ActionType.SEND_SMS -> "एसएमएस"
                 ActionType.QUICK_NOTE -> "नोट"
                 ActionType.DEVICE_STATUS -> "स्टेटस"
                 ActionType.NONE -> "जवाब"
@@ -425,9 +522,11 @@ object ShortReplyFormatter {
                 ActionType.MEDIA_CONTROL -> "Media"
                 ActionType.SET_TIMER -> "Timer"
                 ActionType.SET_ALARM -> "Alarm"
+                ActionType.SET_REMINDER -> "Reminder"
                 ActionType.SEARCH_WEB -> "Search"
                 ActionType.NAVIGATE_MAPS -> "Maps"
                 ActionType.OPEN_CAMERA -> "Camera"
+                ActionType.OPEN_SCANNER -> "Scanner"
                 ActionType.OPEN_SETTINGS -> "Settings"
                 ActionType.SCREEN_CAST -> if (lower == "off") "Cast off" else "Cast on"
                 ActionType.TAKE_SCREENSHOT -> "Screenshot"
@@ -443,6 +542,7 @@ object ShortReplyFormatter {
                 }
                 ActionType.MAKE_CALL -> "Call"
                 ActionType.SEND_WHATSAPP -> "WhatsApp"
+                ActionType.SEND_SMS -> "SMS"
                 ActionType.QUICK_NOTE -> "Note"
                 ActionType.DEVICE_STATUS -> "Status"
                 ActionType.NONE -> "Reply"

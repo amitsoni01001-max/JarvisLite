@@ -153,6 +153,9 @@ object TaskPlanFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "$time ka alarm lagao" else "Alarm lagao"
                 }
+                ActionType.SET_REMINDER -> {
+                    if (lower == "list") "Reminders dikhao" else "Reminder set karo"
+                }
                 ActionType.SEARCH_WEB -> if (t.isNotBlank()) "Search: ${t.take(26)}" else "Google search karo"
                 ActionType.NAVIGATE_MAPS -> if (t.isNotBlank()) "Maps: ${t.take(24)}" else "Maps kholo"
                 ActionType.QUICK_NOTE -> when {
@@ -166,11 +169,21 @@ object TaskPlanFormatter {
                     val who = t.substringBefore('|').trim()
                     if (who.isNotEmpty()) "WhatsApp: ${who.take(18)}" else "WhatsApp message"
                 }
+                ActionType.SEND_SMS -> {
+                    val who = t.substringBefore('|').trim()
+                    if (who.isNotEmpty()) "SMS: ${who.take(18)}" else "SMS bhejo"
+                }
                 ActionType.OPEN_SETTINGS -> if (t.isNotBlank() && lower != "main") "${appLabel} settings kholo" else "Settings kholo"
                 ActionType.DEVICE_STATUS -> "Phone status dekho"
                 ActionType.SCREEN_CAST -> if (lower == "off") "Screen Cast OFF" else "Screen Cast ON"
                 ActionType.TAKE_SCREENSHOT -> "Screenshot lo"
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "Recording save karo" else "Recording shuru karo"
+                ActionType.OPEN_SCANNER -> when (lower) {
+                    "lens" -> "Visual Scan & Search kholo"
+                    "ocr" -> "Text Scanner kholo"
+                    "solve" -> "Smart Solve kholo"
+                    else -> "Document Scanner kholo"
+                }
                 ActionType.SCREEN_ACTION -> formatScreenActionTitle(t, isHindi = true)
                 ActionType.NONE -> "Jawab do"
             }.take(54)
@@ -209,6 +222,9 @@ object TaskPlanFormatter {
                     val time = t.substringBefore('|').trim()
                     if (time.isNotEmpty()) "Set alarm for $time" else "Set alarm"
                 }
+                ActionType.SET_REMINDER -> {
+                    if (lower == "list") "Show reminders" else "Set reminder"
+                }
                 ActionType.SEARCH_WEB -> if (t.isNotBlank()) "Search ${t.take(26)}" else "Search web"
                 ActionType.NAVIGATE_MAPS -> if (t.isNotBlank()) "Navigate to ${t.take(22)}" else "Open Maps"
                 ActionType.QUICK_NOTE -> when {
@@ -222,11 +238,21 @@ object TaskPlanFormatter {
                     val who = t.substringBefore('|').trim()
                     if (who.isNotEmpty()) "Message ${who.take(18)}" else "Send WhatsApp"
                 }
+                ActionType.SEND_SMS -> {
+                    val who = t.substringBefore('|').trim()
+                    if (who.isNotEmpty()) "SMS ${who.take(18)}" else "Send SMS"
+                }
                 ActionType.OPEN_SETTINGS -> if (t.isNotBlank() && lower != "main") "Open $appLabel settings" else "Open Settings"
                 ActionType.DEVICE_STATUS -> "Check device status"
                 ActionType.SCREEN_CAST -> if (lower == "off") "Turn Screen Cast OFF" else "Turn Screen Cast ON"
                 ActionType.TAKE_SCREENSHOT -> "Take screenshot"
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "Stop & save recording" else "Start screen recording"
+                ActionType.OPEN_SCANNER -> when (lower) {
+                    "lens" -> "Open Visual Lens"
+                    "ocr" -> "Open OCR scanner"
+                    "solve" -> "Open Smart Solve"
+                    else -> "Open Document Scanner"
+                }
                 ActionType.SCREEN_ACTION -> formatScreenActionTitle(t, isHindi = false)
                 ActionType.NONE -> "Respond"
             }.take(54)

@@ -21,11 +21,14 @@ object CustomInstructionFormatter {
 
     const val LOCKED_RULE_ADDRESS_ID = "locked_builtin_address_amit"
     const val LOCKED_RULE_PERSONA_ID = "locked_builtin_persona_rules"
+    const val PERMANENT_HUMOR_RULE_ID = "permanent_builtin_humor_banter"
 
     private const val LOCKED_RULE_ADDRESS_TEXT =
         "Mujhe alag-alag samay par apne anusaar 'Boss', 'Sir', ya 'Mr. Amit' (बॉस / सर / मिस्टर अमित) kahkar sambodhit karo — har baar ek hi shabd mat dohrao, samay aur baat ke anusaar naturally badalte raho."
     private const val LOCKED_RULE_PERSONA_TEXT =
         "Hamesha Iron Man J.A.R.V.I.S. style me shant, smart female voice me baat karo aur mere sabhi saved instructions wa Linked Personal Apps ke rules ko strictly follow karo (banking/UPI/payment suraksha ke saath)."
+    const val PERMANENT_HUMOR_RULE_TEXT =
+        "Command aur topic ke anusar halka-phulka, smart aur respectful hansi-majak (Iron Man J.A.R.V.I.S. style witty banter) karo — jab command ya topic light/friendly ho to ek chhota witty comment ya playful punchline jodo; serious, safety, banking ya urgent baat par shant aur gambhir raho."
 
     val LOCKED_BUILTIN_RULES: List<CustomInstructionItem> = listOf(
         CustomInstructionItem(
@@ -118,15 +121,21 @@ object CustomInstructionFormatter {
 
     fun formatForPrompt(
         instructions: List<CustomInstructionItem>,
-        enabled: Boolean
+        enabled: Boolean,
+        humorEnabled: Boolean = false
     ): String {
-        val activeRules = instructions
-            .asSequence()
-            .filter { it.locked || (enabled && it.enabled) }
-            .map { sanitizeRuleText(it.text) }
-            .filter { it.isNotEmpty() }
-            .take(MAX_RULES)
-            .toList()
+        val activeRules = buildList {
+            instructions
+                .asSequence()
+                .filter { it.locked || (enabled && it.enabled) }
+                .map { sanitizeRuleText(it.text) }
+                .filter { it.isNotEmpty() }
+                .take(MAX_RULES)
+                .forEach { add(it) }
+            if (humorEnabled) {
+                add(PERMANENT_HUMOR_RULE_TEXT)
+            }
+        }
 
         if (activeRules.isEmpty()) return ""
 
@@ -149,7 +158,8 @@ object CustomInstructionFormatter {
     fun formatTurnReminder(
         instructions: List<CustomInstructionItem>,
         enabled: Boolean,
-        suggestedHonorific: String? = null
+        suggestedHonorific: String? = null,
+        humorEnabled: Boolean = false
     ): String {
         val activeRules = instructions
             .asSequence()
@@ -158,12 +168,17 @@ object CustomInstructionFormatter {
             .filter { it.isNotEmpty() }
             .take(12)
             .toList()
-        if (activeRules.isEmpty()) return ""
+        if (activeRules.isEmpty() && !humorEnabled) return ""
         val joined = activeRules.mapIndexed { idx, r -> "${idx + 1}. $r" }.joinToString(" | ")
         val addrHint = suggestedHonorific?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { " | Address user in THIS reply as: $it (vary naturally between Boss / Sir / Mr. Amit across replies)" }
             .orEmpty()
-        return "[OBEY USER SAVED RULES STRICTLY: $joined$addrHint]"
+        val humorHint = if (humorEnabled) {
+            " | Humor Mode ON: add a brief, charming, command/topic-matched witty joke or playful Iron Man J.A.R.V.I.S. banter when appropriate (stay calm & serious on safety/urgent topics)"
+        } else {
+            ""
+        }
+        return "[OBEY USER SAVED RULES STRICTLY: $joined$addrHint$humorHint]"
     }
 
     fun extractPreferredLanguage(
@@ -287,12 +302,15 @@ object CustomInstructionFormatter {
             ActionType.SEARCH_WEB -> listOf("chrome", "browser", "search", "google")
             ActionType.MAKE_CALL -> listOf("call")
             ActionType.SEND_WHATSAPP -> listOf("whatsapp", "message")
+            ActionType.SEND_SMS -> listOf("sms", "message")
             ActionType.NAVIGATE_MAPS -> listOf("maps", "route", "navigation")
             ActionType.SET_ALARM -> listOf("alarm")
+            ActionType.SET_REMINDER -> listOf("reminder", "yaad")
             ActionType.SET_TIMER -> listOf("timer")
             ActionType.ADJUST_VOLUME -> listOf("volume", "sound", "awaz", "awaaz")
             ActionType.TOGGLE_FLASHLIGHT -> listOf("torch", "flashlight")
             ActionType.OPEN_CAMERA -> listOf("camera", "photo", "selfie")
+            ActionType.OPEN_SCANNER -> listOf("scan", "scanner", "camera")
             else -> emptyList()
         }.filter { it.isNotBlank() }
 

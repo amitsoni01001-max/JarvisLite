@@ -42,6 +42,9 @@ object LocalCommandParser {
         // 3c. Voice Screenshot & Screen Recording
         parseScreenCapture(lower)?.let { return it }
 
+        // 3d. Customizable Reminders (before quick notes)
+        parseReminder(input, lower)?.let { return it }
+
         // 4. Quick Voice Notes Vault
         parseQuickNote(input, lower)?.let { return it }
 
@@ -84,11 +87,17 @@ object LocalCommandParser {
         // 11. WhatsApp message
         parseWhatsApp(input, lower)?.let { return it }
 
+        // 11b. Safe SMS compose
+        parseSms(input, lower)?.let { return it }
+
         // 12. Phone call
         parseCall(input, lower)?.let { return it }
 
         // 13. Google Maps navigation
         parseNavigateMaps(input)?.let { return it }
+
+        // 13b. Apple-style Document Scanner & Visual Lens (before regular camera)
+        parseScanner(lower)?.let { return it }
 
         // 14. Camera shortcuts (selfie / video / photo)
         parseCamera(lower)?.let { return it }
@@ -650,6 +659,83 @@ object LocalCommandParser {
             if (cleaned.isNotEmpty() && cleaned.split(' ').size <= 3 && !isNonAppTarget(cleaned.lowercase())) {
                 return buildAction(ActionType.OPEN_APP, cleaned, "जी सर, $cleaned खोल रही हूँ।")
             }
+        }
+        return null
+    }
+
+    private fun parseReminder(raw: String, lower: String): AssistantAction? {
+        val triggersReminder = containsAny(
+            lower,
+            "reminder", "रिमाइंडर", "remind me", "yaad dilana", "yaad dila", "याद दिला"
+        )
+        if (!triggersReminder) return null
+        val parsed = ReminderParser.parseVoiceOrTarget(raw) ?: return null
+        if (parsed.isListQuery) {
+            return buildAction(
+                ActionType.SET_REMINDER,
+                "list",
+                "जी सर, आपके रिमाइंडर दिखा रही हूँ।"
+            )
+        }
+        return buildAction(
+            ActionType.SET_REMINDER,
+            parsed.toStructuredTarget(),
+            "जी सर, ${parsed.title} का रिमाइंडर सेट कर रही हूँ।"
+        )
+    }
+
+    private fun parseScanner(lower: String): AssistantAction? {
+        if (containsAny(lower, "screenshot", "screen shot", "स्क्रीनशॉट", "screen cast", "screencast", "स्क्रीन कास्ट")) {
+            return null
+        }
+        val triggersScan = containsAny(
+            lower,
+            "document scan", "doc scan", "scan document", "scan doc", "scanner kholo",
+            "open scanner", "apple scanner", "camera scan", "kuch scan", "scan karke search",
+            "scan and search", "ocr scan", "text scan", "photo scan", "visual search",
+            "smart solve", "math scan", "डॉक्यूमेंट स्कैन", "स्कैनर खोलो", "स्कैन करो"
+        )
+        if (!triggersScan) return null
+        val mode = when {
+            containsAny(lower, "solve", "math", "question", "सॉल्व", "गणित") -> "solve"
+            containsAny(lower, "ocr", "text", "read text", "टेक्स्ट") -> "ocr"
+            containsAny(lower, "search", "lens", "kya hai", "identify", "सर्च", "लेंस", "kuch scan") -> "lens"
+            else -> "document"
+        }
+        val reply = when (mode) {
+            "lens" -> "जी सर, विज़ुअल स्कैन और सर्च खोल रही हूँ।"
+            "ocr" -> "जी सर, टेक्स्ट स्कैनर खोल रही हूँ।"
+            "solve" -> "जी सर, स्मार्ट सॉल्व स्कैनर खोल रही हूँ।"
+            else -> "जी सर, डॉक्यूमेंट स्कैनर खोल रही हूँ।"
+        }
+        return buildAction(ActionType.OPEN_SCANNER, mode, reply)
+    }
+
+    private fun parseSms(raw: String, lower: String): AssistantAction? {
+        if (!containsAny(lower, "sms", "text message", "एसएमएस")) return null
+        val patterns = listOf(
+            Regex("^(?:send\\s+)?(?:an?\\s+)?(?:sms|text\\s+message)\\s+(?:to\\s+)?(.+?)\\s+(?:saying|message|msg|ki|:)\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(.+?)\\s+ko\\s+(?:sms|text\\s+message|एसएमएस)\\s+(?:bhejo|karo|likho|send\\s+karo|भेजो|करो)\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(.+?)\\s+ko\\s+(?:sms|text\\s+message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val m = regex.find(raw.trim())
+            if (m != null) {
+                val recipient = m.groupValues[1].trim()
+                val msg = m.groupValues[2].trim()
+                if (recipient.isNotEmpty() && msg.isNotEmpty()) {
+                    return buildAction(
+                        ActionType.SEND_SMS,
+                        "$recipient|$msg",
+                        "$recipient ko SMS bhejne ke liye confirm karein."
+                    )
+                }
+            }
+        }
+        val afterSms = Regex("(?:sms|text\\s+message)\\s+(?:saying|likho|:)?\\s*(.+)$", RegexOption.IGNORE_CASE)
+            .find(raw.trim())?.groupValues?.get(1)?.trim().orEmpty()
+        if (afterSms.isNotEmpty() && !afterSms.equals("kholo", ignoreCase = true) && !afterSms.equals("open", ignoreCase = true)) {
+            return buildAction(ActionType.SEND_SMS, "|$afterSms", "SMS ready hai, confirm karein.")
         }
         return null
     }

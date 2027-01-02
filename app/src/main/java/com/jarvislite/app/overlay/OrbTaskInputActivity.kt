@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -60,25 +61,40 @@ import com.jarvislite.app.ui.theme.StarkTextSecondary
 
 /**
  * Lightweight translucent dialog Activity launched directly from the Floating Orb HUD
- * so users can type or pick a step-by-step task (or read a Linked Personal App) over ANY app.
+ * with 2 modes:
+ * 1. Step-by-Step Task Launcher (`MODE_TASK`)
+ * 2. Gemini Live Screen Cast Q&A (`MODE_ASK_SCREEN`)
  */
 class OrbTaskInputActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val engine = JarvisEngine.getInstance(applicationContext)
+        val initialMode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_TASK
 
         setContent {
             val state by engine.state.collectAsState()
+            var mode by rememberSaveable { mutableStateOf(initialMode) }
             var goal by rememberSaveable { mutableStateOf("") }
+            var useSearchGrounding by rememberSaveable { mutableStateOf(true) }
             val linkedEnabled = state.linkedApps.filter { it.enabled }
-            val presets = remember {
+            val taskPresets = remember {
                 listOf(
                     "Torch on karo aur volume 50% karo",
                     "YouTube khol kar Arijit search karo",
                     "Settings khol kar screenshot lo"
                 )
             }
+            val screenPresets = remember {
+                listOf(
+                    "Is screen ko detail me samjhao",
+                    "Saara text nikalo (OCR)",
+                    "Hindi me translate karo",
+                    "Is par Google search karo"
+                )
+            }
+
+            val isAskScreen = mode == MODE_ASK_SCREEN
 
             JarvisLiteTheme(starkHud = true) {
                 Box(
@@ -95,7 +111,7 @@ class OrbTaskInputActivity : ComponentActivity() {
                     Surface(
                         color = Color(0xD9041822),
                         shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.5.dp, Color(0xCC4CF4FF)),
+                        border = BorderStroke(1.5.dp, if (isAskScreen) StarkMarkGold else Color(0xCC4CF4FF)),
                         shadowElevation = 18.dp,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -133,7 +149,7 @@ class OrbTaskInputActivity : ComponentActivity() {
                                             letterSpacing = 0.8.sp
                                         )
                                         Text(
-                                            text = "Step-by-Step Task Launcher",
+                                            text = if (isAskScreen) "Gemini Live Screen Cast Q&A" else "Step-by-Step Task Launcher",
                                             fontSize = 10.5.sp,
                                             color = StarkNeonCyan
                                         )
@@ -151,12 +167,55 @@ class OrbTaskInputActivity : ComponentActivity() {
                                 }
                             }
 
+                            // 2-tab pill switcher: Task | Ask Screen
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    color = if (!isAskScreen) StarkNeonCyan.copy(alpha = 0.22f) else Color(0x66062430),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, if (!isAskScreen) StarkNeonCyan else Color(0x444CF4FF)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { mode = MODE_TASK }
+                                ) {
+                                    Text(
+                                        text = "✦ Task",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (!isAskScreen) StarkNeonCyan else StarkTextSecondary,
+                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 12.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = if (isAskScreen) StarkMarkGold.copy(alpha = 0.22f) else Color(0x66062430),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, if (isAskScreen) StarkMarkGold else Color(0x44F3CE7A)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { mode = MODE_ASK_SCREEN }
+                                ) {
+                                    Text(
+                                        text = "✦ Ask Screen",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isAskScreen) StarkMarkGold else StarkTextSecondary,
+                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 12.dp)
+                                    )
+                                }
+                            }
+
                             OutlinedTextField(
                                 value = goal,
                                 onValueChange = { goal = it.take(320) },
                                 placeholder = {
                                     Text(
-                                        text = "e.g., YouTube khol kar Arijit search karo...",
+                                        text = if (isAskScreen) {
+                                            "e.g., Is screen par kya likha hai? Explain karo..."
+                                        } else {
+                                            "e.g., YouTube khol kar Arijit search karo..."
+                                        },
                                         fontSize = 12.5.sp,
                                         color = StarkTextSecondary
                                     )
@@ -167,7 +226,7 @@ class OrbTaskInputActivity : ComponentActivity() {
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = Color(0x9903121C),
                                     unfocusedContainerColor = Color(0x8803121C),
-                                    focusedBorderColor = StarkNeonCyan,
+                                    focusedBorderColor = if (isAskScreen) StarkMarkGold else StarkNeonCyan,
                                     unfocusedBorderColor = Color(0x664CF4FF),
                                     focusedTextColor = StarkTextPrimary,
                                     unfocusedTextColor = StarkTextPrimary,
@@ -176,7 +235,33 @@ class OrbTaskInputActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            if (linkedEnabled.isNotEmpty()) {
+                            if (isAskScreen) {
+                                Surface(
+                                    color = if (useSearchGrounding) Color(0xAA0A2A4A) else Color(0x66062430),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, if (useSearchGrounding) StarkNeonCyan else Color(0x444CF4FF)),
+                                    modifier = Modifier.clickable { useSearchGrounding = !useSearchGrounding }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Language,
+                                            contentDescription = null,
+                                            tint = if (useSearchGrounding) StarkNeonCyan else StarkTextSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (useSearchGrounding) "Google Search Grounding: ON" else "Google Search Grounding: OFF",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (useSearchGrounding) StarkNeonCyan else StarkTextSecondary
+                                        )
+                                    }
+                                }
+                            } else if (linkedEnabled.isNotEmpty()) {
                                 Text(
                                     text = "Linked Apps (1-Tap Read Info)",
                                     fontSize = 10.5.sp,
@@ -222,9 +307,17 @@ class OrbTaskInputActivity : ComponentActivity() {
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val presets = if (isAskScreen) screenPresets else taskPresets
                                 presets.forEach { sample ->
                                     AssistChip(
-                                        onClick = { goal = sample },
+                                        onClick = {
+                                            if (isAskScreen) {
+                                                engine.askAboutLiveScreen(sample, useSearchGrounding, speakSummary = true)
+                                                finish()
+                                            } else {
+                                                goal = sample
+                                            }
+                                        },
                                         label = {
                                             Text(
                                                 text = sample,
@@ -245,7 +338,7 @@ class OrbTaskInputActivity : ComponentActivity() {
                                 }
                             }
 
-                            if (state.recentTasks.isNotEmpty()) {
+                            if (!isAskScreen && state.recentTasks.isNotEmpty()) {
                                 Text(
                                     text = "Recent Tasks",
                                     fontSize = 10.5.sp,
@@ -290,40 +383,45 @@ class OrbTaskInputActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        engine.startVoiceGuidedTask()
-                                        finish()
-                                    },
-                                    border = BorderStroke(1.dp, StarkNeonCyan),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = null,
-                                        tint = StarkNeonCyan,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Voice Task",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = StarkNeonCyan
-                                    )
+                                if (!isAskScreen) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            engine.startVoiceGuidedTask()
+                                            finish()
+                                        },
+                                        border = BorderStroke(1.dp, StarkNeonCyan),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Mic,
+                                            contentDescription = null,
+                                            tint = StarkNeonCyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Voice Task",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StarkNeonCyan
+                                        )
+                                    }
                                 }
                                 Button(
                                     onClick = {
-                                        if (goal.isNotBlank()) {
+                                        if (isAskScreen) {
+                                            engine.askAboutLiveScreen(goal.trim(), useSearchGrounding, speakSummary = true)
+                                            finish()
+                                        } else if (goal.isNotBlank()) {
                                             engine.startGuidedTask(goal.trim())
                                             finish()
                                         }
                                     },
-                                    enabled = goal.isNotBlank(),
+                                    enabled = isAskScreen || goal.isNotBlank(),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF18D9B8),
+                                        containerColor = if (isAskScreen) StarkMarkGold else Color(0xFF18D9B8),
                                         contentColor = StarkBgDeep,
                                         disabledContainerColor = Color(0x4418D9B8),
                                         disabledContentColor = Color(0x88FFFFFF)
@@ -331,7 +429,7 @@ class OrbTaskInputActivity : ComponentActivity() {
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text(
-                                        text = "✦ Start Task",
+                                        text = if (isAskScreen) "✦ Ask Gemini" else "✦ Start Task",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -342,5 +440,11 @@ class OrbTaskInputActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_MODE = "extra_orb_input_mode"
+        const val MODE_TASK = "task"
+        const val MODE_ASK_SCREEN = "ask_screen"
     }
 }
