@@ -90,6 +90,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.jarvislite.app.ui.theme.CompactSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -156,7 +157,7 @@ private val PhaseRed = Color(0xFFFF3B30)
 
 /**
  * Apple iOS & Google Gemini inspired minimal Home Screen featuring the
- * Electric Arc Plasma + Gold Stark HUD Core (v10.0.4).
+ * Electric Arc Plasma + Gold Stark HUD Core (v10.0.5).
  * All controls, Apple Notes, Reminders, 3D LiDAR Scanner, Custom Instructions, Operating Manual,
  * permissions, chat, and logs live inside the categorized Apple Control Center sheet.
  */
@@ -863,15 +864,15 @@ private fun ControlCenterSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // Apple drag handle
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .width(38.dp)
-                    .height(4.dp)
+                    .width(34.dp)
+                    .height(3.5.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.25f))
             )
@@ -884,7 +885,7 @@ private fun ControlCenterSheet(
             ) {
                 Text(
                     text = "J.A.R.V.I.S.",
-                    fontSize = 18.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.4.sp,
                     color = StarkTextPrimary
@@ -892,17 +893,17 @@ private fun ControlCenterSheet(
                 Surface(
                     color = GlassCardBg,
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, GlassBorder),
+                    border = BorderStroke(0.9.dp, GlassBorder),
                     modifier = Modifier.clickable { onMinimize() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = "Minimize",
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = StarkTextPrimary
                         )
@@ -910,7 +911,7 @@ private fun ControlCenterSheet(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Minimize Controls",
                             tint = StarkTextSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -920,13 +921,13 @@ private fun ControlCenterSheet(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 // Main 3x2 Apple Control Center Toggle Tiles (each appears ONCE in the menu)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         AppleToggleTile(
                             title = "Screen Cast",
@@ -953,7 +954,7 @@ private fun ControlCenterSheet(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         AppleToggleTile(
                             title = "Auto-Listen",
@@ -981,7 +982,7 @@ private fun ControlCenterSheet(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         AppleToggleTile(
                             title = "Hey Jarvis",
@@ -1192,7 +1193,7 @@ private fun ControlCenterSheet(
                         palette = applePalette,
                         showChevron = false,
                         trailingContent = {
-                            Switch(
+                            CompactSwitch(
                                 checked = uiState.operatingManualEnabled,
                                 onCheckedChange = onToggleOperatingManual
                             )
@@ -1348,7 +1349,7 @@ private fun ControlCenterSheet(
                         icon = Icons.Rounded.Settings,
                         badgeColor = AppleColors.Gray,
                         title = "Settings",
-                        trailingText = "v10.0.4",
+                        trailingText = "v10.0.5",
                         infoText = "Gemini API key, model selection, female voice aur engine settings.",
                         palette = applePalette,
                         onClick = onOpenSettings
@@ -1420,21 +1421,21 @@ private fun AppleToggleTile(
 
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(13.dp),
+        border = BorderStroke(0.9.dp, borderColor),
         modifier = modifier.clickable { onClick() }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 13.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
                     .background(iconBg)
             ) {
@@ -1442,13 +1443,13 @@ private fun AppleToggleTile(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconFg,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = StarkTextPrimary,
                     maxLines = 1,
@@ -1456,7 +1457,7 @@ private fun AppleToggleTile(
                 )
                 Text(
                     text = subtitle,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     color = if (active) activeColor else inactiveTint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1480,22 +1481,22 @@ private fun AppleMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 11.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .size(27.dp)
+                .clip(RoundedCornerShape(7.dp))
                 .background(iconTint.copy(alpha = 0.14f))
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(15.5.dp)
             )
         }
         Column(modifier = Modifier.weight(1f)) {

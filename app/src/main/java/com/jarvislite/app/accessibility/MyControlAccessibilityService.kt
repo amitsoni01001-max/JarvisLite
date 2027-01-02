@@ -104,6 +104,11 @@ class MyControlAccessibilityService : AccessibilityService() {
             if (!isWindowState && !isWindowContent) return
 
             // Banking/UPI apps are already hard-blocked in O(1) above.
+            // Passive screen-visit cache for opted-in Personal Linked Apps (strictly throttled off main thread).
+            if (pkg in passiveCachePackages && !SensitiveAppBlocklist.isBrowserPackage(pkg)) {
+                maybeCapturePassiveScreenCache(pkg)
+            }
+
             // Only walk the AccessibilityNodeInfo tree for browsers to detect payment URLs.
             if (!SensitiveAppBlocklist.isBrowserPackage(pkg)) {
                 _activePaymentSiteLabel.value = null
@@ -1497,12 +1502,47 @@ class MyControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun maybeCapturePassiveScreenCache(pkg: String) {
+        if (pkg.isBlank() || pkg == packageName || SensitiveAppBlocklist.isBlockedPackage(pkg)) return
+        if (emergencyStopped.get() || _isSensitiveAppActive.value) return
+        val now = System.currentTimeMillis()
+        val prev = lastPassiveCacheMsByPkg[pkg] ?: 0L
+        if (now - prev < PASSIVE_CACHE_THROTTLE_MS) return
+        lastPassiveCacheMsByPkg[pkg] = now
+        screenshotExecutor.execute {
+            runCatching {
+                if (emergencyStopped.get() || _isSensitiveAppActive.value) return@execute
+                val root = getTargetAppRootNode() ?: return@execute
+                try {
+                    val rootPkg = root.packageName?.toString().orEmpty()
+                    if (rootPkg != pkg || SensitiveAppBlocklist.isBlockedPackage(rootPkg)) return@execute
+                    if (detectBlockedPaymentSiteOnRoot(root) != null) return@execute
+                    val (screenW, screenH) = getFullScreenSize()
+                    val elements = extractScreenElements(root, screenW, screenH)
+                    val summary = elements
+                        .map { it.label.replace("\n", " ").trim() }
+                        .filter { it.length >= 2 }
+                        .distinct()
+                        .take(45)
+                        .joinToString(" | ")
+                        .take(1800)
+                    if (summary.isNotBlank()) {
+                        com.jarvislite.app.linked.LinkedAppDataVault.updateScreenCache(pkg, summary, System.currentTimeMillis())
+                    }
+                } finally {
+                    recycleSafely(root)
+                }
+            }
+        }
+    }
+
     companion object {
         private const val MAX_NODE_VISITS = 1500
         private const val MAX_SNAPSHOT_NODES = 1200
         private const val MAX_SNAPSHOT_ELEMENTS = 85
         private const val MAX_PAYMENT_SCAN_NODES = 90
         private const val PAYMENT_SITE_SCAN_INTERVAL_MS = 1200L
+        private const val PASSIVE_CACHE_THROTTLE_MS = 6000L
         private const val MAX_ANCESTOR_HOPS = 8
         private const val HD_SCREENCAST_MAX_WIDTH = 960
         private const val HD_SCREENCAST_JPEG_QUALITY = 78
@@ -1511,6 +1551,11 @@ class MyControlAccessibilityService : AccessibilityService() {
 
         @Volatile
         var instance: MyControlAccessibilityService? = null
+
+        @Volatile
+        var passiveCachePackages: Set<String> = emptySet()
+
+        private val lastPassiveCacheMsByPkg = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
         @Volatile
         private var lastCapturedElements: List<ScreenElementInfo> = emptyList()

@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +43,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+val CompactButtonPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)
+
+/**
+ * Compact scaled Material3 Switch to eliminate excessive row height across dense Apple/Stark cards.
+ */
+@Composable
+fun CompactSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        modifier = modifier
+            .scale(0.78f)
+            .height(26.dp)
+    )
+}
 
 /**
  * Authentic Apple iOS Human Interface Guidelines palette & grouped Settings components
@@ -120,7 +146,7 @@ fun AppleInfoIconButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(24.dp)
+            .size(20.dp)
             .clip(CircleShape)
             .clickable { showDialog = true }
     ) {
@@ -128,7 +154,7 @@ fun AppleInfoIconButton(
             imageVector = Icons.Outlined.Info,
             contentDescription = "Info: $title",
             tint = resolvedTint,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(13.5.dp)
         )
     }
 
@@ -139,7 +165,7 @@ fun AppleInfoIconButton(
             title = {
                 Text(
                     text = title,
-                    fontSize = 15.5.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.labelPrimary
                 )
@@ -147,8 +173,8 @@ fun AppleInfoIconButton(
             text = {
                 Text(
                     text = infoText,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
                     color = palette.labelSecondary
                 )
             },
@@ -156,7 +182,7 @@ fun AppleInfoIconButton(
                 TextButton(onClick = { showDialog = false }) {
                     Text(
                         text = "OK",
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = AppleColors.Blue
                     )
@@ -174,11 +200,11 @@ fun AppleSectionHeader(
 ) {
     Text(
         text = title.uppercase(),
-        fontSize = 11.5.sp,
+        fontSize = 10.5.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 0.5.sp,
         color = palette.labelSecondary,
-        modifier = modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp)
+        modifier = modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 1.dp)
     )
 }
 
@@ -190,7 +216,7 @@ fun AppleGroupedCard(
 ) {
     Surface(
         color = palette.groupedCard,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(13.dp),
         border = BorderStroke(0.6.dp, palette.separator.copy(alpha = if (palette.isDark) 0.72f else 0.55f)),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -203,13 +229,13 @@ fun AppleIconBadge(
     icon: ImageVector,
     backgroundColor: Color,
     iconTint: Color = Color.White,
-    size: Dp = 30.dp
+    size: Dp = 25.dp
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.5.dp))
             .background(backgroundColor)
     ) {
         Icon(
@@ -224,7 +250,7 @@ fun AppleIconBadge(
 @Composable
 fun AppleInsetDivider(
     palette: ApplePalette = rememberApplePalette(),
-    startPadding: Dp = 56.dp
+    startPadding: Dp = 44.dp
 ) {
     HorizontalDivider(
         color = palette.separator.copy(alpha = if (palette.isDark) 0.65f else 0.55f),
@@ -252,19 +278,19 @@ fun AppleGroupedRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(clickMod)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 11.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AppleIconBadge(icon = icon, backgroundColor = badgeColor, iconTint = iconTint)
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Spacer(modifier = Modifier.width(9.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = title,
-                    fontSize = 14.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = palette.labelPrimary,
                     maxLines = 1,
@@ -282,7 +308,7 @@ fun AppleGroupedRow(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    fontSize = 11.5.sp,
+                    fontSize = 10.5.sp,
                     color = palette.labelSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -290,25 +316,25 @@ fun AppleGroupedRow(
             }
         }
         if (trailingContent != null) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             trailingContent()
         } else {
             if (!trailingText.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = trailingText,
-                    fontSize = 12.5.sp,
+                    fontSize = 11.5.sp,
                     color = palette.labelSecondary,
                     maxLines = 1
                 )
             }
             if (showChevron) {
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
                     tint = palette.labelTertiary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

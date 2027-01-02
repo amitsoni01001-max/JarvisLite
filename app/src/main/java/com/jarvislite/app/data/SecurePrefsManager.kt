@@ -628,7 +628,11 @@ class SecurePrefsManager(context: Context) {
                             usageNotes = LinkedAppMatcher.sanitizeNotes(obj.optString("usageNotes")),
                             pinnedToOrb = obj.optBoolean("pinnedToOrb", true),
                             enabled = obj.optBoolean("enabled", true),
-                            linkedAtMs = obj.optLong("linkedAtMs", 0L)
+                            linkedAtMs = obj.optLong("linkedAtMs", 0L),
+                            syncNotifications = obj.optBoolean("syncNotifications", true),
+                            autoCacheOnVisit = obj.optBoolean("autoCacheOnVisit", true),
+                            dataEndpointUrl = LinkedAppMatcher.sanitizeEndpointUrl(obj.optString("dataEndpointUrl")),
+                            dataEndpointHeader = LinkedAppMatcher.sanitizeEndpointHeader(obj.optString("dataEndpointHeader"))
                         )
                     )
                 }
@@ -655,6 +659,10 @@ class SecurePrefsManager(context: Context) {
                     .put("pinnedToOrb", app.pinnedToOrb)
                     .put("enabled", app.enabled)
                     .put("linkedAtMs", app.linkedAtMs)
+                    .put("syncNotifications", app.syncNotifications)
+                    .put("autoCacheOnVisit", app.autoCacheOnVisit)
+                    .put("dataEndpointUrl", LinkedAppMatcher.sanitizeEndpointUrl(app.dataEndpointUrl))
+                    .put("dataEndpointHeader", LinkedAppMatcher.sanitizeEndpointHeader(app.dataEndpointHeader))
             )
         }
         writeDurableString(KEY_LINKED_APPS, arr.toString())

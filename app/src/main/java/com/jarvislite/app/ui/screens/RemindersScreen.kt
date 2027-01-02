@@ -57,6 +57,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.jarvislite.app.ui.theme.CompactSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -285,7 +286,7 @@ fun RemindersScreen(
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.WarningAmber,
@@ -362,7 +363,7 @@ fun RemindersScreen(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Surface(
                         color = StarkNeonCyan.copy(alpha = 0.12f),
@@ -396,7 +397,7 @@ fun RemindersScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(filtered, key = { it.id }) { item ->
                     ReminderCard(
@@ -434,7 +435,7 @@ private fun ReminderCard(
 
     Surface(
         color = RemCard,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(13.dp),
         border = BorderStroke(
             width = 1.dp,
             color = if (item.enabled && !item.completed) catColor.copy(alpha = 0.35f) else RemCardBorder
@@ -597,7 +598,7 @@ private fun ReminderCard(
             }
 
             if (!item.completed) {
-                Switch(
+                CompactSwitch(
                     checked = item.enabled,
                     onCheckedChange = { onToggleEnabled() }
                 )
@@ -681,7 +682,7 @@ private fun ReminderEditorDialog(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
                     .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -771,7 +772,7 @@ private fun ReminderEditorDialog(
                 // Date & Time Pickers
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -927,7 +928,7 @@ private fun ReminderEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     if (onDelete != null) {
                         TextButton(onClick = onDelete) {
@@ -992,7 +993,7 @@ private fun ReminderDefaultsDialog(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
                     .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Text("Customize Reminder Defaults", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = StarkTextPrimary)
                 Text("Applied automatically to voice & new reminders.", fontSize = 11.5.sp, color = StarkTextSecondary)
@@ -1003,7 +1004,7 @@ private fun ReminderDefaultsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Speak reminder title aloud", fontSize = 13.sp, color = StarkTextPrimary)
-                    Switch(checked = speakTitle, onCheckedChange = { speakTitle = it })
+                    CompactSwitch(checked = speakTitle, onCheckedChange = { speakTitle = it })
                 }
 
                 Text("Default Alert Style", fontSize = 12.sp, color = StarkMarkGold, fontWeight = FontWeight.SemiBold)

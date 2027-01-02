@@ -209,13 +209,37 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         allowReadInfo: Boolean,
         allowControl: Boolean,
         usageNotes: String,
-        pinnedToOrb: Boolean
+        pinnedToOrb: Boolean,
+        syncNotifications: Boolean = true,
+        autoCacheOnVisit: Boolean = true,
+        dataEndpointUrl: String = "",
+        dataEndpointHeader: String = ""
     ): Pair<Boolean, String> = engine.linkPersonalApp(
         packageName = packageName,
         appName = appName,
         alias = alias,
         allowReadInfo = allowReadInfo,
         allowControl = allowControl,
+        usageNotes = usageNotes,
+        pinnedToOrb = pinnedToOrb,
+        syncNotifications = syncNotifications,
+        autoCacheOnVisit = autoCacheOnVisit,
+        dataEndpointUrl = dataEndpointUrl,
+        dataEndpointHeader = dataEndpointHeader
+    )
+
+    fun linkWebDataSource(
+        name: String,
+        alias: String,
+        endpointUrl: String,
+        endpointHeader: String,
+        usageNotes: String,
+        pinnedToOrb: Boolean
+    ): Pair<Boolean, String> = engine.linkWebDataSource(
+        name = name,
+        alias = alias,
+        endpointUrl = endpointUrl,
+        endpointHeader = endpointHeader,
         usageNotes = usageNotes,
         pinnedToOrb = pinnedToOrb
     )
@@ -227,6 +251,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun openLinkedApp(packageName: String) = engine.openLinkedApp(packageName)
 
     fun readLinkedAppInfo(packageName: String) = engine.readLinkedAppInfo(packageName)
+
+    fun askAllLinkedAppsBriefing() = engine.answerAllLinkedAppsBriefing("Mere sabhi linked apps aur messages ka update do")
+
+    fun clearLinkedAppVaultData(packageName: String) = engine.clearLinkedAppVaultData(packageName)
 
     fun updateOrbHudOpacity(percent: Int) = engine.updateOrbHudOpacity(percent)
 

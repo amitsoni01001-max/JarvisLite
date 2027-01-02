@@ -73,6 +73,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -86,6 +89,8 @@ import com.jarvislite.app.safety.SensitiveAppBlocklist
 import com.jarvislite.app.ui.theme.AppleColors
 import com.jarvislite.app.ui.theme.AppleInfoIconButton
 import com.jarvislite.app.ui.theme.AppleSectionHeader
+import com.jarvislite.app.ui.theme.CompactButtonPadding
+import com.jarvislite.app.ui.theme.CompactSwitch
 import com.jarvislite.app.ui.theme.KillSwitchCrimson
 import com.jarvislite.app.ui.theme.KillSwitchCrimsonBg
 import com.jarvislite.app.ui.theme.LocalStarkHudTheme
@@ -180,7 +185,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v10.0.4",
+                        text = "Settings · v10.0.5",
                         style = MaterialTheme.typography.titleLarge,
                         color = applePalette.labelPrimary
                     )
@@ -205,52 +210,56 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             if (lastCrashSummary.isNotBlank()) {
                 Surface(
                     color = errBg,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(13.dp),
                     border = BorderStroke(1.dp, errFg.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = errFg, modifier = Modifier.size(18.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = errFg, modifier = Modifier.size(16.dp))
                             Text(
                                 text = "Last Crash Diagnostic",
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = errFg
                             )
                         }
                         Text(
                             text = lastCrashSummary,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             color = applePalette.labelPrimary
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(lastCrashSummary))
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, errFg.copy(alpha = 0.5f))
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = CompactButtonPadding,
+                                border = BorderStroke(1.dp, errFg.copy(alpha = 0.5f)),
+                                modifier = Modifier.height(30.dp)
                             ) {
-                                Text("Copy Log", fontSize = 11.5.sp, color = errFg)
+                                Text("Copy Log", fontSize = 11.sp, color = errFg)
                             }
                             TextButton(
                                 onClick = {
                                     JarvisApplication.clearLastCrashSummary(context)
                                     lastCrashSummary = ""
-                                }
+                                },
+                                contentPadding = CompactButtonPadding,
+                                modifier = Modifier.height(30.dp)
                             ) {
-                                Text("Dismiss", fontSize = 11.5.sp, color = applePalette.labelSecondary)
+                                Text("Dismiss", fontSize = 11.sp, color = applePalette.labelSecondary)
                             }
                         }
                     }
@@ -258,12 +267,12 @@ fun SettingsScreen(
             }
 
             AppleSectionHeader(title = "Intelligence & Manual", palette = applePalette)
-            // Jarvis Operating Manual (with inline ON/OFF Switch)
+            // Jarvis Operating Manual (with inline CompactSwitch)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(13.dp),
                 border = BorderStroke(
-                    1.dp,
+                    0.8.dp,
                     if (uiState.operatingManualEnabled) okFg.copy(alpha = 0.55f)
                     else if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
                 ),
@@ -274,34 +283,38 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MenuBook,
                         contentDescription = null,
                         tint = if (uiState.operatingManualEnabled) okFg else colors.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(19.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = "Jarvis Operating Manual",
-                            fontSize = 14.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = colors.onSurface
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (uiState.operatingManualEnabled) {
-                                "ON · Full Control (12 steps) · Money/Payment Sites Excluded"
+                                "ON · 12-Step · Payments Excluded"
                             } else {
-                                "OFF · Tap to view/edit playbook"
+                                "OFF · Tap to edit playbook"
                             },
-                            fontSize = 12.sp,
-                            color = if (uiState.operatingManualEnabled) okFg else colors.onSurfaceVariant
+                            fontSize = 10.5.sp,
+                            color = if (uiState.operatingManualEnabled) okFg else colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Switch(
+                    CompactSwitch(
                         checked = uiState.operatingManualEnabled,
                         onCheckedChange = onToggleOperatingManual
                     )
@@ -316,9 +329,9 @@ fun SettingsScreen(
             }
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(13.dp),
                 border = BorderStroke(
-                    1.dp,
+                    0.8.dp,
                     if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
                 ),
                 modifier = Modifier
@@ -328,40 +341,44 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = warnFg,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(19.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = "Custom Instructions (Gemini Style)",
-                            fontSize = 14.5.sp,
+                            text = "Custom Instructions",
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = colors.onSurface
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (!uiState.customInstructionsEnabled) {
-                                "Paused globally · Tap to edit saved rules"
+                                "Paused · Tap to edit rules"
                             } else if (activeRulesCount > 0) {
-                                "$activeRulesCount active rules · Guides every J.A.R.V.I.S. reply"
+                                "$activeRulesCount active rules · Guides every reply"
                             } else {
-                                "Save personal rules (name, tone, language, preferred apps)"
+                                "Personal rules (name, tone, apps)"
                             },
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariant
+                            fontSize = 10.5.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = "Open Custom Instructions",
                         tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -369,9 +386,9 @@ fun SettingsScreen(
             // Voice Lock, App Lock & Patterns (v9.0)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(13.dp),
                 border = BorderStroke(
-                    1.dp,
+                    0.8.dp,
                     if (isStark) Color.White.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.7f)
                 ),
                 modifier = Modifier
@@ -381,62 +398,67 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Fingerprint,
                         contentDescription = null,
                         tint = okFg,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(19.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = "Voice Lock, App Lock & Patterns",
-                            fontSize = 14.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = colors.onSurface
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        val lockTag = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"
-                        val voiceTag = if (uiState.voiceLockEnabled) "Voice Lock ON (${uiState.voiceProfiles.count { it.enabled }})" else "Voice Lock OFF"
+                        val lockTag = if (uiState.appLockEnabled) "App ON" else "App OFF"
+                        val voiceTag = if (uiState.voiceLockEnabled) "Voice ON (${uiState.voiceProfiles.count { it.enabled }})" else "Voice OFF"
                         Text(
                             text = "$lockTag · $voiceTag · ${uiState.learnedPatterns.size} patterns",
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariant
+                            fontSize = 10.5.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = "Open Voice Lock and App Lock",
                         tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
 
-            // Appearance, Live Screen Cast & Notes Vault Card (v8.0)
+            // Screen Cast, HUD & Notes Card (compact)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.CastConnected,
                             contentDescription = null,
                             tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Screen Cast, HUD & Notes",
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
                         )
                     }
@@ -449,13 +471,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Live Screen Cast (Vision + Direct Tap)",
-                                fontSize = 14.sp,
+                                text = "Live Screen Cast (Vision + Tap)",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Live Screen Cast",
@@ -463,14 +487,14 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = uiState.screenCastEnabled,
                             onCheckedChange = { onToggleScreenCast() }
                         )
                     }
 
-                    HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.4f), thickness = 0.6.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -480,13 +504,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Iron Man Stark HUD Theme (Mr.Amit)",
-                                fontSize = 14.sp,
+                                text = "Stark HUD Theme (Mr.Amit)",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Stark HUD Theme",
@@ -494,122 +520,134 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = uiState.starkHudTheme,
                             onCheckedChange = onToggleStarkHudTheme
                         )
                     }
 
-                    HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.4f), thickness = 0.6.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
                             onClick = onOpenLinkedApps,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f).height(34.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Apps,
                                 contentDescription = null,
                                 tint = colors.primary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Linked Apps (${uiState.linkedApps.count { it.enabled }})",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = colors.primary,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         OutlinedButton(
                             onClick = onOpenOrbCustomizer,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f).height(34.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
                                 contentDescription = null,
                                 tint = colors.primary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Orb HUD",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = colors.primary,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
                             onClick = onOpenNotes,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, AppleColors.Yellow.copy(alpha = 0.7f)),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, AppleColors.Yellow.copy(alpha = 0.7f)),
+                            modifier = Modifier.weight(1f).height(34.dp)
                         ) {
                             Text(
                                 text = "📝 Notes (${uiState.appleNotes.size})",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = applePalette.notesAccent,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         OutlinedButton(
                             onClick = onOpenReminders,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, AppleColors.Orange.copy(alpha = 0.65f)),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, AppleColors.Orange.copy(alpha = 0.65f)),
+                            modifier = Modifier.weight(1f).height(34.dp)
                         ) {
                             Text(
                                 text = "⏰ Reminders (${uiState.reminders.count { it.enabled && !it.completed }})",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = AppleColors.Orange,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
                             onClick = onOpenScanner,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, AppleColors.Teal.copy(alpha = 0.65f)),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, AppleColors.Teal.copy(alpha = 0.65f)),
+                            modifier = Modifier.weight(1f).height(34.dp)
                         ) {
                             Text(
-                                text = "📷 3D LiDAR & Scan",
-                                fontSize = 11.5.sp,
+                                text = "📷 3D LiDAR",
+                                fontSize = 11.sp,
                                 color = AppleColors.Teal,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         OutlinedButton(
                             onClick = onClearSavedNotes,
                             enabled = uiState.savedNotesCount > 0 || uiState.appleNotes.isNotEmpty(),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, applePalette.separator),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, applePalette.separator),
+                            modifier = Modifier.weight(1f).height(34.dp)
                         ) {
                             Text(
                                 text = "Clear Notes (${uiState.appleNotes.size})",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = if (uiState.appleNotes.isNotEmpty()) AppleColors.Red else applePalette.labelSecondary,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -617,52 +655,47 @@ fun SettingsScreen(
             }
 
             AppleSectionHeader(title = "Voice, Wake Word & Automation", palette = applePalette)
-            // Voice & Background Engine Card
+            // Voice & Background Engine Card (compact)
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
                             tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Voice & Background Engine",
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
                         )
                     }
 
-                    Text(
-                        text = "Background Health",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
-                    )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         HealthChip("Mic FGS", uiState.overlayMicFgsActive, okFg, okBg, warnFg, warnBg)
                         HealthChip("Battery", uiState.batteryOptimizationIgnored, okFg, okBg, warnFg, warnBg)
-                        HealthChip("Notifications", uiState.notificationsPermissionGranted, okFg, okBg, warnFg, warnBg)
+                        HealthChip("Notif", uiState.notificationsPermissionGranted, okFg, okBg, warnFg, warnBg)
                         HealthChip("Overlay", uiState.overlayPermissionGranted, okFg, okBg, warnFg, warnBg)
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Voice Recognition Engine",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
                         )
@@ -672,27 +705,47 @@ fun SettingsScreen(
                             palette = applePalette
                         )
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         VoiceCaptureMode.entries.forEach { mode ->
+                            val selected = uiState.voiceCaptureMode == mode
                             val shortLabel = when (mode) {
-                                VoiceCaptureMode.AUTO -> "Auto (Recommended)"
-                                VoiceCaptureMode.GEMINI_AUDIO -> "Gemini Direct Audio"
-                                VoiceCaptureMode.ANDROID_SPEECH -> "Android Speech"
+                                VoiceCaptureMode.AUTO -> "Auto"
+                                VoiceCaptureMode.GEMINI_AUDIO -> "Gemini Audio"
+                                VoiceCaptureMode.ANDROID_SPEECH -> "Android"
                             }
-                            FilterChip(
-                                selected = uiState.voiceCaptureMode == mode,
-                                onClick = { onVoiceModeSelected(mode) },
-                                label = { Text(shortLabel, fontSize = 11.sp) }
-                            )
+                            Surface(
+                                color = if (selected) colors.primary.copy(alpha = 0.20f) else Color.Transparent,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    if (selected) colors.primary else colors.outline.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onVoiceModeSelected(mode) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                    Text(
+                                        text = shortLabel,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) colors.primary else colors.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.4f), thickness = 0.6.dp)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -700,20 +753,22 @@ fun SettingsScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.RecordVoiceOver,
                                     contentDescription = null,
                                     tint = colors.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "J.A.R.V.I.S. Female Voice",
-                                    fontSize = 12.5.sp,
+                                    text = "J.A.R.V.I.S. Voice",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 AppleInfoIconButton(
                                     title = "J.A.R.V.I.S. Female Voice",
@@ -723,49 +778,55 @@ fun SettingsScreen(
                             }
                             Surface(
                                 color = colors.primary.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(0.8.dp, colors.primary.copy(alpha = 0.45f))
+                                shape = RoundedCornerShape(7.dp),
+                                border = BorderStroke(0.7.dp, colors.primary.copy(alpha = 0.45f))
                             ) {
                                 Text(
                                     text = uiState.activeTtsVoiceLabel,
-                                    fontSize = 10.sp,
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = colors.primary,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Button(
                                 onClick = onTestJarvisVoice,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = CompactButtonPadding,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.primary,
                                     contentColor = colors.onPrimary
                                 ),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).height(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Test Voice", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Test Voice", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = onCycleFemaleVoice,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, colors.outline),
-                                modifier = Modifier.weight(1f)
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = CompactButtonPadding,
+                                border = BorderStroke(0.9.dp, colors.outline),
+                                modifier = Modifier.weight(1f).height(34.dp)
                             ) {
                                 Text(
-                                    text = "Switch Female Voice",
+                                    text = "Switch Voice",
                                     fontSize = 11.sp,
-                                    color = colors.onSurface
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -779,13 +840,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Instant Local Fast-Path",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Instant Local Fast-Path",
@@ -793,8 +856,8 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = uiState.fastLocalMode,
                             onCheckedChange = onToggleFastLocalMode
                         )
@@ -808,13 +871,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Hands-Free Auto-Listen",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Hands-Free Auto-Listen",
@@ -822,8 +887,8 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = uiState.handsFreeMode,
                             onCheckedChange = onToggleHandsFreeMode
                         )
@@ -837,13 +902,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "\"Hey Jarvis\" Wake-Word Standby",
-                                fontSize = 14.sp,
+                                text = "\"Hey Jarvis\" Standby",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Hey Jarvis Standby",
@@ -851,8 +918,8 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = uiState.wakeWordAlwaysOn,
                             onCheckedChange = onToggleWakeWordAlwaysOn
                         )
@@ -860,21 +927,47 @@ fun SettingsScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Speech Pause Patience (Long Commands)",
-                            fontSize = 13.sp,
+                            text = "Speech Pause Patience",
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             SpeechPauseMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = uiState.speechPauseMode == mode,
-                                    onClick = { onSpeechPauseModeSelected(mode) },
-                                    label = { Text(mode.label, fontSize = 11.sp) }
-                                )
+                                val selected = uiState.speechPauseMode == mode
+                                val shortLabel = when {
+                                    mode.label.contains("1.1") -> "Quick 1.1s"
+                                    mode.label.contains("1.5") -> "Normal 1.5s"
+                                    mode.label.contains("2.2") -> "Long 2.2s"
+                                    else -> mode.label.take(11)
+                                }
+                                Surface(
+                                    color = if (selected) colors.primary.copy(alpha = 0.20f) else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        0.9.dp,
+                                        if (selected) colors.primary else colors.outline.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSpeechPauseModeSelected(mode) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                        Text(
+                                            text = shortLabel,
+                                            fontSize = 10.2.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) colors.primary else colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -887,13 +980,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Show \"Cancel Command\" Button",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Cancel Command Button",
@@ -901,95 +996,106 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = uiState.showCancelCommandButton,
                             onCheckedChange = onToggleShowCancelButton
                         )
                     }
 
-                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.4f), thickness = 0.6.dp)
 
-                    OutlinedButton(
-                        onClick = onRequestBatteryExemption,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.outline),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BatteryChargingFull,
-                            contentDescription = null,
-                            tint = if (uiState.batteryOptimizationIgnored) okFg else warnFg,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState.batteryOptimizationIgnored) {
-                                "Unrestricted Background Enabled ✓"
-                            } else {
-                                "Allow Unrestricted Background (Battery)"
-                            },
-                            color = colors.onSurface,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenOemBgPermissions,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.outline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "OEM Pop-up & Autostart Permissions",
-                            color = colors.onSurface,
-                            fontSize = 12.sp
-                        )
+                        OutlinedButton(
+                            onClick = onRequestBatteryExemption,
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, colors.outline),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryChargingFull,
+                                contentDescription = null,
+                                tint = if (uiState.batteryOptimizationIgnored) okFg else warnFg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (uiState.batteryOptimizationIgnored) "Battery OK ✓" else "Battery Unrest.",
+                                color = colors.onSurface,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOemBgPermissions,
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, colors.outline),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "OEM Autostart",
+                                color = colors.onSurface,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Button(
                             onClick = onToggleOverlay,
+                            contentPadding = CompactButtonPadding,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (uiState.isOverlayRunning) errFg else colors.primary,
                                 contentColor = if (uiState.isOverlayRunning) Color.White else colors.onPrimary
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.weight(1f).height(35.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.BubbleChart,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (uiState.isOverlayRunning) "Stop Orb" else "Start Orb",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
 
                         OutlinedButton(
                             onClick = onClearConversationMemory,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.outline),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, colors.outline),
+                            modifier = Modifier.weight(1f).height(35.dp)
                         ) {
                             Text(
-                                text = "Clear Memory (${uiState.chatHistory.size})",
+                                text = "Clear Mem (${uiState.chatHistory.size})",
                                 color = colors.onSurface,
-                                fontSize = 12.sp
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -999,13 +1105,13 @@ fun SettingsScreen(
             // Gemini API Configuration Card
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Text(
                         text = "Gemini REST API",
@@ -1193,50 +1299,71 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Chat Reply Length",
-                            fontSize = 12.5.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             com.jarvislite.app.model.ChatReplyMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = uiState.chatReplyMode == mode,
-                                    onClick = { onChatReplyModeSelected(mode) },
-                                    label = { Text(mode.label, fontSize = 11.sp) }
-                                )
+                                val selected = uiState.chatReplyMode == mode
+                                Surface(
+                                    color = if (selected) colors.primary.copy(alpha = 0.20f) else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        0.9.dp,
+                                        if (selected) colors.primary else colors.outline.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onChatReplyModeSelected(mode) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                        Text(
+                                            text = mode.label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) colors.primary else colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Button(
                             onClick = {
                                 onSaveSettings(apiKeyInput, modelInput, confirmAll)
                                 savedToastVisible = true
                             },
+                            contentPadding = CompactButtonPadding,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primary,
                                 contentColor = colors.onPrimary
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.weight(1f).height(35.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Save,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save Settings", fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Save Settings", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
 
                         OutlinedButton(
@@ -1245,33 +1372,34 @@ fun SettingsScreen(
                                 onTestConnection(apiKeyInput, modelInput)
                             },
                             enabled = uiState.apiTestResult !is ApiTestResult.Testing,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.outline),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = CompactButtonPadding,
+                            border = BorderStroke(0.9.dp, colors.outline),
+                            modifier = Modifier.weight(1f).height(35.dp)
                         ) {
                             if (uiState.apiTestResult is ApiTestResult.Testing) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
                                     color = colors.primary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.WifiTethering,
                                     contentDescription = null,
                                     tint = colors.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Test API", maxLines = 1, color = colors.onSurface)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Test API", fontSize = 11.5.sp, maxLines = 1, color = colors.onSurface)
                         }
                     }
 
                     if (savedToastVisible) {
                         Text(
                             text = "Settings saved locally.",
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             color = okFg,
                             fontWeight = FontWeight.Medium
                         )
@@ -1281,32 +1409,32 @@ fun SettingsScreen(
                         is ApiTestResult.Success -> {
                             Surface(
                                 color = okBg,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, okFg.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(0.9.dp, okFg.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
                                         tint = okFg,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Column {
                                         Text(
                                             text = "Connected to ${test.model} (${test.latencyMs} ms)",
                                             color = okFg,
-                                            fontSize = 12.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             text = test.reply,
                                             color = colors.onSurface,
-                                            fontSize = 12.sp
+                                            fontSize = 11.sp
                                         )
                                     }
                                 }
@@ -1316,25 +1444,25 @@ fun SettingsScreen(
                         is ApiTestResult.Failure -> {
                             Surface(
                                 color = errBg,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, errFg.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(0.9.dp, errFg.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ErrorOutline,
                                         contentDescription = null,
                                         tint = errFg,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = test.errorMessage,
                                         color = errFg,
-                                        fontSize = 12.sp
+                                        fontSize = 11.sp
                                     )
                                 }
                             }
@@ -1348,25 +1476,26 @@ fun SettingsScreen(
             // Safety Guardrails Card
             Surface(
                 color = colors.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = if (isStark) 0.85f else 0.7f)),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(0.8.dp, colors.outline.copy(alpha = if (isStark) 0.75f else 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
                             tint = okFg,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Safety Guardrails",
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface
                         )
                     }
@@ -1379,13 +1508,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Strict mode: Confirm EVERY action",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Strict Confirmation Mode",
@@ -1393,8 +1524,8 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CompactSwitch(
                             checked = confirmAll,
                             onCheckedChange = {
                                 confirmAll = it
@@ -1403,7 +1534,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.4f), thickness = 0.6.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1413,13 +1544,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Sensitive App Blocklist (${blockedApps.size} apps)",
-                                fontSize = 13.sp,
+                                text = "Sensitive Blocklist (${blockedApps.size} apps)",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurface
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             AppleInfoIconButton(
                                 title = "Banking & Payment Blocklist",
@@ -1427,18 +1560,22 @@ fun SettingsScreen(
                                 palette = applePalette
                             )
                         }
-                        TextButton(onClick = { showBlocklist = !showBlocklist }) {
+                        TextButton(
+                            onClick = { showBlocklist = !showBlocklist },
+                            contentPadding = CompactButtonPadding,
+                            modifier = Modifier.height(28.dp)
+                        ) {
                             Text(
                                 text = if (showBlocklist) "Hide" else "View List",
                                 color = colors.primary,
-                                fontSize = 12.sp
+                                fontSize = 11.sp
                             )
                         }
                     }
 
                     if (showBlocklist) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             blockedApps.forEach { (appName, pkg) ->
@@ -1448,13 +1585,13 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         text = appName,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = colors.onSurface
                                     )
                                     Text(
                                         text = pkg,
-                                        fontSize = 10.sp,
+                                        fontSize = 9.5.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = colors.onSurfaceVariant
                                     )
@@ -1465,7 +1602,7 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
@@ -1484,14 +1621,14 @@ private fun HealthChip(
     Surface(
         color = bg,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f))
+        border = BorderStroke(0.8.dp, tint.copy(alpha = 0.45f))
     ) {
         Text(
             text = if (active) "$label ✓" else "$label !",
-            fontSize = 10.5.sp,
+            fontSize = 9.8.sp,
             fontWeight = FontWeight.SemiBold,
             color = tint,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
     }
 }

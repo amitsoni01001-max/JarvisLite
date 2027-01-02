@@ -324,7 +324,7 @@ fun ChatScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 if (uiState.chatHistory.isEmpty() && uiState.activeTaskPlan == null) {
                     item(key = "welcome") {
@@ -378,14 +378,14 @@ fun ChatScreen(
                     item(key = "live_status") {
                         Surface(
                             color = if (isStark) Color(0xFF0A1B2E) else colors.surfaceVariant,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(13.dp),
                             border = BorderStroke(1.dp, StarkNeonCyan.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth(0.82f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
@@ -468,7 +468,7 @@ fun ChatScreen(
                             },
                             minLines = 1,
                             maxLines = 5,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(13.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = if (runAsTask) StarkMarkGold else StarkNeonCyan,
                                 unfocusedBorderColor = if (isStark) Color.White.copy(alpha = 0.2f) else colors.outline,
@@ -539,8 +539,8 @@ private fun ChatWelcomeCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

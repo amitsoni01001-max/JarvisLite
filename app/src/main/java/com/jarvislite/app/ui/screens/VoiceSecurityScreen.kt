@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.jarvislite.app.ui.theme.CompactSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -171,7 +172,7 @@ fun VoiceSecurityScreen(
                 Text("Set Owner Passcode", color = StarkMarkGold, fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     OutlinedTextField(
                         value = ownerNameDraft,
                         onValueChange = { ownerNameDraft = it.take(30) },
@@ -226,7 +227,7 @@ fun VoiceSecurityScreen(
                 Text("Allow Person (Passcode)", color = StarkMarkGold, fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
                         text = "Is vyakti ka alag 4–8 digit passcode banayein. Aap kabhi bhi toggle ya delete kar sakte hain.",
                         fontSize = 11.5.sp,
@@ -323,7 +324,7 @@ fun VoiceSecurityScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // Apple-style 3-tab segmented control
             Surface(
@@ -386,7 +387,7 @@ fun VoiceSecurityScreen(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 if (needsOwnerGate) {
                     SecurityCard {
@@ -553,7 +554,7 @@ private fun AppLockTabContent(
                     tint = StarkNeonCyan
                 )
             }
-            Switch(checked = uiState.appLockEnabled, onCheckedChange = onToggleAppLock)
+            CompactSwitch(checked = uiState.appLockEnabled, onCheckedChange = onToggleAppLock)
         }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
@@ -582,7 +583,7 @@ private fun AppLockTabContent(
                     )
                 }
             }
-            Switch(checked = uiState.fingerprintUnlockEnabled, onCheckedChange = onSetFingerprintUnlockEnabled)
+            CompactSwitch(checked = uiState.fingerprintUnlockEnabled, onCheckedChange = onSetFingerprintUnlockEnabled)
         }
 
         OutlinedButton(
@@ -693,7 +694,7 @@ private fun AppLockTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Switch(checked = user.enabled, onCheckedChange = { onToggleAllowedUser(user.id) })
+                    CompactSwitch(checked = user.enabled, onCheckedChange = { onToggleAllowedUser(user.id) })
                     Column(modifier = Modifier.weight(1f)) {
                         Text(user.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = StarkTextPrimary)
                         Text(
@@ -753,7 +754,7 @@ private fun VoiceLockTabContent(
                     tint = StarkNeonCyan
                 )
             }
-            Switch(
+            CompactSwitch(
                 checked = uiState.voiceLockEnabled,
                 onCheckedChange = onSetVoiceLockEnabled,
                 enabled = uiState.voiceProfiles.isNotEmpty() || uiState.voiceLockEnabled
@@ -887,7 +888,7 @@ private fun VoiceLockTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Switch(checked = vp.enabled, onCheckedChange = { onToggleVoiceProfile(vp.id) })
+                    CompactSwitch(checked = vp.enabled, onCheckedChange = { onToggleVoiceProfile(vp.id) })
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (vp.isOwner) "${vp.name} · Owner" else vp.name,
@@ -953,7 +954,7 @@ private fun VoiceLockTabContent(
                     tint = StarkNeonCyan
                 )
             }
-            Switch(checked = uiState.wakeWordAutoListenOnly, onCheckedChange = onSetWakeWordAutoListenOnly)
+            CompactSwitch(checked = uiState.wakeWordAutoListenOnly, onCheckedChange = onSetWakeWordAutoListenOnly)
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         Row(
@@ -973,7 +974,7 @@ private fun VoiceLockTabContent(
                     tint = StarkNeonCyan
                 )
             }
-            Switch(checked = uiState.wakeWordAlwaysOn, onCheckedChange = onSetWakeWordAlwaysOn)
+            CompactSwitch(checked = uiState.wakeWordAlwaysOn, onCheckedChange = onSetWakeWordAlwaysOn)
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1028,7 +1029,7 @@ private fun PatternsAndSpeedTabContent(
                     tint = StarkNeonCyan
                 )
             }
-            Switch(checked = uiState.turboSpeedMode, onCheckedChange = onSetTurboSpeedMode)
+            CompactSwitch(checked = uiState.turboSpeedMode, onCheckedChange = onSetTurboSpeedMode)
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         Row(
@@ -1048,7 +1049,7 @@ private fun PatternsAndSpeedTabContent(
                     tint = StarkNeonCyan
                 )
             }
-            Switch(checked = uiState.patternLearningEnabled, onCheckedChange = onSetPatternLearningEnabled)
+            CompactSwitch(checked = uiState.patternLearningEnabled, onCheckedChange = onSetPatternLearningEnabled)
         }
     }
 
@@ -1184,8 +1185,8 @@ private fun SecurityCard(content: @Composable () -> Unit) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             content()
         }

@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.jarvislite.app.ui.theme.CompactSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -275,7 +276,7 @@ fun InstructionsScreen(
                         tint = StarkNeonCyan,
                         modifier = Modifier.padding(end = 6.dp)
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = if (selectedTab == 0) uiState.customInstructionsEnabled else uiState.operatingManualEnabled,
                         onCheckedChange = { checked ->
                             if (selectedTab == 0) onToggleEnabled(checked)
@@ -292,13 +293,13 @@ fun InstructionsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // Apple-style 2-tab segmented switcher
             Surface(
                 color = Color(0xFF0A1424),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(13.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -379,8 +380,8 @@ fun InstructionsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
                             text = "Add New Instruction",
@@ -513,7 +514,7 @@ fun InstructionsScreen(
                     lockedRules.forEach { rule ->
                         Surface(
                             color = Color(0xFF1C1C1E),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(13.dp),
                             border = BorderStroke(0.9.dp, AppleColors.Yellow.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -554,7 +555,7 @@ fun InstructionsScreen(
                     // Permanent Humor / Hansi-Majak Instruction with dedicated ON/OFF Switch
                     Surface(
                         color = if (uiState.permanentHumorEnabled) Color(0xFF28131A) else Color(0xFF1C1C1E),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(13.dp),
                         border = BorderStroke(
                             0.9.dp,
                             if (uiState.permanentHumorEnabled) AppleColors.Pink.copy(alpha = 0.72f)
@@ -604,7 +605,7 @@ fun InstructionsScreen(
                                         )
                                     }
                                 }
-                                Switch(
+                                CompactSwitch(
                                     checked = uiState.permanentHumorEnabled,
                                     onCheckedChange = onTogglePermanentHumor
                                 )
@@ -659,7 +660,7 @@ fun InstructionsScreen(
                             text = "Abhi koi custom instruction saved nahi hai. Upar type karein ya starter example chip par tap karein. (2 locked rules hamesha active rehte hain.)",
                             fontSize = 12.sp,
                             color = StarkTextSecondary,
-                            modifier = Modifier.padding(14.dp)
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 } else {
@@ -682,7 +683,7 @@ fun InstructionsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Switch(
+                                CompactSwitch(
                                     checked = rule.enabled,
                                     onCheckedChange = { onToggleInstruction(rule.id) }
                                 )
@@ -737,9 +738,9 @@ fun InstructionsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Row(
                             modifier = Modifier.weight(1f),
@@ -766,7 +767,7 @@ fun InstructionsScreen(
                                 tint = StarkNeonCyan
                             )
                         }
-                        Switch(
+                        CompactSwitch(
                             checked = uiState.operatingManualEnabled,
                             onCheckedChange = onToggleOperatingManual
                         )
@@ -799,12 +800,12 @@ fun InstructionsScreen(
                 JarvisOperatingManual.CHAPTERS.forEach { chapter ->
                     Surface(
                         color = Color(0xFF101B2D),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(13.dp),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(13.dp),
+                            modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
@@ -826,13 +827,13 @@ fun InstructionsScreen(
                 // Custom Operating Manual Notes Editor
                 Surface(
                     color = Color(0xFF101B2D),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(13.dp),
                     border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

@@ -43,6 +43,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.jarvislite.app.ui.theme.CompactSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -185,8 +186,8 @@ fun OrbCustomizerScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // Live translucent preview card
             val previewBgAlpha = (cfg.computePanelBgAlpha() / 255f).coerceIn(0.35f, 0.96f)
@@ -194,7 +195,7 @@ fun OrbCustomizerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF0F2633), RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0F2633), RoundedCornerShape(13.dp))
                     .padding(12.dp)
             ) {
                 Surface(
@@ -283,12 +284,12 @@ fun OrbCustomizerScreen(
             // Transparency slider & toggles
             Surface(
                 color = StarkSurface,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(13.dp),
                 border = BorderStroke(1.dp, StarkBorderCyan.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -341,7 +342,7 @@ fun OrbCustomizerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Show Color Dot Legend", fontSize = 12.sp, color = StarkTextPrimary)
-                        Switch(checked = cfg.showLegend, onCheckedChange = onToggleShowLegend)
+                        CompactSwitch(checked = cfg.showLegend, onCheckedChange = onToggleShowLegend)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -349,7 +350,7 @@ fun OrbCustomizerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Show ✦ TASK Chip Below Orb", fontSize = 12.sp, color = StarkTextPrimary)
-                        Switch(checked = cfg.showTaskChipOnOrb, onCheckedChange = onToggleShowTaskChip)
+                        CompactSwitch(checked = cfg.showTaskChipOnOrb, onCheckedChange = onToggleShowTaskChip)
                     }
                 }
             }
@@ -542,7 +543,7 @@ private fun AddCustomOrbButtonDialog(
         containerColor = StarkSurface,
         title = { Text("Add Orb HUD Button", color = StarkMarkGold, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it.take(24) },

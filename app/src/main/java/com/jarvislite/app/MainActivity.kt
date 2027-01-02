@@ -447,13 +447,29 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onNavigateBack = { currentRoute = AppRoute.HOME },
                                 onLoadInstalledApps = { assistantViewModel.loadInstalledAppsForLinking() },
-                                onLinkApp = { pkg, name, alias, readInfo, control, notes, pinned ->
-                                    assistantViewModel.linkPersonalApp(pkg, name, alias, readInfo, control, notes, pinned)
+                                onOpenNotificationListenerSettings = {
+                                    suppressNextAutoLock = true
+                                    runCatching {
+                                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    }.onFailure {
+                                        openAppSettings()
+                                    }
+                                },
+                                onLinkApp = { pkg, name, alias, readInfo, control, notes, pinned, syncNotif, autoCache, endpointUrl, endpointHeader ->
+                                    assistantViewModel.linkPersonalApp(
+                                        pkg, name, alias, readInfo, control, notes, pinned,
+                                        syncNotif, autoCache, endpointUrl, endpointHeader
+                                    )
+                                },
+                                onLinkWebSource = { name, alias, endpointUrl, endpointHeader, notes, pinned ->
+                                    assistantViewModel.linkWebDataSource(name, alias, endpointUrl, endpointHeader, notes, pinned)
                                 },
                                 onUpdateLinkedApp = { assistantViewModel.updateLinkedApp(it) },
                                 onUnlinkApp = { assistantViewModel.unlinkPersonalApp(it) },
                                 onOpenLinkedApp = { assistantViewModel.openLinkedApp(it) },
-                                onReadLinkedAppInfo = { assistantViewModel.readLinkedAppInfo(it) }
+                                onReadLinkedAppInfo = { assistantViewModel.readLinkedAppInfo(it) },
+                                onAskAllBriefing = { assistantViewModel.askAllLinkedAppsBriefing() },
+                                onClearVaultData = { assistantViewModel.clearLinkedAppVaultData(it) }
                             )
                         }
 

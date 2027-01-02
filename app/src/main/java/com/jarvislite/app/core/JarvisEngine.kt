@@ -141,6 +141,8 @@ data class AssistantUiState(
     val operatingManualEnabled: Boolean = true,
     val operatingManualCustomText: String = "",
     val linkedApps: List<LinkedAppItem> = emptyList(),
+    val notificationListenerEnabled: Boolean = false,
+    val linkedAppVaultSummaries: Map<String, com.jarvislite.app.model.LinkedAppVaultSummary> = emptyMap(),
     val installedAppCandidates: List<InstalledAppCandidate> = emptyList(),
     val isLoadingInstalledApps: Boolean = false,
     val orbHudConfig: OrbHudConfig = OrbHudConfig(),
@@ -716,8 +718,19 @@ class JarvisEngine private constructor(context: Context) {
     init {
         appendLog(
             LogLevel.INFO,
-            "Jarvis v10.0.4 (Liquid Glass Orb, 4-Option Clean HUD, Precision Tap & Gemini Live HD Cast) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
+            "Jarvis v10.0.5 (Golden Astrolabe Orb, Sci-Fi Chat Pill, Compact UI & Zero-Open Linked Apps) ready | Model=${prefs.getModelName()} | ${prefs.storageModeLabel}"
         )
+        com.jarvislite.app.linked.LinkedAppDataVault.init(appContext)
+        syncPassiveCachePackages(_state.value.linkedApps)
+        scope.launch {
+            com.jarvislite.app.linked.LinkedAppDataVault.vaultVersion.collect {
+                val apps = _state.value.linkedApps
+                if (apps.isNotEmpty()) {
+                    val summaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(apps)
+                    _state.update { it.copy(linkedAppVaultSummaries = summaries) }
+                }
+            }
+        }
         val crashedStage = JarvisApplication.consumePreviousMicNativeCrash(appContext)
         val recoveryDecision = crashedStage?.let { stage ->
             val currentMode = VoiceCaptureMode.fromId(prefs.getVoiceCaptureMode())
@@ -1229,6 +1242,9 @@ class JarvisEngine private constructor(context: Context) {
             val reminderDefs = prefs.getReminderDefaults()
             val customRules = prefs.getCustomInstructions()
             val linkedList = prefs.getLinkedApps()
+            syncPassiveCachePackages(linkedList)
+            val notifListenerOn = com.jarvislite.app.linked.JarvisNotificationListenerService.isNotificationListenerEnabled(appContext)
+            val vaultSummaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(linkedList)
             val orbCfg = prefs.getOrbHudConfig()
             val starkHud = prefs.isStarkHudThemeEnabled()
             val humor = prefs.isPermanentHumorEnabled()
@@ -1279,6 +1295,8 @@ class JarvisEngine private constructor(context: Context) {
                     operatingManualEnabled = manualEnabled,
                     operatingManualCustomText = manualText,
                     linkedApps = linkedList,
+                    notificationListenerEnabled = notifListenerOn,
+                    linkedAppVaultSummaries = vaultSummaries,
                     orbHudConfig = orbCfg,
                     isMuted = muted,
                     voiceCaptureMode = mode,
@@ -2049,12 +2067,30 @@ class JarvisEngine private constructor(context: Context) {
                         }
                     }
 
-                    // Auto-upgrade Linked Personal App read-info voice requests to a reliable 2-step plan.
-                    if (action.steps.size < 2 && strippedTranscript.isNotBlank()) {
-                        buildLinkedAppReadPlan(strippedTranscript)?.let { readPlan ->
-                            action = readPlan.copy(transcript = rawTranscript, isLowConfidence = action.isLowConfidence)
-                            replyFromGemini = false
-                            appendLog(LogLevel.INFO, "Upgraded voice command to Linked App Read-Info 2-step task.")
+                    // Zero-open Linked Personal App voice briefing / data query (no app launch unless requested!).
+                    if (strippedTranscript.isNotBlank() &&
+                        com.jarvislite.app.model.LinkedAppDataVaultHelper.detectAllLinkedAppsBriefingRequest(strippedTranscript) &&
+                        _state.value.linkedApps.any { it.enabled }
+                    ) {
+                        appendLog(LogLevel.INFO, "Voice command routed to All Linked Apps zero-open briefing.")
+                        answerAllLinkedAppsBriefing(strippedTranscript)
+                        return@launch
+                    }
+                    if (strippedTranscript.isNotBlank()) {
+                        val readMatch = LinkedAppMatcher.detectReadInfoRequest(strippedTranscript, _state.value.linkedApps)
+                        if (readMatch != null && readMatch.first.allowReadInfo) {
+                            val wantsExplicitOpen = com.jarvislite.app.model.LinkedAppDataVaultHelper.isExplicitOpenAndLiveReadRequest(strippedTranscript)
+                            if (!wantsExplicitOpen || readMatch.first.isWebSource) {
+                                appendLog(LogLevel.INFO, "Voice command routed to zero-open vault for '${readMatch.first.displayLabel}'.")
+                                answerLinkedAppWithoutOpening(readMatch.first, readMatch.second)
+                                return@launch
+                            } else if (action.steps.size < 2) {
+                                buildLinkedAppReadPlan(strippedTranscript)?.let { readPlan ->
+                                    action = readPlan.copy(transcript = rawTranscript, isLowConfidence = action.isLowConfidence)
+                                    replyFromGemini = false
+                                    appendLog(LogLevel.INFO, "Upgraded voice command to explicit open & read 2-step task.")
+                                }
+                            }
                         }
                     }
 
@@ -2358,9 +2394,26 @@ class JarvisEngine private constructor(context: Context) {
         val skipGreedySingleStepLocal = (forceTaskTracker && apiKey.isNotEmpty() &&
             (cleanCmd.split(Regex("\\s+")).size >= 3 || isMultiStepCandidate)) || isLongChatPrompt
 
-        // 0. Personal Linked App read-info 2-step synthesis (reliable across online & offline).
+        // 0. Zero-Open Personal Linked App briefing & data vault reads (no app launch unless user explicitly asks to open!).
+        if (com.jarvislite.app.model.LinkedAppDataVaultHelper.detectAllLinkedAppsBriefingRequest(cleanCmd) &&
+            _state.value.linkedApps.any { it.enabled }
+        ) {
+            appendLog(LogLevel.INFO, "Command routed to All Linked Apps zero-open briefing.")
+            answerAllLinkedAppsBriefing(cleanCmd)
+            return
+        }
+        LinkedAppMatcher.detectReadInfoRequest(cleanCmd, _state.value.linkedApps)?.let { (linkedApp, q) ->
+            if (linkedApp.allowReadInfo) {
+                val wantsExplicitOpen = com.jarvislite.app.model.LinkedAppDataVaultHelper.isExplicitOpenAndLiveReadRequest(cleanCmd)
+                if (!wantsExplicitOpen || linkedApp.isWebSource) {
+                    appendLog(LogLevel.INFO, "Command routed to zero-open vault for '${linkedApp.displayLabel}'.")
+                    answerLinkedAppWithoutOpening(linkedApp, q)
+                    return
+                }
+            }
+        }
         buildLinkedAppReadPlan(cleanCmd)?.let { readPlan ->
-            appendLog(LogLevel.INFO, "Linked App read-info plan created (${readPlan.target}).")
+            appendLog(LogLevel.INFO, "Linked App explicit open & read-info plan created (${readPlan.target}).")
             _state.update { s ->
                 s.copy(
                     isProcessing = false,
@@ -4632,6 +4685,25 @@ class JarvisEngine private constructor(context: Context) {
         }
     }
 
+    private fun syncPassiveCachePackages(apps: List<LinkedAppItem>) {
+        MyControlAccessibilityService.passiveCachePackages = apps
+            .filter { it.enabled && it.autoCacheOnVisit && !it.isWebSource && LinkedAppMatcher.isLinkablePackage(it.packageName, it.appName) }
+            .map { it.packageName }
+            .toSet()
+    }
+
+    fun clearLinkedAppVaultData(packageName: String) {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isEmpty()) return
+        com.jarvislite.app.linked.LinkedAppDataVault.clearPackage(cleanPkg)
+        _state.update {
+            it.copy(
+                linkedAppVaultSummaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(it.linkedApps)
+            )
+        }
+        appendLog(LogLevel.INFO, "Cleared cached vault data for $cleanPkg")
+    }
+
     fun linkPersonalApp(
         packageName: String,
         appName: String,
@@ -4639,7 +4711,11 @@ class JarvisEngine private constructor(context: Context) {
         allowReadInfo: Boolean,
         allowControl: Boolean,
         usageNotes: String,
-        pinnedToOrb: Boolean
+        pinnedToOrb: Boolean,
+        syncNotifications: Boolean = true,
+        autoCacheOnVisit: Boolean = true,
+        dataEndpointUrl: String = "",
+        dataEndpointHeader: String = ""
     ): Pair<Boolean, String> {
         val cleanPkg = packageName.trim()
         val cleanName = appName.trim().ifBlank { cleanPkg }
@@ -4647,6 +4723,10 @@ class JarvisEngine private constructor(context: Context) {
             val msg = "Banking/UPI ya sensitive app safety shield ke karan link nahi kiya ja sakta."
             appendLog(LogLevel.SAFETY, "Rejected linking sensitive app: $cleanName ($cleanPkg)")
             return false to msg
+        }
+        val cleanUrl = LinkedAppMatcher.sanitizeEndpointUrl(dataEndpointUrl)
+        if (cleanUrl.isNotBlank() && !com.jarvislite.app.model.LinkedAppDataVaultHelper.isSafeDataEndpointUrl(cleanUrl)) {
+            return false to "Sirf safe public HTTPS data URL allow hai."
         }
         val item = LinkedAppItem(
             packageName = cleanPkg,
@@ -4657,9 +4737,15 @@ class JarvisEngine private constructor(context: Context) {
             usageNotes = LinkedAppMatcher.sanitizeNotes(usageNotes),
             pinnedToOrb = pinnedToOrb,
             enabled = true,
-            linkedAtMs = System.currentTimeMillis()
+            linkedAtMs = System.currentTimeMillis(),
+            syncNotifications = syncNotifications,
+            autoCacheOnVisit = autoCacheOnVisit,
+            dataEndpointUrl = cleanUrl,
+            dataEndpointHeader = LinkedAppMatcher.sanitizeEndpointHeader(dataEndpointHeader)
         )
         val updated = prefs.upsertLinkedApp(item)
+        syncPassiveCachePackages(updated)
+        val summaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(updated)
         val updatedCandidates = _state.value.installedAppCandidates.map { c ->
             if (c.packageName.equals(cleanPkg, ignoreCase = true)) c.copy(isAlreadyLinked = true) else c
         }.sortedWith(
@@ -4667,20 +4753,71 @@ class JarvisEngine private constructor(context: Context) {
                 .thenByDescending { it.isAlreadyLinked }
                 .thenBy { it.appName.lowercase() }
         )
-        _state.update { it.copy(linkedApps = updated, installedAppCandidates = updatedCandidates) }
+        _state.update {
+            it.copy(
+                linkedApps = updated,
+                linkedAppVaultSummaries = summaries,
+                installedAppCandidates = updatedCandidates
+            )
+        }
         appendLog(LogLevel.INFO, "Linked personal app: ${item.displayLabel} ($cleanPkg)")
         return true to "${item.displayLabel} linked successfully."
     }
 
+    fun linkWebDataSource(
+        name: String,
+        alias: String,
+        endpointUrl: String,
+        endpointHeader: String,
+        usageNotes: String,
+        pinnedToOrb: Boolean
+    ): Pair<Boolean, String> {
+        val cleanName = name.trim().take(36)
+        val cleanUrl = LinkedAppMatcher.sanitizeEndpointUrl(endpointUrl)
+        if (cleanName.isEmpty()) return false to "Source name zaroori hai."
+        if (!com.jarvislite.app.model.LinkedAppDataVaultHelper.isSafeDataEndpointUrl(cleanUrl)) {
+            return false to "Sirf safe public HTTPS URL allow hai (no localhost/payment sites)."
+        }
+        val slug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "source_${System.currentTimeMillis() % 10000}" }
+        val pkgId = "web:$slug"
+        if (!LinkedAppMatcher.isLinkablePackage(pkgId, cleanName, appContext.packageName)) {
+            return false to "Sensitive/banking source link nahi kiya ja sakta."
+        }
+        return linkPersonalApp(
+            packageName = pkgId,
+            appName = cleanName,
+            alias = alias,
+            allowReadInfo = true,
+            allowControl = false,
+            usageNotes = usageNotes,
+            pinnedToOrb = pinnedToOrb,
+            syncNotifications = false,
+            autoCacheOnVisit = false,
+            dataEndpointUrl = cleanUrl,
+            dataEndpointHeader = endpointHeader
+        )
+    }
+
     fun updateLinkedApp(item: LinkedAppItem) {
-        val updated = prefs.upsertLinkedApp(item)
-        _state.update { it.copy(linkedApps = updated) }
-        appendLog(LogLevel.INFO, "Updated linked app settings: ${item.displayLabel}")
+        val cleanUrl = LinkedAppMatcher.sanitizeEndpointUrl(item.dataEndpointUrl)
+        val sanitized = if (cleanUrl.isNotBlank() && !com.jarvislite.app.model.LinkedAppDataVaultHelper.isSafeDataEndpointUrl(cleanUrl)) {
+            item.copy(dataEndpointUrl = "")
+        } else {
+            item.copy(dataEndpointUrl = cleanUrl)
+        }
+        val updated = prefs.upsertLinkedApp(sanitized)
+        syncPassiveCachePackages(updated)
+        val summaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(updated)
+        _state.update { it.copy(linkedApps = updated, linkedAppVaultSummaries = summaries) }
+        appendLog(LogLevel.INFO, "Updated linked app settings: ${sanitized.displayLabel}")
     }
 
     fun unlinkPersonalApp(packageName: String) {
         val cleanPkg = packageName.trim()
         val updated = prefs.removeLinkedApp(cleanPkg)
+        syncPassiveCachePackages(updated)
+        com.jarvislite.app.linked.LinkedAppDataVault.clearPackage(cleanPkg)
+        val summaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(updated)
         val updatedCandidates = _state.value.installedAppCandidates.map { c ->
             if (c.packageName.equals(cleanPkg, ignoreCase = true)) c.copy(isAlreadyLinked = false) else c
         }.sortedWith(
@@ -4688,15 +4825,20 @@ class JarvisEngine private constructor(context: Context) {
                 .thenByDescending { it.isAlreadyLinked }
                 .thenBy { it.appName.lowercase() }
         )
-        _state.update { it.copy(linkedApps = updated, installedAppCandidates = updatedCandidates) }
+        _state.update {
+            it.copy(
+                linkedApps = updated,
+                linkedAppVaultSummaries = summaries,
+                installedAppCandidates = updatedCandidates
+            )
+        }
         appendLog(LogLevel.INFO, "Unlinked app: $cleanPkg")
     }
 
     fun openLinkedApp(packageName: String) {
         val cleanPkg = packageName.trim()
-        if (cleanPkg.isEmpty()) return
+        if (cleanPkg.isEmpty() || cleanPkg.startsWith("web:", ignoreCase = true)) return
         MyControlAccessibilityService.emergencyStopped.set(false)
-        // Directly invoke open_app with pkg: prefix so exact linked package opens instantly.
         val app = _state.value.linkedApps.firstOrNull { it.packageName.equals(cleanPkg, ignoreCase = true) }
         val openAction = AssistantAction(
             action = ActionType.OPEN_APP,
@@ -4717,34 +4859,296 @@ class JarvisEngine private constructor(context: Context) {
             speakReply("माफ़ कीजिए सर, ${app.displayLabel} के लिए Read Info बंद है।", autoFollowUp = false)
             return
         }
-        val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
-        val openStep = PlannedStep(
-            action = ActionType.OPEN_APP,
-            rawActionName = "open_app",
-            target = "pkg:${app.packageName}",
-            spokenReply = "",
-            delayAfterMs = 2600L,
-            title = if (isHi) "${app.displayLabel} खोलो" else "Open ${app.displayLabel}"
-        )
-        val readStep = PlannedStep(
-            action = ActionType.SCREEN_ACTION,
-            rawActionName = "screen_action",
-            target = "read_screen:Is app ki mukhya jankari aur taaza updates samjhao",
-            spokenReply = "",
-            delayAfterMs = 0L,
-            title = if (isHi) "जानकारी पढ़ो" else "Read app info"
-        )
-        val readPlanAction = AssistantAction(
-            action = openStep.action,
-            rawActionName = openStep.rawActionName,
-            target = openStep.target,
-            spokenReply = "",
-            rawJson = """{"task_title":"${app.displayLabel} Info","steps":2}""",
-            steps = listOf(openStep, readStep),
-            taskTitle = "${app.displayLabel} Info"
-        )
-        dispatchActionOrQueue("${app.displayLabel} se jankari lo", readPlanAction, fromGemini = false, forceTaskTracker = true)
+        // Always try ZERO-OPEN background voice vault first!
+        answerLinkedAppWithoutOpening(app, "${app.displayLabel} ka latest data, messages aur updates batao")
     }
+
+    /**
+     * Answers voice/text questions about a linked personal app STRICTLY WITHOUT opening it,
+     * combining live HTTPS API endpoint, sanitized notification history, and passive screen cache.
+     * Falls back cleanly to a 3-step auto-return Quick Peek only if zero background data exists.
+     */
+    fun answerLinkedAppWithoutOpening(app: LinkedAppItem, question: String) {
+        if (!app.allowReadInfo) {
+            val deny = "माफ़ कीजिए सर, ${app.displayLabel} के लिए Read Info बंद है।"
+            speakReply(deny, autoFollowUp = false)
+            return
+        }
+        val cleanQ = question.trim().ifBlank { "${app.displayLabel} ka latest update batao" }
+        _state.update {
+            it.copy(
+                isProcessing = true,
+                processingStage = JarvisProcessingStage.AI_THINKING,
+                isAnalyzingScreenInsight = true
+            )
+        }
+        activeCommandJob = scope.launch(Dispatchers.IO) {
+            val nowMs = System.currentTimeMillis()
+            if (app.syncNotifications && !app.isWebSource) {
+                com.jarvislite.app.linked.JarvisNotificationListenerService.instance?.refreshActiveNotificationsNow()
+            }
+            val endpointRes = if (app.dataEndpointUrl.isNotBlank()) {
+                com.jarvislite.app.linked.LinkedAppDataVault.fetchLiveEndpointText(
+                    url = app.dataEndpointUrl,
+                    rawHeader = app.dataEndpointHeader
+                )
+            } else {
+                null
+            }
+            val endpointText = endpointRes?.getOrNull()
+            if (endpointRes != null && endpointRes.isFailure) {
+                appendLog(LogLevel.WARNING, "Linked API fetch failed for ${app.displayLabel}: ${endpointRes.exceptionOrNull()?.message}")
+            }
+            val notifs = if (app.syncNotifications && !app.isWebSource) {
+                com.jarvislite.app.linked.LinkedAppDataVault.getNotifications(app.packageName)
+            } else {
+                emptyList()
+            }
+            val cache = if (app.autoCacheOnVisit && !app.isWebSource) {
+                com.jarvislite.app.linked.LinkedAppDataVault.getScreenCache(app.packageName)
+            } else {
+                null
+            }
+            val hasAnyData = !endpointText.isNullOrBlank() || notifs.isNotEmpty() || (cache != null && cache.summaryText.isNotBlank())
+
+            if (!hasAnyData) {
+                _state.update { it.copy(isProcessing = false, processingStage = JarvisProcessingStage.NONE, isAnalyzingScreenInsight = false) }
+                if (!app.isWebSource && app.allowControl && MyControlAccessibilityService.isConnected.value) {
+                    val isHi = _state.value.selectedLocale.tag.startsWith("hi", ignoreCase = true)
+                    val openStep = PlannedStep(ActionType.OPEN_APP, "open_app", "pkg:${app.packageName}", "", 2600L, if (isHi) "${app.displayLabel} खोलो" else "Open ${app.displayLabel}")
+                    val readStep = PlannedStep(ActionType.SCREEN_ACTION, "screen_action", "read_screen:$cleanQ", "", 900L, if (isHi) "डेटा पढ़ो" else "Read data")
+                    val backStep = PlannedStep(ActionType.SCREEN_ACTION, "screen_action", "go_back", "", 0L, if (isHi) "वापस आओ" else "Return")
+                    val quickPeek = AssistantAction(
+                        action = openStep.action,
+                        rawActionName = openStep.rawActionName,
+                        target = openStep.target,
+                        spokenReply = if (isHi) "बैकग्राउंड डेटा अभी खाली है सर, झटपट देखकर वापस आ रही हूँ।" else "No cached data yet, Sir. Taking a quick peek and returning.",
+                        rawJson = """{"task_title":"${app.displayLabel} Quick Peek","steps":3}""",
+                        steps = listOf(openStep, readStep, backStep),
+                        taskTitle = "${app.displayLabel} Quick Peek"
+                    )
+                    launch(Dispatchers.Main) {
+                        dispatchActionOrQueue(cleanQ, quickPeek, fromGemini = false, forceTaskTracker = true)
+                    }
+                } else {
+                    val hint = if (app.isWebSource) {
+                        "बॉस, ${app.displayLabel} के Live API URL से डेटा नहीं मिल सका। कृपया URL जांच लें।"
+                    } else {
+                        "सर, ${app.displayLabel} का कोई बैकग्राउंड डेटा अभी नहीं मिला। Personal Linked Apps में Notification Access चालू करें या Live HTTPS URL जोड़ें।"
+                    }
+                    _state.update {
+                        it.copy(
+                            latestAssistantReply = hint,
+                            latestReplyId = nextReplyId(),
+                            latestActionSummary = "No Cached Data"
+                        )
+                    }
+                    speakReply(hint, autoFollowUp = false)
+                }
+                return@launch
+            }
+
+            val bgContext = com.jarvislite.app.model.LinkedAppDataVaultHelper.formatBackgroundContextForPrompt(
+                app = app,
+                notifications = notifs,
+                screenCache = cache,
+                endpointText = endpointText,
+                nowMs = nowMs
+            )
+            val apiKey = prefs.getApiKey()
+            val localeTag = _state.value.selectedLocale.tag
+            val honorific = nextDynamicHonorific() ?: "Sir"
+            val answerText = if (apiKey.isNotEmpty()) {
+                val prompt = "User asked about linked personal app '${app.displayLabel}' WITHOUT opening it: '$cleanQ'. " +
+                    "Use ONLY the provided background vault data (notifications, passive screen cache, or live HTTPS API). " +
+                    "Clearly mention how fresh the data is if relevant. Reply concisely in poised feminine J.A.R.V.I.S. tone ($localeTag), addressing user as '$honorific'. " +
+                    "Never expose OTPs, card numbers, CVVs, or PINs."
+                val res = geminiClient.analyzeVisualWithGrounding(
+                    apiKey = apiKey,
+                    model = resolveActiveModelForRequest(),
+                    imageJpeg = null,
+                    prompt = prompt,
+                    localeTag = localeTag,
+                    useGoogleSearch = false,
+                    screenContextText = bgContext,
+                    customInstructionsBlock = activeCustomInstructionsBlock(),
+                    customInstructionsReminder = activeCustomInstructionsReminder(honorific)
+                )
+                res.getOrNull()?.answerText?.trim().takeIf { !it.isNullOrBlank() } ?: buildOfflineVaultFallback(app, notifs, cache, endpointText, nowMs)
+            } else {
+                buildOfflineVaultFallback(app, notifs, cache, endpointText, nowMs)
+            }
+
+            val insight = com.jarvislite.app.scanner.ScreenInsightResult(
+                id = System.currentTimeMillis(),
+                question = cleanQ,
+                answer = answerText,
+                appLabel = "${app.displayLabel} (No Open)",
+                sources = emptyList(),
+                usedWebGrounding = !endpointText.isNullOrBlank(),
+                timestampMs = System.currentTimeMillis()
+            )
+            val turn = ChatTurn(
+                userText = "🔗 ${app.displayLabel} (No Open): $cleanQ",
+                assistantReply = answerText,
+                actionSummary = "Zero-Open Vault",
+                timestamp = shortTimeFormatter.format(Date()),
+                isTaskOrAction = false
+            )
+            val summaries = com.jarvislite.app.linked.LinkedAppDataVault.buildVaultSummaries(_state.value.linkedApps)
+            _state.update { s ->
+                val updatedHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                prefs.saveChatHistory(updatedHistory)
+                s.copy(
+                    isProcessing = false,
+                    processingStage = JarvisProcessingStage.NONE,
+                    isAnalyzingScreenInsight = false,
+                    activeScreenInsight = insight,
+                    linkedAppVaultSummaries = summaries,
+                    chatHistory = updatedHistory,
+                    latestAssistantReply = answerText,
+                    latestReplyId = nextReplyId(),
+                    latestActionSummary = "Zero-Open Vault"
+                )
+            }
+            val spoken = ShortReplyFormatter.compress(answerText.replace("**", "").replace("#", ""), maxWords = 42, maxChars = 280, maxSentences = 3)
+            if (spoken.isNotBlank()) speakReply(spoken, autoFollowUp = shouldAutoContinue(ActionType.NONE))
+        }
+    }
+
+    /**
+     * Generates a single zero-open voice briefing across ALL enabled Personal Linked Apps.
+     */
+    fun answerAllLinkedAppsBriefing(question: String) {
+        val enabledApps = _state.value.linkedApps.filter { it.enabled && it.allowReadInfo }
+        if (enabledApps.isEmpty()) {
+            speakReply("बॉस, अभी कोई Personal Linked App चालू नहीं है।", autoFollowUp = false)
+            return
+        }
+        _state.update {
+            it.copy(
+                isProcessing = true,
+                processingStage = JarvisProcessingStage.AI_THINKING,
+                isAnalyzingScreenInsight = true
+            )
+        }
+        activeCommandJob = scope.launch(Dispatchers.IO) {
+            val nowMs = System.currentTimeMillis()
+            com.jarvislite.app.linked.JarvisNotificationListenerService.instance?.refreshActiveNotificationsNow()
+            val sections = mutableListOf<String>()
+            for (app in enabledApps.take(10)) {
+                val ep = if (app.dataEndpointUrl.isNotBlank()) {
+                    com.jarvislite.app.linked.LinkedAppDataVault.fetchLiveEndpointText(app.dataEndpointUrl, app.dataEndpointHeader).getOrNull()
+                } else null
+                val notifs = if (app.syncNotifications && !app.isWebSource) {
+                    com.jarvislite.app.linked.LinkedAppDataVault.getNotifications(app.packageName)
+                } else emptyList()
+                val cache = if (app.autoCacheOnVisit && !app.isWebSource) {
+                    com.jarvislite.app.linked.LinkedAppDataVault.getScreenCache(app.packageName)
+                } else null
+                if (!ep.isNullOrBlank() || notifs.isNotEmpty() || cache != null) {
+                    sections.add(
+                        com.jarvislite.app.model.LinkedAppDataVaultHelper.formatBackgroundContextForPrompt(
+                            app = app,
+                            notifications = notifs.take(4),
+                            screenCache = cache,
+                            endpointText = ep?.take(800),
+                            nowMs = nowMs
+                        )
+                    )
+                }
+            }
+            if (sections.isEmpty()) {
+                val msg = "सर, अभी किसी linked app का नया notification, cache या API डेटा उपलब्ध नहीं है।"
+                _state.update {
+                    it.copy(
+                        isProcessing = false,
+                        processingStage = JarvisProcessingStage.NONE,
+                        isAnalyzingScreenInsight = false,
+                        latestAssistantReply = msg,
+                        latestReplyId = nextReplyId()
+                    )
+                }
+                speakReply(msg, autoFollowUp = false)
+                return@launch
+            }
+            val combinedContext = sections.joinToString("\n\n---\n\n").take(6500)
+            val apiKey = prefs.getApiKey()
+            val localeTag = _state.value.selectedLocale.tag
+            val honorific = nextDynamicHonorific() ?: "Sir"
+            val answer = if (apiKey.isNotEmpty()) {
+                val prompt = "Give a crisp, unified zero-open voice briefing covering all linked personal apps below. User asked: '$question'. " +
+                    "Use poised feminine J.A.R.V.I.S. tone ($localeTag), address user as '$honorific', short bullet per app with updates."
+                geminiClient.analyzeVisualWithGrounding(
+                    apiKey = apiKey,
+                    model = resolveActiveModelForRequest(),
+                    imageJpeg = null,
+                    prompt = prompt,
+                    localeTag = localeTag,
+                    useGoogleSearch = false,
+                    screenContextText = combinedContext,
+                    customInstructionsBlock = activeCustomInstructionsBlock(),
+                    customInstructionsReminder = activeCustomInstructionsReminder(honorific)
+                ).getOrNull()?.answerText?.trim().takeIf { !it.isNullOrBlank() } ?: combinedContext.take(420)
+            } else {
+                combinedContext.take(420)
+            }
+            val insight = com.jarvislite.app.scanner.ScreenInsightResult(
+                id = System.currentTimeMillis(),
+                question = question,
+                answer = answer,
+                appLabel = "All Linked Apps (${sections.size})",
+                sources = emptyList(),
+                usedWebGrounding = false,
+                timestampMs = System.currentTimeMillis()
+            )
+            val turn = ChatTurn(
+                userText = "🔗 All Linked Apps Briefing",
+                assistantReply = answer,
+                actionSummary = "Zero-Open Briefing",
+                timestamp = shortTimeFormatter.format(Date()),
+                isTaskOrAction = false
+            )
+            _state.update { s ->
+                val updatedHistory = (s.chatHistory + turn).takeLast(MAX_CHAT_HISTORY)
+                prefs.saveChatHistory(updatedHistory)
+                s.copy(
+                    isProcessing = false,
+                    processingStage = JarvisProcessingStage.NONE,
+                    isAnalyzingScreenInsight = false,
+                    activeScreenInsight = insight,
+                    chatHistory = updatedHistory,
+                    latestAssistantReply = answer,
+                    latestReplyId = nextReplyId(),
+                    latestActionSummary = "Zero-Open Briefing"
+                )
+            }
+            val spoken = ShortReplyFormatter.compress(answer.replace("**", "").replace("#", ""), maxWords = 48, maxChars = 320, maxSentences = 4)
+            if (spoken.isNotBlank()) speakReply(spoken, autoFollowUp = false)
+        }
+    }
+
+    private fun buildOfflineVaultFallback(
+        app: LinkedAppItem,
+        notifs: List<com.jarvislite.app.model.LinkedAppNotificationEntry>,
+        cache: com.jarvislite.app.model.LinkedAppScreenCache?,
+        endpointText: String?,
+        nowMs: Long
+    ): String = buildString {
+        if (!endpointText.isNullOrBlank()) {
+            append("${app.displayLabel} Live API: ${endpointText.take(220)}")
+        }
+        if (notifs.isNotEmpty()) {
+            if (isNotEmpty()) append("\n")
+            val top = notifs.first()
+            val age = com.jarvislite.app.model.LinkedAppDataVaultHelper.formatRelativeAge(top.timestampMs, nowMs)
+            val head = top.sender.ifBlank { top.title }
+            append("${app.displayLabel} ($age): $head — ${top.text.take(180)}")
+        } else if (cache != null && isEmpty()) {
+            val age = com.jarvislite.app.model.LinkedAppDataVaultHelper.formatRelativeAge(cache.capturedAtMs, nowMs)
+            append("${app.displayLabel} cached ($age): ${cache.summaryText.take(220)}")
+        }
+    }.ifBlank { "${app.displayLabel} ka koi cached data nahi mila." }
 
     // --- v9.7 Translucent Sci-Fi Orb HUD Customizer ---
     fun updateOrbHudOpacity(percent: Int) {

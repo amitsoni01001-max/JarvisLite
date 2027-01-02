@@ -355,7 +355,7 @@ fun NotesScreen(
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Text(
                     text = "Edited ${dateFmt.format(Date(if (draftUpdatedMs > 0L) draftUpdatedMs else System.currentTimeMillis()))} · $wordCount words",
@@ -478,7 +478,7 @@ fun NotesScreen(
                     .fillMaxWidth()
                     .background(palette.canvas)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -662,7 +662,7 @@ fun NotesScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             if (filteredNotes.isEmpty()) {
                 AppleGroupedCard(palette = palette) {
@@ -746,7 +746,7 @@ private fun AppleNoteListRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onOpen() }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
