@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -149,6 +151,8 @@ fun HomeScreen(
     onOpenInstructions: () -> Unit,
     onOpenOperatingManual: () -> Unit,
     onToggleOperatingManual: (Boolean) -> Unit,
+    onOpenLinkedApps: () -> Unit = {},
+    onOpenOrbCustomizer: () -> Unit = {},
     onOpenVoiceSecurity: () -> Unit,
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
@@ -181,7 +185,9 @@ fun HomeScreen(
     onDismissPendingAction: () -> Unit,
     onStartGuidedTask: (String) -> Unit = {},
     onDismissTaskPlan: () -> Unit = {},
-    onRerunTaskPlan: (String) -> Unit = {}
+    onRerunTaskPlan: (String) -> Unit = {},
+    onRetryFailedTaskStep: () -> Unit = {},
+    onSkipFailedTaskStep: () -> Unit = {}
 ) {
     var controlCenterOpen by rememberSaveable { mutableStateOf(false) }
     var taskDialogOpen by rememberSaveable { mutableStateOf(false) }
@@ -433,10 +439,14 @@ fun HomeScreen(
                             accentColor = accentColor,
                             showCancelButton = uiState.showCancelCommandButton,
                             expanded = taskCardExpanded,
+                            canRetryFailedStep = uiState.canRetryFailedTask,
+                            canSkipFailedStep = uiState.canSkipFailedTask,
                             onToggleExpand = { taskCardExpanded = !taskCardExpanded },
                             onCancel = onCancelCommand,
                             onDismiss = onDismissTaskPlan,
                             onRerun = { onRerunTaskPlan(plan.goal) },
+                            onRetryFailedStep = onRetryFailedTaskStep,
+                            onSkipFailedStep = onSkipFailedTaskStep,
                             modifier = Modifier.padding(top = 12.dp)
                         )
                     }
@@ -661,6 +671,14 @@ fun HomeScreen(
                     onOpenOperatingManual()
                 },
                 onToggleOperatingManual = onToggleOperatingManual,
+                onOpenLinkedApps = {
+                    controlCenterOpen = false
+                    onOpenLinkedApps()
+                },
+                onOpenOrbCustomizer = {
+                    controlCenterOpen = false
+                    onOpenOrbCustomizer()
+                },
                 onOpenVoiceSecurity = {
                     controlCenterOpen = false
                     onOpenVoiceSecurity()
@@ -714,6 +732,8 @@ private fun ControlCenterSheet(
     onOpenInstructions: () -> Unit,
     onOpenOperatingManual: () -> Unit,
     onToggleOperatingManual: (Boolean) -> Unit,
+    onOpenLinkedApps: () -> Unit,
+    onOpenOrbCustomizer: () -> Unit,
     onOpenVoiceSecurity: () -> Unit,
     onLockNow: () -> Unit,
     onToggleOverlay: () -> Unit,
@@ -1241,6 +1261,22 @@ private fun ControlCenterSheet(
                                 "Add personal rules like Gemini"
                             },
                             onClick = onOpenInstructions
+                        )
+                        MenuHairline()
+                        AppleMenuRow(
+                            icon = Icons.Rounded.Apps,
+                            iconTint = StarkEmerald,
+                            title = "Personal Linked Apps",
+                            subtitle = "${uiState.linkedApps.count { it.enabled }} linked · Read Info & Control",
+                            onClick = onOpenLinkedApps
+                        )
+                        MenuHairline()
+                        AppleMenuRow(
+                            icon = Icons.Rounded.Tune,
+                            iconTint = StarkNeonCyan,
+                            title = "Orb HUD Customizer",
+                            subtitle = "${uiState.orbHudConfig.opacityPercent}% glass · ${uiState.orbHudConfig.enabledBuiltIns.size} buttons",
+                            onClick = onOpenOrbCustomizer
                         )
                         MenuHairline()
                         val lockChip = if (uiState.appLockEnabled) "App Lock ON" else "App Lock OFF"

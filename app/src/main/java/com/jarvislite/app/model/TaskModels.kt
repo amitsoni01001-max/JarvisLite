@@ -73,6 +73,9 @@ data class ActiveTaskPlan(
         get() = steps.firstOrNull {
             it.status == TaskStepStatus.RUNNING || it.status == TaskStepStatus.AWAITING_CONFIRMATION
         }
+
+    val canRetryOrSkip: Boolean
+        get() = status == TaskRunStatus.FAILED && steps.any { it.status == TaskStepStatus.FAILED }
 }
 
 /**
@@ -112,7 +115,8 @@ object TaskPlanFormatter {
         val isHindi = localeTag.trim().lowercase().startsWith("hi")
         val t = step.target.trim()
         val lower = t.lowercase()
-        val appLabel = t.replaceFirstChar { it.uppercaseChar() }.take(20).ifBlank { if (isHindi) "App" else "App" }
+        val cleanAppRaw = t.removePrefix("pkg:").removePrefix("PKG:").substringAfterLast('.')
+        val appLabel = cleanAppRaw.replaceFirstChar { it.uppercaseChar() }.take(20).ifBlank { "App" }
 
         return if (isHindi) {
             when (step.action) {
@@ -232,6 +236,14 @@ object TaskPlanFormatter {
     private fun formatScreenActionTitle(target: String, isHindi: Boolean): String {
         val lower = target.lowercase()
         return when {
+            lower.startsWith("read_screen") -> {
+                val q = if (target.contains(':')) target.substringAfter(':').trim() else ""
+                if (isHindi) {
+                    if (q.isNotEmpty()) "Info padho: ${q.take(20)}" else "Screen se jankari lo"
+                } else {
+                    if (q.isNotEmpty()) "Read: ${q.take(22)}" else "Read screen info"
+                }
+            }
             lower.startsWith("type_into_label:") -> {
                 val payload = target.substringAfter(":")
                 val parts = payload.split("|")
@@ -485,6 +497,53 @@ object TaskPlanFormatter {
             currentStepNumber = plan.steps.size,
             summary = summary,
             finishedAtMs = nowMs
+        )
+    }
+
+    /**
+     * Resets the failed step and all subsequent steps to PENDING so execution can resume cleanly.
+     */
+    fun prepareRetryFromStep(
+        plan: ActiveTaskPlan,
+        stepNumber: Int
+    ): ActiveTaskPlan {
+        val updated = plan.steps.map { item ->
+            if (item.index >= stepNumber) {
+                item.copy(status = TaskStepStatus.PENDING, detail = "")
+            } else {
+                item
+            }
+        }
+        return plan.copy(
+            status = TaskRunStatus.RUNNING,
+            steps = updated,
+            currentStepNumber = stepNumber.coerceIn(1, plan.steps.size.coerceAtLeast(1)),
+            summary = "",
+            finishedAtMs = 0L
+        )
+    }
+
+    /**
+     * Marks the failed step SKIPPED and resets all subsequent steps to PENDING so remaining steps run.
+     */
+    fun prepareSkipFailedStep(
+        plan: ActiveTaskPlan,
+        stepNumber: Int
+    ): ActiveTaskPlan {
+        val updated = plan.steps.map { item ->
+            when {
+                item.index == stepNumber -> item.copy(status = TaskStepStatus.SKIPPED, detail = "Skipped")
+                item.index > stepNumber -> item.copy(status = TaskStepStatus.PENDING, detail = "")
+                else -> item
+            }
+        }
+        val nextPending = updated.firstOrNull { it.status == TaskStepStatus.PENDING }
+        return plan.copy(
+            status = if (nextPending != null) TaskRunStatus.RUNNING else TaskRunStatus.COMPLETED,
+            steps = updated,
+            currentStepNumber = nextPending?.index ?: plan.steps.size,
+            summary = if (nextPending != null) "" else "Remaining steps skipped.",
+            finishedAtMs = 0L
         )
     }
 }

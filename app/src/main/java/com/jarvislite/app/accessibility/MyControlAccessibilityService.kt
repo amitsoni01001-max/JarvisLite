@@ -518,6 +518,14 @@ class MyControlAccessibilityService : AccessibilityService() {
                 is ParsedScreenTarget.TypeText -> performTypeText(root, parsed.text, parsed.pressEnter)
                 is ParsedScreenTarget.TypeInto -> performTypeInto(parsed.xNorm, parsed.yNorm, parsed.text, parsed.pressEnter)
                 is ParsedScreenTarget.TypeIntoLabel -> performTypeIntoLabel(root, parsed.fieldQuery, parsed.text, parsed.pressEnter)
+                is ParsedScreenTarget.ReadScreen -> {
+                    val (screenW, screenH) = getFullScreenSize()
+                    val elements = extractScreenElements(root, screenW, screenH)
+                    lastCapturedElements = elements
+                    val labels = elements.map { it.label }.filter { it.isNotBlank() }.distinct().take(8)
+                    val summary = if (labels.isNotEmpty()) labels.joinToString(", ") else "No readable text found."
+                    ExecutionResult.Success("Screen: $summary", spokenOverride = summary)
+                }
                 else -> ExecutionResult.Error("Unsupported screen_action target '$target'.")
             }
         } finally {
@@ -774,6 +782,45 @@ class MyControlAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Fallback to meaningful core term when query includes generic words like "button" or "icon".
+        val genericTokens = setOf("button", "btn", "icon", "bar", "tab", "box", "field", "option", "menu", "app", "par", "pe", "me", "mein", "ka", "ki", "ke")
+        val coreQuery = query.split(Regex("\\s+"))
+            .filter { it.isNotBlank() && it.lowercase() !in genericTokens }
+            .joinToString(" ")
+            .trim()
+        if (coreQuery.isNotEmpty() && !coreQuery.equals(query, ignoreCase = true)) {
+            val coreMatch = ScreenTextMatcher.findBestMatch(coreQuery, candidates)
+            if (coreMatch != null && coreMatch.index in nodes.indices) {
+                val matchedNode = nodes[coreMatch.index]
+                matchedNode.getBoundsInScreen(rect)
+                if (tryClickNodeOrAncestor(matchedNode)) {
+                    if (!rect.isEmpty) {
+                        _tapVisualEvent.value = TapVisualEvent(
+                            rect.centerX().toFloat(),
+                            rect.centerY().toFloat(),
+                            coreMatch.matchedLabel.take(24),
+                            System.currentTimeMillis()
+                        )
+                    }
+                    return ExecutionResult.Success(
+                        message = "Tapped '${coreMatch.matchedLabel}' (matched '$coreQuery').",
+                        spokenOverride = "Tapped."
+                    )
+                }
+                if (!rect.isEmpty) {
+                    val res = dispatchPointGesture(
+                        rect.centerX().toFloat(),
+                        rect.centerY().toFloat(),
+                        coreMatch.matchedLabel,
+                        longPress = false
+                    )
+                    if (res is ExecutionResult.Success) {
+                        return res.copy(spokenOverride = "Tapped.")
+                    }
+                }
+            }
+        }
+
         return ExecutionResult.Error("'$query' not found on screen.")
     }
 
@@ -870,14 +917,26 @@ class MyControlAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleDelayedType(text: String, pressEnter: Boolean, attempt: Int = 0) {
-        val delayMs = if (attempt == 0) 380L else 440L
+        isDelayedTypePending.set(true)
+        val delayMs = when (attempt) {
+            0 -> 360L
+            1 -> 450L
+            else -> 550L
+        }
         mainHandler.postDelayed({
-            if (emergencyStopped.get()) return@postDelayed
-            if (SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) return@postDelayed
-            val freshRoot = getTargetAppRootNode() ?: run {
-                if (attempt == 0) scheduleDelayedType(text, pressEnter, attempt = 1)
+            if (emergencyStopped.get() || SensitiveAppBlocklist.isBlockedPackage(_foregroundPackage.value)) {
+                isDelayedTypePending.set(false)
                 return@postDelayed
             }
+            val freshRoot = getTargetAppRootNode() ?: run {
+                if (attempt < 2) {
+                    scheduleDelayedType(text, pressEnter, attempt = attempt + 1)
+                } else {
+                    isDelayedTypePending.set(false)
+                }
+                return@postDelayed
+            }
+            var retrying = false
             try {
                 val freshPkg = freshRoot.packageName?.toString()
                 if (SensitiveAppBlocklist.isBlockedPackage(freshPkg)) {
@@ -886,13 +945,17 @@ class MyControlAccessibilityService : AccessibilityService() {
                 val hasEditable = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                     ?.takeIf { it.isEditable && it.isVisibleToUser } != null ||
                     findFirstEditableNode(freshRoot) != null
-                if (!hasEditable && attempt == 0) {
-                    scheduleDelayedType(text, pressEnter, attempt = 1)
+                if (!hasEditable && attempt < 2) {
+                    retrying = true
+                    scheduleDelayedType(text, pressEnter, attempt = attempt + 1)
                     return@postDelayed
                 }
                 performTypeText(freshRoot, text, pressEnter, allowAutoOpenInput = false)
             } finally {
                 recycleSafely(freshRoot)
+                if (!retrying) {
+                    isDelayedTypePending.set(false)
+                }
             }
         }, delayMs)
     }
@@ -1186,6 +1249,25 @@ class MyControlAccessibilityService : AccessibilityService() {
         private var lastCapturedElements: List<ScreenElementInfo> = emptyList()
 
         val emergencyStopped = AtomicBoolean(false)
+        val isDelayedTypePending = AtomicBoolean(false)
+
+        fun hasInteractiveContentOnCurrentWindow(minElements: Int = 2): Boolean {
+            val service = instance ?: return false
+            if (emergencyStopped.get()) return false
+            val trackedPkg = _foregroundPackage.value
+            if (SensitiveAppBlocklist.isBlockedPackage(trackedPkg)) return false
+            val root = service.getTargetAppRootNode() ?: return false
+            return try {
+                val rootPkg = root.packageName?.toString().orEmpty()
+                if (rootPkg.isBlank() || rootPkg == service.packageName) return false
+                if (SensitiveAppBlocklist.isBlockedPackage(rootPkg)) return false
+                val (screenW, screenH) = service.getFullScreenSize()
+                val elements = service.extractScreenElements(root, screenW, screenH)
+                elements.size >= minElements
+            } finally {
+                service.recycleSafely(root)
+            }
+        }
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()

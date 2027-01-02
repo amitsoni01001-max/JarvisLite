@@ -40,7 +40,8 @@ object ShortReplyFormatter {
                 else -> "Volume updated."
             }
             ActionType.OPEN_APP -> {
-                val appLabel = t.replaceFirstChar { it.uppercaseChar() }.take(18).ifBlank { "App" }
+                val clean = t.removePrefix("pkg:").removePrefix("PKG:").substringAfterLast('.')
+                val appLabel = clean.replaceFirstChar { it.uppercaseChar() }.take(18).ifBlank { "App" }
                 "$appLabel open."
             }
             ActionType.PLAY_YOUTUBE -> "YouTube playing."
@@ -70,6 +71,7 @@ object ShortReplyFormatter {
                 else -> "Tap Start Now."
             }
             ActionType.SCREEN_ACTION -> when {
+                lower.startsWith("read_screen") -> compress(fallbackReply, maxWords = 20, maxChars = 135, maxSentences = 2)
                 lower == "scroll_down" || lower == "scroll_up" -> "Scrolled."
                 lower == "swipe_left" || lower == "swipe_right" -> "Swiped."
                 lower == "go_back" || lower == "back" -> "Back."
@@ -136,7 +138,10 @@ object ShortReplyFormatter {
                 lower == "max" -> "Vol Max"
                 else -> "Volume"
             }
-            ActionType.OPEN_APP -> step.target.trim().replaceFirstChar { it.uppercaseChar() }.take(12).ifBlank { "App" }
+            ActionType.OPEN_APP -> {
+                val clean = step.target.trim().removePrefix("pkg:").removePrefix("PKG:").substringAfterLast('.')
+                clean.replaceFirstChar { it.uppercaseChar() }.take(12).ifBlank { "App" }
+            }
             ActionType.PLAY_YOUTUBE -> "YouTube"
             ActionType.MEDIA_CONTROL -> lower.replaceFirstChar { it.uppercaseChar() }.take(10).ifBlank { "Media" }
             ActionType.SET_TIMER -> "Timer"
@@ -149,6 +154,7 @@ object ShortReplyFormatter {
             ActionType.TAKE_SCREENSHOT -> "Screenshot"
             ActionType.SCREEN_RECORD -> if (lower == "stop") "Rec Stop" else "Rec Start"
             ActionType.SCREEN_ACTION -> when {
+                lower.startsWith("read_screen") -> "Read"
                 lower.startsWith("scroll") -> "Scroll"
                 lower.startsWith("swipe") -> "Swipe"
                 lower.startsWith("go_back") -> "Back"
@@ -186,11 +192,25 @@ object ShortReplyFormatter {
         }
     }
 
+    private val ROTATED_HONORIFIC_TOKENS = listOf(
+        "बॉस", "मिस्टर अमित", "boss", "mr. amit", "mr amit"
+    )
+
     fun applyNaturalAddress(reply: String, preferredAddress: String?): String {
         val cleanReply = reply.trim()
         val addr = preferredAddress?.trim().orEmpty()
         if (cleanReply.isEmpty() || addr.isEmpty()) return cleanReply
         if (cleanReply.contains(addr, ignoreCase = true)) return cleanReply
+
+        val isRotatedChoice = addr.equals("बॉस", ignoreCase = true) ||
+            addr.equals("सर", ignoreCase = true) ||
+            addr.equals("मिस्टर अमित", ignoreCase = true) ||
+            addr.equals("Boss", ignoreCase = true) ||
+            addr.equals("Sir", ignoreCase = true) ||
+            addr.equals("Mr. Amit", ignoreCase = true)
+        if (isRotatedChoice && ROTATED_HONORIFIC_TOKENS.any { cleanReply.contains(it, ignoreCase = true) }) {
+            return cleanReply
+        }
 
         val replaced = cleanReply
             .replace(Regex("\\bsir\\b", RegexOption.IGNORE_CASE), addr)
@@ -210,7 +230,8 @@ object ShortReplyFormatter {
         val isHindi = resolveUseHindi(localeTag, preferredLanguage)
         val t = target.trim()
         val lower = t.lowercase()
-        val appLabel = t.replaceFirstChar { it.uppercaseChar() }.take(18).ifBlank { if (isHindi) "ऐप" else "App" }
+        val cleanAppRaw = t.removePrefix("pkg:").removePrefix("PKG:").substringAfterLast('.')
+        val appLabel = cleanAppRaw.replaceFirstChar { it.uppercaseChar() }.take(18).ifBlank { if (isHindi) "ऐप" else "App" }
 
         val base = if (isHindi) {
             when (action) {
@@ -259,6 +280,7 @@ object ShortReplyFormatter {
                     else -> "जी सर, रिकॉर्डिंग शुरू करने के लिए स्टार्ट नाउ पर टैप करें।"
                 }
                 ActionType.SCREEN_ACTION -> when {
+                    lower.startsWith("read_screen") -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
                     lower == "scroll_down" -> "जी सर, नीचे स्क्रॉल कर दिया है।"
                     lower == "scroll_up" -> "जी सर, ऊपर स्क्रॉल कर दिया है।"
                     lower == "swipe_left" -> "जी सर, बाईं ओर स्वाइप कर दिया है।"
@@ -319,6 +341,7 @@ object ShortReplyFormatter {
                 ActionType.TAKE_SCREENSHOT -> "Screenshot captured and saved, Sir."
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "Recording saved, Sir." else "Tap Start Now to begin recording, Sir."
                 ActionType.SCREEN_ACTION -> when {
+                    lower.startsWith("read_screen") -> compress(fallbackReply, maxWords = 28, maxChars = 185, maxSentences = 2)
                     lower == "scroll_down" -> "Scrolled down, Sir."
                     lower == "scroll_up" -> "Scrolled up, Sir."
                     lower == "swipe_left" -> "Swiped left, Sir."
@@ -344,7 +367,8 @@ object ShortReplyFormatter {
 
     private fun summarizeStepLabelNatural(step: PlannedStep, isHindi: Boolean): String {
         val lower = step.target.trim().lowercase()
-        val app = step.target.trim().replaceFirstChar { it.uppercaseChar() }.take(14).ifBlank { if (isHindi) "ऐप" else "App" }
+        val cleanApp = step.target.trim().removePrefix("pkg:").removePrefix("PKG:").substringAfterLast('.')
+        val app = cleanApp.replaceFirstChar { it.uppercaseChar() }.take(14).ifBlank { if (isHindi) "ऐप" else "App" }
         return if (isHindi) {
             when (step.action) {
                 ActionType.TOGGLE_FLASHLIGHT -> if (lower == "off") "टॉर्च बंद" else "टॉर्च चालू"
@@ -370,6 +394,7 @@ object ShortReplyFormatter {
                 ActionType.TAKE_SCREENSHOT -> "स्क्रीनशॉट"
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "रिकॉर्डिंग सेव" else "रिकॉर्डिंग शुरू"
                 ActionType.SCREEN_ACTION -> when {
+                    lower.startsWith("read_screen") -> "स्क्रीन जानकारी"
                     lower.startsWith("scroll") -> "स्क्रॉल"
                     lower.startsWith("swipe") -> "स्वाइप"
                     lower.startsWith("go_back") -> "पीछे"
@@ -408,6 +433,7 @@ object ShortReplyFormatter {
                 ActionType.TAKE_SCREENSHOT -> "Screenshot"
                 ActionType.SCREEN_RECORD -> if (lower == "stop") "Recording saved" else "Recording started"
                 ActionType.SCREEN_ACTION -> when {
+                    lower.startsWith("read_screen") -> "Screen info"
                     lower.startsWith("scroll") -> "Scroll"
                     lower.startsWith("swipe") -> "Swipe"
                     lower.startsWith("go_back") -> "Back"

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
@@ -42,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,10 +72,12 @@ import com.jarvislite.app.ui.theme.StarkSurface
 import com.jarvislite.app.ui.theme.StarkSurfaceElevated
 import com.jarvislite.app.ui.theme.StarkTextPrimary
 import com.jarvislite.app.ui.theme.StarkTextSecondary
+import kotlinx.coroutines.delay
 
 /**
  * Dedicated Gemini-style "Custom Instructions" (Saved Rules) AND actionable
  * "Jarvis Operating Manual" screen with independent ON/OFF switches.
+ * Includes 2 permanently locked built-in rules (Boss/Sir/Mr. Amit + Female Persona & Strict Rule Obedience).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,23 +98,64 @@ fun InstructionsScreen(
     var draftRule by rememberSaveable { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<CustomInstructionItem?>(null) }
     var editingText by remember { mutableStateOf("") }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var showSavedBanner by remember { mutableStateOf(false) }
     var manualIsHinglish by rememberSaveable { mutableStateOf(true) }
     var manualNotesDraft by rememberSaveable(uiState.operatingManualCustomText) {
         mutableStateOf(uiState.operatingManualCustomText)
     }
     var manualNotesSavedVisible by remember { mutableStateOf(false) }
 
+    LaunchedEffect(showSavedBanner) {
+        if (showSavedBanner) {
+            delay(2500L)
+            showSavedBanner = false
+        }
+    }
+
     val starterRules = remember {
         listOf(
             "Hamesha saral Hindi me baat karo",
-            "Mujhe hamesha 'Boss' bol kar address karo",
             "Music ke liye hamesha Spotify kholo",
             "Jab main office mode bolun to volume mute karo aur WhatsApp kholo",
             "Har jawab polite aur chhota rakho"
         )
     }
 
-    val activeCount = uiState.customInstructions.count { it.enabled }
+    val lockedRules = uiState.customInstructions.filter { it.locked }
+    val userRules = uiState.customInstructions.filterNot { it.locked }
+    val activeCount = lockedRules.size + if (uiState.customInstructionsEnabled) userRules.count { it.enabled } else 0
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = StarkSurface,
+            title = { Text("Clear My Instructions?", color = StarkMarkGold, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Sirf aapki add ki hui custom instructions hatengi. 2 permanently locked built-in rules (Boss/Sir/Mr. Amit aur Persona/Rule Follow) safe rahenge.",
+                    color = StarkTextSecondary,
+                    fontSize = 12.5.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAll()
+                        showClearConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StarkCrimson, contentColor = Color.White)
+                ) {
+                    Text("Clear", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = StarkTextSecondary)
+                }
+            }
+        )
+    }
 
     editingItem?.let { item ->
         AlertDialog(
@@ -329,7 +374,7 @@ fun InstructionsScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Yahan apni pasand ke rules save karein (jaise Gemini 'Saved Info'). v9.3 me saved rules system prompt ke TOP par jate hain aur har voice, text, multi-step aur Screen Cast command me strictly follow hote hain.",
+                            text = "Aapke saved rules AES-256 + durable backup me save hote hain (kabhi apne aap delete nahi honge). Upar ke 2 rules permanently LOCKED hain (Boss / Sir / Mr. Amit + Female J.A.R.V.I.S. persona & strict rule obedience).",
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = StarkTextSecondary
@@ -359,7 +404,7 @@ fun InstructionsScreen(
                             onValueChange = { draftRule = it.take(CustomInstructionFormatter.MAX_RULE_CHARS) },
                             placeholder = {
                                 Text(
-                                    text = "e.g., Hamesha saral Hindi me jawab do aur mujhe 'Boss' bolo...",
+                                    text = "e.g., Hamesha saral Hindi me jawab do ya Music ke liye Spotify kholo...",
                                     fontSize = 12.5.sp,
                                     color = StarkTextSecondary
                                 )
@@ -383,16 +428,18 @@ fun InstructionsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${draftRule.length}/${CustomInstructionFormatter.MAX_RULE_CHARS}",
+                                text = if (showSavedBanner) "✓ Saved permanently!" else "${draftRule.length}/${CustomInstructionFormatter.MAX_RULE_CHARS}",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
-                                color = StarkTextSecondary
+                                color = if (showSavedBanner) StarkEmerald else StarkTextSecondary,
+                                fontWeight = if (showSavedBanner) FontWeight.Bold else FontWeight.Normal
                             )
                             Button(
                                 onClick = {
                                     if (draftRule.isNotBlank()) {
                                         onAddInstruction(draftRule)
                                         draftRule = ""
+                                        showSavedBanner = true
                                     }
                                 },
                                 enabled = draftRule.isNotBlank(),
@@ -432,7 +479,10 @@ fun InstructionsScreen(
                     ) {
                         starterRules.forEach { sample ->
                             AssistChip(
-                                onClick = { onAddInstruction(sample) },
+                                onClick = {
+                                    onAddInstruction(sample)
+                                    showSavedBanner = true
+                                },
                                 label = {
                                     Text(
                                         text = "+ $sample",
@@ -452,26 +502,87 @@ fun InstructionsScreen(
                     }
                 }
 
-                // Saved Rules List
+                // Permanently Locked Built-in Rules
+                if (lockedRules.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = StarkMarkGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Locked Built-in Rules (${lockedRules.size})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StarkMarkGold
+                        )
+                    }
+                    lockedRules.forEach { rule ->
+                        Surface(
+                            color = Color(0xFF172030),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, StarkMarkGold.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Locked",
+                                        tint = StarkMarkGold,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "LOCKED · PERMANENT · ALWAYS ON",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StarkMarkGold
+                                    )
+                                }
+                                Text(
+                                    text = rule.text,
+                                    fontSize = 12.2.sp,
+                                    lineHeight = 17.5.sp,
+                                    color = StarkTextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // My Saved Unlocked Instructions List
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Saved Instructions (${uiState.customInstructions.size})",
+                        text = "My Custom Instructions (${userRules.size})",
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = StarkTextPrimary
                     )
-                    if (uiState.customInstructions.isNotEmpty()) {
-                        TextButton(onClick = onClearAll) {
+                    if (userRules.isNotEmpty()) {
+                        TextButton(onClick = { showClearConfirm = true }) {
                             Text("Clear All", color = StarkCrimson, fontSize = 12.sp)
                         }
                     }
                 }
 
-                if (uiState.customInstructions.isEmpty()) {
+                if (userRules.isEmpty()) {
                     Surface(
                         color = StarkSurface,
                         shape = RoundedCornerShape(14.dp),
@@ -479,14 +590,14 @@ fun InstructionsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Abhi koi custom instruction saved nahi hai. Upar type karein ya starter example chip par tap karein.",
+                            text = "Abhi koi custom instruction saved nahi hai. Upar type karein ya starter example chip par tap karein. (2 locked rules hamesha active rehte hain.)",
                             fontSize = 12.sp,
                             color = StarkTextSecondary,
                             modifier = Modifier.padding(14.dp)
                         )
                     }
                 } else {
-                    uiState.customInstructions.forEach { rule ->
+                    userRules.forEach { rule ->
                         val effectiveActive = uiState.customInstructionsEnabled && rule.enabled
                         Surface(
                             color = if (effectiveActive) StarkSurfaceElevated else StarkSurface,

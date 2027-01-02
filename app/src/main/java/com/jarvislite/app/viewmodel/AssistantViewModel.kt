@@ -189,4 +189,59 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun testJarvisVoice() = engine.testJarvisVoice()
 
     fun cycleFemaleTtsVoice() = engine.cycleFemaleTtsVoice()
+
+    // --- v9.7 Task Retry/Skip, Voice Task, Personal Linked Apps & Orb HUD Customizer ---
+    fun startVoiceGuidedTask() = engine.startVoiceGuidedTask()
+
+    fun retryFailedTaskStep() = engine.retryFailedTaskStep()
+
+    fun skipFailedTaskStep() = engine.skipFailedTaskStep()
+
+    fun loadInstalledAppsForLinking() = engine.loadInstalledAppsForLinking()
+
+    fun linkPersonalApp(
+        packageName: String,
+        appName: String,
+        alias: String,
+        allowReadInfo: Boolean,
+        allowControl: Boolean,
+        usageNotes: String,
+        pinnedToOrb: Boolean
+    ): Pair<Boolean, String> = engine.linkPersonalApp(
+        packageName = packageName,
+        appName = appName,
+        alias = alias,
+        allowReadInfo = allowReadInfo,
+        allowControl = allowControl,
+        usageNotes = usageNotes,
+        pinnedToOrb = pinnedToOrb
+    )
+
+    fun updateLinkedApp(item: com.jarvislite.app.model.LinkedAppItem) = engine.updateLinkedApp(item)
+
+    fun unlinkPersonalApp(packageName: String) = engine.unlinkPersonalApp(packageName)
+
+    fun openLinkedApp(packageName: String) = engine.openLinkedApp(packageName)
+
+    fun readLinkedAppInfo(packageName: String) = engine.readLinkedAppInfo(packageName)
+
+    fun updateOrbHudOpacity(percent: Int) = engine.updateOrbHudOpacity(percent)
+
+    fun toggleOrbHudBuiltIn(buttonId: com.jarvislite.app.model.OrbHudButtonId) =
+        engine.toggleOrbHudBuiltIn(buttonId)
+
+    fun setOrbHudShowLegend(show: Boolean) = engine.setOrbHudShowLegend(show)
+
+    fun setOrbHudShowTaskChip(show: Boolean) = engine.setOrbHudShowTaskChip(show)
+
+    fun addOrbCustomButton(
+        label: String,
+        command: String,
+        linkedPackage: String = "",
+        isTaskMode: Boolean = false
+    ) = engine.addOrbCustomButton(label, command, linkedPackage, isTaskMode)
+
+    fun removeOrbCustomButton(id: String) = engine.removeOrbCustomButton(id)
+
+    fun resetOrbHudConfig() = engine.resetOrbHudConfig()
 }

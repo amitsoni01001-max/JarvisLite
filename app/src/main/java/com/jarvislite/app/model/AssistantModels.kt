@@ -250,7 +250,8 @@ data class TapVisualEvent(
 data class CustomInstructionItem(
     val id: String,
     val text: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val locked: Boolean = false
 )
 
 /**

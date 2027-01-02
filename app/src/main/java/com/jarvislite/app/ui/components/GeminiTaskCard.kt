@@ -182,7 +182,11 @@ fun GeminiTaskProgressCard(
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onRerun: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    canRetryFailedStep: Boolean = false,
+    canSkipFailedStep: Boolean = false,
+    onRetryFailedStep: () -> Unit = {},
+    onSkipFailedStep: () -> Unit = {}
 ) {
     val infinite = rememberInfiniteTransition(label = "gemini_task_card")
     val shimmerPos by infinite.animateFloat(
@@ -453,6 +457,38 @@ fun GeminiTaskProgressCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (plan.status == TaskRunStatus.FAILED && canRetryFailedStep) {
+                                Surface(
+                                    color = Color(0xFF0A4D46),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(0.8.dp, Color(0xFF2BF5CE)),
+                                    modifier = Modifier.clickable { onRetryFailedStep() }
+                                ) {
+                                    Text(
+                                        text = "↻ Retry Step",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDCFFF7),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                                if (canSkipFailedStep) {
+                                    Surface(
+                                        color = Color(0xFF142A3E),
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(0.8.dp, StarkMarkGold),
+                                        modifier = Modifier.clickable { onSkipFailedStep() }
+                                    ) {
+                                        Text(
+                                            text = "Skip ▸",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFFF0C2),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Surface(
                                 color = Color.White.copy(alpha = 0.08f),
                                 shape = RoundedCornerShape(50),

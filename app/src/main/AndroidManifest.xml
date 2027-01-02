@@ -129,6 +129,14 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.JarvisLite.Translucent" />
 
+        <activity
+            android:name=".overlay.OrbTaskInputActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.JarvisLite.Translucent"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
         <service
             android:name=".capture.ScreenRecordService"
             android:exported="false"

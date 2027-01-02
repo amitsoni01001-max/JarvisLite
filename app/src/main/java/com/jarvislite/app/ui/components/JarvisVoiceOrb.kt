@@ -307,7 +307,7 @@ fun JarvisVoiceOrb(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "MK-85 · ARC CORE",
+                        text = "Mr.Amit · ARC CORE",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,

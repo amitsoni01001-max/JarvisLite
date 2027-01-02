@@ -24,13 +24,17 @@ import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AssistantAction
 import com.jarvislite.app.model.ExecutionResult
+import com.jarvislite.app.model.InstalledAppCandidate
+import com.jarvislite.app.model.LinkedAppItem
+import com.jarvislite.app.model.LinkedAppMatcher
+import com.jarvislite.app.safety.SensitiveAppBlocklist
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Local Android execution layer ("Hands") for all 18 JarvisLite v6.0 actions.
+ * Local Android execution layer ("Hands") for all JarvisLite actions.
  * Every failure returns an explicit descriptive ExecutionResult.Error — never fails silently.
  */
 class ActionExecutor(
@@ -47,7 +51,8 @@ class ActionExecutor(
     private val onScreenRecord: (String) -> ExecutionResult = {
         ExecutionResult.Error("Screen recorder unavailable.")
     },
-    private val getLocaleTag: () -> String = { "hi-IN" }
+    private val getLocaleTag: () -> String = { "hi-IN" },
+    private val linkedAppsProvider: () -> List<LinkedAppItem> = { emptyList() }
 ) {
 
     private val appContext = context.applicationContext
@@ -126,17 +131,11 @@ class ActionExecutor(
         appContext.startActivity(intent)
     }
 
-    private fun openApp(appQuery: String): ExecutionResult {
-        val query = appQuery.trim()
-        if (query.isEmpty()) {
-            return ExecutionResult.Error("open_app target is empty.")
-        }
-
+    private fun queryInstalledLauncherApps(): List<InstalledApp> {
         val pm = appContext.packageManager
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-
         val resolveInfos = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.queryIntentActivities(
@@ -147,14 +146,111 @@ class ActionExecutor(
                 @Suppress("DEPRECATION")
                 pm.queryIntentActivities(launcherIntent, 0)
             }
-        } catch (e: Exception) {
-            return ExecutionResult.Error("Failed to query installed apps: ${e.message ?: e.javaClass.simpleName}")
+        } catch (_: Exception) {
+            return emptyList()
         }
-
-        val installed = resolveInfos.mapNotNull { info ->
+        return resolveInfos.mapNotNull { info ->
             val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
             val label = info.loadLabel(pm)?.toString().orEmpty()
             if (label.isBlank()) null else InstalledApp(label = label, packageName = pkg)
+        }
+    }
+
+    fun resolvePackageForAppQuery(appQuery: String): String? {
+        val query = appQuery.trim()
+        if (query.isEmpty()) return null
+        if (query.startsWith("pkg:", ignoreCase = true)) {
+            return query.substring(4).trim().ifBlank { null }
+        }
+        LinkedAppMatcher.findLinkedApp(query, linkedAppsProvider())?.let {
+            return it.packageName
+        }
+        return AppMatcher.findBestMatch(query, queryInstalledLauncherApps())?.app?.packageName
+    }
+
+    fun listInstalledLauncherApps(linkedPackages: Set<String>): List<InstalledAppCandidate> {
+        val lowerLinked = linkedPackages.map { it.lowercase() }.toSet()
+        return queryInstalledLauncherApps()
+            .distinctBy { it.packageName.lowercase() }
+            .filterNot { it.packageName.equals(appContext.packageName, ignoreCase = true) }
+            .map { app ->
+                val blocked = !LinkedAppMatcher.isLinkablePackage(
+                    packageName = app.packageName,
+                    appName = app.label,
+                    selfPackage = appContext.packageName
+                )
+                InstalledAppCandidate(
+                    packageName = app.packageName,
+                    appName = app.label,
+                    isBlockedSensitive = blocked,
+                    isAlreadyLinked = app.packageName.lowercase() in lowerLinked
+                )
+            }
+            .sortedWith(
+                compareBy<InstalledAppCandidate> { it.isBlockedSensitive }
+                    .thenByDescending { it.isAlreadyLinked }
+                    .thenBy { it.appName.lowercase() }
+            )
+    }
+
+    private fun openApp(appQuery: String): ExecutionResult {
+        val query = appQuery.trim()
+        if (query.isEmpty()) {
+            return ExecutionResult.Error("open_app target is empty.")
+        }
+
+        val pm = appContext.packageManager
+
+        // 1. Direct package launch (used by Personal Linked Apps & Orb shortcuts).
+        if (query.startsWith("pkg:", ignoreCase = true)) {
+            val directPkg = query.substring(4).trim()
+            if (directPkg.isEmpty()) return ExecutionResult.Error("Package name is empty.")
+            if (SensitiveAppBlocklist.isBlockedPackage(directPkg)) {
+                val label = SensitiveAppBlocklist.describeBlockedPackage(directPkg)
+                return ExecutionResult.Blocked("Blocked: $label is protected by the Sensitive App Blocklist.")
+            }
+            val launchIntent = pm.getLaunchIntentForPackage(directPkg)
+                ?: return ExecutionResult.Error("Linked app '$directPkg' is not installed or cannot be launched.")
+            val appName = runCatching {
+                val ai = pm.getApplicationInfo(directPkg, 0)
+                pm.getApplicationLabel(ai)?.toString().orEmpty()
+            }.getOrDefault(directPkg).ifBlank { directPkg }
+            return try {
+                startExternalActivity(launchIntent)
+                ExecutionResult.Success("Opened $appName ($directPkg).")
+            } catch (e: SecurityException) {
+                ExecutionResult.Error(
+                    "Blocked launching $appName: allow 'Display pop-up windows while running in the background' in App Info."
+                )
+            } catch (e: Exception) {
+                ExecutionResult.Error("Failed to launch $appName: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        // 2. Personal Linked App alias / name priority.
+        val linkedMatch = LinkedAppMatcher.findLinkedApp(query, linkedAppsProvider())
+        if (linkedMatch != null) {
+            if (SensitiveAppBlocklist.isBlockedPackage(linkedMatch.packageName)) {
+                return ExecutionResult.Blocked("Blocked: ${linkedMatch.appName} is protected by the Sensitive App Blocklist.")
+            }
+            val launchIntent = pm.getLaunchIntentForPackage(linkedMatch.packageName)
+                ?: return ExecutionResult.Error("Linked app '${linkedMatch.appName}' (${linkedMatch.packageName}) is not installed.")
+            return try {
+                startExternalActivity(launchIntent)
+                ExecutionResult.Success("Opened ${linkedMatch.displayLabel} (${linkedMatch.packageName}, linked).")
+            } catch (e: SecurityException) {
+                ExecutionResult.Error(
+                    "Blocked launching ${linkedMatch.displayLabel}: allow 'Display pop-up windows while running in the background' in App Info."
+                )
+            } catch (e: Exception) {
+                ExecutionResult.Error("Failed to launch ${linkedMatch.displayLabel}: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        // 3. Fuzzy launcher app matching.
+        val installed = queryInstalledLauncherApps()
+        if (installed.isEmpty()) {
+            return ExecutionResult.Error("Failed to query installed apps.")
         }
 
         val match = AppMatcher.findBestMatch(query, installed)
@@ -683,7 +779,7 @@ class ActionExecutor(
                     "जी सर, सभी सिस्टम ऑनलाइन हैं। बैटरी $pctLabel है और समय $timeText है।"
                 }
                 ExecutionResult.Success(
-                    message = "MK-85 Systems Online | Battery: $pctLabel$chargeNote | $timeText | $dateText | Notes: $notesCount",
+                    message = "Mr.Amit Systems Online | Battery: $pctLabel$chargeNote | $timeText | $dateText | Notes: $notesCount",
                     spokenOverride = if (isHindi) spokenHi else "All systems online, Sir. Battery is at $pctLabel and the time is $timeText."
                 )
             }

@@ -11,6 +11,11 @@ import com.jarvislite.app.model.ActionType
 import com.jarvislite.app.model.AllowedPasscodeUser
 import com.jarvislite.app.model.CustomInstructionItem
 import com.jarvislite.app.model.LearnedCommandPattern
+import com.jarvislite.app.model.LinkedAppItem
+import com.jarvislite.app.model.LinkedAppMatcher
+import com.jarvislite.app.model.OrbCustomButton
+import com.jarvislite.app.model.OrbHudButtonId
+import com.jarvislite.app.model.OrbHudConfig
 import com.jarvislite.app.model.VoiceProfile
 import com.jarvislite.app.security.AppLockManager
 import com.jarvislite.app.voice.VoiceprintEngine
@@ -30,6 +35,11 @@ class SecurePrefsManager(context: Context) {
 
     private val appContext = context.applicationContext
     private var prefs: SharedPreferences
+    // Non-encrypted private mirror strictly for non-secret user customizations
+    // (custom instructions, linked personal apps, Orb HUD layout) so an OEM
+    // Android Keystore reset can NEVER wipe them. Secrets stay encrypted-only.
+    private val durablePrefs: SharedPreferences =
+        appContext.getSharedPreferences(DURABLE_USER_PREFS_NAME, Context.MODE_PRIVATE)
     var isEncrypted: Boolean = true
         private set
     var storageModeLabel: String = "EncryptedSharedPreferences (AES-256)"
@@ -220,52 +230,104 @@ class SecurePrefsManager(context: Context) {
         prefs.edit().putBoolean(KEY_SCREEN_CAST_ENABLED, enabled).apply()
     }
 
+    @Synchronized
+    private fun readDurableString(key: String): String {
+        val primary = runCatching { prefs.getString(key, "").orEmpty() }.getOrDefault("")
+        if (primary.isNotBlank()) {
+            if (durablePrefs.getString(key, "").isNullOrBlank()) {
+                durablePrefs.edit().putString(key, primary).commit()
+            }
+            return primary
+        }
+        val backup = durablePrefs.getString(key, "").orEmpty()
+        if (backup.isNotBlank()) {
+            // Auto-heal encrypted store after an OEM Keystore reset.
+            runCatching { prefs.edit().putString(key, backup).commit() }
+        }
+        return backup
+    }
+
+    @Synchronized
+    private fun writeDurableString(key: String, value: String) {
+        runCatching { prefs.edit().putString(key, value).commit() }
+        durablePrefs.edit().putString(key, value).commit()
+    }
+
+    @Synchronized
+    private fun readDurableBoolean(key: String, defaultValue: Boolean): Boolean {
+        return when {
+            prefs.contains(key) -> {
+                val primary = prefs.getBoolean(key, defaultValue)
+                if (!durablePrefs.contains(key)) {
+                    durablePrefs.edit().putBoolean(key, primary).commit()
+                }
+                primary
+            }
+            durablePrefs.contains(key) -> {
+                val backup = durablePrefs.getBoolean(key, defaultValue)
+                runCatching { prefs.edit().putBoolean(key, backup).commit() }
+                backup
+            }
+            else -> defaultValue
+        }
+    }
+
+    @Synchronized
+    private fun writeDurableBoolean(key: String, value: Boolean) {
+        runCatching { prefs.edit().putBoolean(key, value).commit() }
+        durablePrefs.edit().putBoolean(key, value).commit()
+    }
+
     fun isCustomInstructionsEnabled(): Boolean =
-        prefs.getBoolean(KEY_CUSTOM_INSTRUCTIONS_ENABLED, true)
+        readDurableBoolean(KEY_CUSTOM_INSTRUCTIONS_ENABLED, true)
 
     fun setCustomInstructionsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_CUSTOM_INSTRUCTIONS_ENABLED, enabled).apply()
+        writeDurableBoolean(KEY_CUSTOM_INSTRUCTIONS_ENABLED, enabled)
     }
 
+    @Synchronized
     fun getCustomInstructions(): List<CustomInstructionItem> {
-        val raw = prefs.getString(KEY_CUSTOM_INSTRUCTIONS, "").orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            val list = mutableListOf<CustomInstructionItem>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("id").trim()
-                val text = CustomInstructionFormatter.sanitizeRuleText(obj.optString("text"))
-                val enabled = obj.optBoolean("enabled", true)
-                if (id.isNotEmpty() && text.isNotEmpty()) {
-                    list.add(CustomInstructionItem(id = id, text = text, enabled = enabled))
+        val raw = readDurableString(KEY_CUSTOM_INSTRUCTIONS)
+        val parsed = if (raw.isBlank()) {
+            emptyList()
+        } else {
+            runCatching {
+                val arr = JSONArray(raw)
+                val list = mutableListOf<CustomInstructionItem>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val text = CustomInstructionFormatter.sanitizeRuleText(obj.optString("text"))
+                    val enabled = obj.optBoolean("enabled", true)
+                    val locked = obj.optBoolean("locked", false) || CustomInstructionFormatter.isLockedId(id)
+                    if (id.isNotEmpty() && text.isNotEmpty()) {
+                        list.add(CustomInstructionItem(id = id, text = text, enabled = enabled, locked = locked))
+                    }
                 }
-            }
-            list.take(CustomInstructionFormatter.MAX_RULES)
-        }.getOrDefault(emptyList())
+                list
+            }.getOrDefault(emptyList())
+        }
+        return CustomInstructionFormatter.ensureLockedRules(parsed)
     }
 
-    fun saveCustomInstructions(items: List<CustomInstructionItem>) {
-        val trimmed = items
-            .mapNotNull { item ->
-                val cleanText = CustomInstructionFormatter.sanitizeRuleText(item.text)
-                if (item.id.isBlank() || cleanText.isEmpty()) null
-                else item.copy(text = cleanText)
-            }
-            .take(CustomInstructionFormatter.MAX_RULES)
+    @Synchronized
+    fun saveCustomInstructions(items: List<CustomInstructionItem>): List<CustomInstructionItem> {
+        val normalized = CustomInstructionFormatter.ensureLockedRules(items)
         val arr = JSONArray()
-        trimmed.forEach { item ->
+        normalized.forEach { item ->
             arr.put(
                 JSONObject()
                     .put("id", item.id)
                     .put("text", item.text)
-                    .put("enabled", item.enabled)
+                    .put("enabled", if (item.locked) true else item.enabled)
+                    .put("locked", item.locked)
             )
         }
-        prefs.edit().putString(KEY_CUSTOM_INSTRUCTIONS, arr.toString()).apply()
+        writeDurableString(KEY_CUSTOM_INSTRUCTIONS, arr.toString())
+        return normalized
     }
 
+    @Synchronized
     fun addCustomInstruction(text: String): List<CustomInstructionItem> {
         val clean = CustomInstructionFormatter.sanitizeRuleText(text)
         if (clean.isEmpty()) return getCustomInstructions()
@@ -274,40 +336,188 @@ class SecurePrefsManager(context: Context) {
             return current
         }
         val id = "rule_${System.currentTimeMillis()}"
-        val updated = (current + CustomInstructionItem(id = id, text = clean, enabled = true))
-            .takeLast(CustomInstructionFormatter.MAX_RULES)
-        saveCustomInstructions(updated)
-        return updated
+        val updated = current + CustomInstructionItem(id = id, text = clean, enabled = true, locked = false)
+        return saveCustomInstructions(updated)
     }
 
+    @Synchronized
     fun updateCustomInstruction(id: String, newText: String): List<CustomInstructionItem> {
+        if (CustomInstructionFormatter.isLockedId(id)) return getCustomInstructions()
         val clean = CustomInstructionFormatter.sanitizeRuleText(newText)
         if (clean.isEmpty()) return getCustomInstructions()
         val updated = getCustomInstructions().map { item ->
-            if (item.id == id) item.copy(text = clean) else item
+            if (item.id == id && !item.locked) item.copy(text = clean) else item
         }
-        saveCustomInstructions(updated)
-        return updated
+        return saveCustomInstructions(updated)
     }
 
+    @Synchronized
     fun toggleCustomInstruction(id: String): List<CustomInstructionItem> {
+        if (CustomInstructionFormatter.isLockedId(id)) return getCustomInstructions()
         val updated = getCustomInstructions().map { item ->
-            if (item.id == id) item.copy(enabled = !item.enabled) else item
+            if (item.id == id && !item.locked) item.copy(enabled = !item.enabled) else item
         }
-        saveCustomInstructions(updated)
-        return updated
+        return saveCustomInstructions(updated)
     }
 
+    @Synchronized
     fun deleteCustomInstruction(id: String): List<CustomInstructionItem> {
-        val updated = getCustomInstructions().filterNot { it.id == id }
-        saveCustomInstructions(updated)
-        return updated
+        if (CustomInstructionFormatter.isLockedId(id)) return getCustomInstructions()
+        val updated = getCustomInstructions().filterNot { it.id == id && !it.locked }
+        return saveCustomInstructions(updated)
     }
 
+    @Synchronized
     fun clearCustomInstructions(): List<CustomInstructionItem> {
-        prefs.edit().remove(KEY_CUSTOM_INSTRUCTIONS).apply()
-        return emptyList()
+        return saveCustomInstructions(CustomInstructionFormatter.LOCKED_BUILTIN_RULES)
     }
+
+    // --- v9.7 Personal Linked Apps (non-secret durable mirror) ---
+    @Synchronized
+    fun getLinkedApps(): List<LinkedAppItem> {
+        val raw = readDurableString(KEY_LINKED_APPS)
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("packageName").trim()
+                    val name = obj.optString("appName").trim()
+                    if (!LinkedAppMatcher.isLinkablePackage(pkg, name, appContext.packageName)) continue
+                    add(
+                        LinkedAppItem(
+                            packageName = pkg,
+                            appName = name.ifBlank { pkg },
+                            alias = LinkedAppMatcher.sanitizeAlias(obj.optString("alias")),
+                            allowReadInfo = obj.optBoolean("allowReadInfo", true),
+                            allowControl = obj.optBoolean("allowControl", true),
+                            usageNotes = LinkedAppMatcher.sanitizeNotes(obj.optString("usageNotes")),
+                            pinnedToOrb = obj.optBoolean("pinnedToOrb", true),
+                            enabled = obj.optBoolean("enabled", true),
+                            linkedAtMs = obj.optLong("linkedAtMs", 0L)
+                        )
+                    )
+                }
+            }.distinctBy { it.packageName.lowercase() }.take(LinkedAppMatcher.MAX_LINKED_APPS)
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveLinkedApps(apps: List<LinkedAppItem>): List<LinkedAppItem> {
+        val sanitized = apps
+            .filter { LinkedAppMatcher.isLinkablePackage(it.packageName, it.appName, appContext.packageName) }
+            .distinctBy { it.packageName.lowercase() }
+            .take(LinkedAppMatcher.MAX_LINKED_APPS)
+        val arr = JSONArray()
+        sanitized.forEach { app ->
+            arr.put(
+                JSONObject()
+                    .put("packageName", app.packageName)
+                    .put("appName", app.appName)
+                    .put("alias", LinkedAppMatcher.sanitizeAlias(app.alias))
+                    .put("allowReadInfo", app.allowReadInfo)
+                    .put("allowControl", app.allowControl)
+                    .put("usageNotes", LinkedAppMatcher.sanitizeNotes(app.usageNotes))
+                    .put("pinnedToOrb", app.pinnedToOrb)
+                    .put("enabled", app.enabled)
+                    .put("linkedAtMs", app.linkedAtMs)
+            )
+        }
+        writeDurableString(KEY_LINKED_APPS, arr.toString())
+        return sanitized
+    }
+
+    @Synchronized
+    fun upsertLinkedApp(item: LinkedAppItem): List<LinkedAppItem> {
+        if (!LinkedAppMatcher.isLinkablePackage(item.packageName, item.appName, appContext.packageName)) {
+            return getLinkedApps()
+        }
+        val current = getLinkedApps().filterNot { it.packageName.equals(item.packageName, ignoreCase = true) }
+        return saveLinkedApps(current + item)
+    }
+
+    @Synchronized
+    fun removeLinkedApp(packageName: String): List<LinkedAppItem> {
+        val updated = getLinkedApps().filterNot { it.packageName.equals(packageName.trim(), ignoreCase = true) }
+        return saveLinkedApps(updated)
+    }
+
+    // --- v9.7 Translucent Sci-Fi Orb HUD Customizer Config ---
+    @Synchronized
+    fun getOrbHudConfig(): OrbHudConfig {
+        val raw = readDurableString(KEY_ORB_HUD_CONFIG)
+        if (raw.isBlank()) return OrbHudConfig()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val opacity = obj.optInt("opacityPercent", OrbHudConfig.DEFAULT_OPACITY_PERCENT)
+            val builtInsArr = obj.optJSONArray("enabledBuiltIns")
+            val builtIns = if (builtInsArr != null) {
+                buildList {
+                    for (i in 0 until builtInsArr.length()) {
+                        OrbHudButtonId.fromId(builtInsArr.optString(i))?.let { add(it) }
+                    }
+                }
+            } else {
+                OrbHudConfig.DEFAULT_ENABLED_BUILT_INS
+            }
+            val customArr = obj.optJSONArray("customButtons")
+            val custom = if (customArr != null) {
+                buildList {
+                    for (i in 0 until customArr.length()) {
+                        val b = customArr.optJSONObject(i) ?: continue
+                        add(
+                            OrbCustomButton(
+                                id = b.optString("id"),
+                                label = b.optString("label"),
+                                command = b.optString("command"),
+                                linkedPackage = b.optString("linkedPackage"),
+                                isTaskMode = b.optBoolean("isTaskMode", false)
+                            )
+                        )
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            OrbHudConfig(
+                opacityPercent = opacity,
+                enabledBuiltIns = builtIns,
+                customButtons = custom,
+                showLegend = obj.optBoolean("showLegend", true),
+                showTaskChipOnOrb = obj.optBoolean("showTaskChipOnOrb", true)
+            ).sanitized()
+        }.getOrDefault(OrbHudConfig())
+    }
+
+    @Synchronized
+    fun saveOrbHudConfig(config: OrbHudConfig): OrbHudConfig {
+        val clean = config.sanitized()
+        val builtInsArr = JSONArray()
+        clean.enabledBuiltIns.forEach { builtInsArr.put(it.id) }
+        val customArr = JSONArray()
+        clean.customButtons.forEach { b ->
+            customArr.put(
+                JSONObject()
+                    .put("id", b.id)
+                    .put("label", b.label)
+                    .put("command", b.command)
+                    .put("linkedPackage", b.linkedPackage)
+                    .put("isTaskMode", b.isTaskMode)
+            )
+        }
+        val root = JSONObject()
+            .put("opacityPercent", clean.opacityPercent)
+            .put("enabledBuiltIns", builtInsArr)
+            .put("customButtons", customArr)
+            .put("showLegend", clean.showLegend)
+            .put("showTaskChipOnOrb", clean.showTaskChipOnOrb)
+        writeDurableString(KEY_ORB_HUD_CONFIG, root.toString())
+        return clean
+    }
+
+    @Synchronized
+    fun resetOrbHudConfig(): OrbHudConfig = saveOrbHudConfig(OrbHudConfig())
 
     // --- v9.0 Voice Lock & Approved Speakers ---
     fun isVoiceLockEnabled(): Boolean = prefs.getBoolean(KEY_VOICE_LOCK_ENABLED, false)
@@ -611,6 +821,7 @@ class SecurePrefsManager(context: Context) {
 
         private const val ENCRYPTED_PREFS_NAME = "jarvislite_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "jarvislite_private_prefs"
+        private const val DURABLE_USER_PREFS_NAME = "jarvislite_durable_user_data"
 
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val KEY_GEMINI_MODEL = "gemini_model_name"
@@ -631,6 +842,8 @@ class SecurePrefsManager(context: Context) {
         private const val KEY_SCREEN_CAST_ENABLED = "screen_cast_enabled"
         private const val KEY_CUSTOM_INSTRUCTIONS = "custom_instructions_json"
         private const val KEY_CUSTOM_INSTRUCTIONS_ENABLED = "custom_instructions_enabled"
+        private const val KEY_LINKED_APPS = "linked_personal_apps_json"
+        private const val KEY_ORB_HUD_CONFIG = "orb_hud_config_json"
         private const val KEY_VOICE_LOCK_ENABLED = "voice_lock_enabled"
         private const val KEY_VOICE_LOCK_SENSITIVITY = "voice_lock_sensitivity"
         private const val KEY_VOICE_PROFILES = "voice_profiles_json"

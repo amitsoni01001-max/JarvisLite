@@ -76,10 +76,16 @@ object MultiStepCommandParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val PARTICIPLE_CHAIN_REGEX = Regex(
+        "(?:\\b(?:khol\\s*kar|kholke|khol\\s+ke|ja\\s*kar|jake|ja\\s+ke|kar\\s*ke|karne\\s+ke\\s+baad|dekh\\s*kar|padh\\s*kar|likh\\s*kar|daba\\s*kar)\\b|खोलकर|खोल\\s+कर|जाकर|जा\\s+कर|करके|करने\\s+के\\s+बाद|देखकर|पढ़कर|लिखकर|दबाकर)",
+        RegexOption.IGNORE_CASE
+    )
+
     fun looksMultiStep(rawInput: String): Boolean {
         val cleaned = preprocess(rawInput)
         if (cleaned.isEmpty()) return false
         if (SE_PEHLE_REGEX.containsMatchIn(cleaned)) return true
+        if (PARTICIPLE_CHAIN_REGEX.containsMatchIn(cleaned)) return true
         if (NUMBERED_STEP_MARKER_REGEX.findAll(cleaned).count() >= 2) return true
         if (STRONG_CONNECTOR_REGEX.containsMatchIn(cleaned)) return true
         val softParts = SOFT_CONNECTOR_REGEX.split(cleaned).map { it.trim() }.filter { it.isNotEmpty() }

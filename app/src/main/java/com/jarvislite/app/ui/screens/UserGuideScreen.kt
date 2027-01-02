@@ -103,7 +103,7 @@ fun UserGuideScreen(
                 },
                 title = {
                     Text(
-                        text = "User Guide · v9.6.0",
+                        text = "User Guide · v9.7.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -134,7 +134,16 @@ fun UserGuideScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GuideCard(
-                title = "New in v9.6: Iron Man Female Voice, Gemini Step-by-Step Tasks & Enhanced 3D Orb",
+                title = "New in v9.7: Translucent Orb HUD (Mr.Amit), Personal Linked Apps, Task Repair & 2 Locked Rules",
+                subtitle = if (isHinglish) {
+                    "• Translucent Sci-Fi Floating Orb HUD (J.A.R.V.I.S. · Mr.Amit): Naye photo-matched translucent cyan-glass frame, chamfered emerald-teal buttons, glowing side rails & reticles, audio waveform mute icon, aur coloured dots legend ke saath. Controls → 'Orb HUD Customizer' (ya HUD header ⚙) se transparency, koi bhi button hatane/dikhane aur naye custom ya Linked App buttons add karne ki poori azaadi!\n• Orb ke andar Task Feature + Task Engine Repair: Orb par '✦ TASK' chip ya HUD me '✦ Voice Task' / '✦ Type Task' se kisi bhi app ke upar task chalayein. App khulne ka smart wait barrier, Hindi 'khol kar / ja kar / karke' multi-step detection, 2-pass Adaptive Vision recovery, aur fail hone par 1-tap Retry Step / Skip Step!\n• Personal Linked Apps: Controls → 'Personal Linked Apps' se apna koi bhi non-banking Android app link karein (alias, Read Info, Control, Pin to Orb). Voice se bolein '<alias> se jankari lo' — Jarvis app kholkar live screen padh kar batayegi! Banking/UPI apps hamesha blocked.\n• 2 Permanently Locked Instructions + Durable Backup: 'Boss', 'Sir', ya 'Mr. Amit' (बॉस / सर / मिस्टर अमित) alag-alag samay par naturally use karna aur Female J.A.R.V.I.S. persona + strict rule follow ab permanently LOCKED hain. Saved instructions ab dual durable storage me rehti hain — kabhi apne aap delete nahi hongi!"
+                } else {
+                    "• Translucent Sci-Fi Floating Orb HUD (J.A.R.V.I.S. · Mr.Amit): Photo-matched chamfered cyan-glass HUD frame with side glowing rails, diagonal vent ticks, corner reticles, waveform mute icon, and color dots legend. Open 'Orb HUD Customizer' (or HUD ⚙) to adjust transparency, show/hide/remove any built-in button, or add custom & Linked App buttons.\n• In-Orb Tasks & Task Engine Overhaul: Launch step-by-step goals from any app via the '✦ TASK' chip or HUD '✦ Voice Task' / '✦ Type Task'. Upgraded with Hindi participle detection, smart app-foreground & UI-readiness wait barrier, async typing settle wait, 2-pass Adaptive Vision recovery, and 1-tap Retry / Skip Step controls.\n• Personal Linked Apps: Connect any non-banking installed Android app with a voice alias, Read Info, Control, and Orb pinning. Ask '<alias> se jankari lo' to open and read live info aloud. Banking/UPI apps remain strictly shielded.\n• 2 Permanently Locked Built-in Instructions & Durable Persistence: Dynamic 'Boss / Sir / Mr. Amit' addressing and refined female J.A.R.V.I.S. persona with strict rule obedience are permanently locked. Instructions now dual-persist with synchronous commits so Keystore resets never erase them."
+                }
+            ) {}
+
+            GuideCard(
+                title = "Earlier in v9.6: Iron Man Female Voice, Gemini Step-by-Step Tasks & Enhanced 3D Orb",
                 subtitle = if (isHinglish) {
                     "• Iron Man Movie-Style Female J.A.R.V.I.S. Voice & Language: Ab Jarvis Iron Man movie ke jaise shaant, smart aur aadarbhari bhasha ('जी सर', 'बिल्कुल सर', 'हो गया सर') me ladki ki awaaz (Female TTS) me bolegi. English words jaise YouTube, Settings, 50% smoothly bole jayenge. Settings → 'J.A.R.V.I.S. Female Voice' se 'Test Voice' aur 'Switch Female Voice' try karein!\n• Gemini-Style Step-by-Step Tasks: Koi bhi multi-step ya goal task bolein ya Home par '✦ Task' button dabaiye (jaise 'YouTube khol kar Arijit search karo'). Jarvis live Task Card par har charan (✓ Done, ◉ Running, ○ Pending) dikhati hai — aur doosre apps ke upar Floating Step Tracker bhi!\n• Adaptive Vision Recovery: Agar koi UI tap/type step fail ho jaye, to Jarvis screen dekh kar (banking/payment apps ko chhodkar) khud sahi button dhoondh kar step poora karti hai.\n• Enhanced 3D Plasma-Gold Orb + Half-Length Lightning: Central bijli tar ko aadha karke mid double-ring par clean dock kiya hai. Naye 3D glass sphere shine, tilted gold gyroscope ring, rotating plasma shimmer, 8 gold coil plates, 24 micro-sparks, 36-bar voice equalizer, 4-point center starburst, aur live outer Task Progress Ring ke saath!"
                 } else {
@@ -235,11 +244,11 @@ fun UserGuideScreen(
                 HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
                 ChecklistRow(
                     step = "3",
-                    title = "Floating Mark-85 Orb",
+                    title = "Floating Mr.Amit Orb",
                     desc = if (isHinglish) {
-                        "YouTube, Chrome ya kisi bhi app ke upar bolne ke liye 'Display over other apps' allow karke Orb start karein."
+                        "YouTube, Chrome ya kisi bhi app ke upar bolne ke liye 'Display over other apps' allow karke Mr.Amit Orb start karein."
                     } else {
-                        "Allow 'Display over other apps' and start the floating Mark-85 orb to talk over any app."
+                        "Allow 'Display over other apps' and start the floating Mr.Amit orb to talk over any app."
                     },
                     done = uiState.isOverlayRunning,
                     actionLabel = if (uiState.isOverlayRunning) "Stop Orb" else "Start Orb",
@@ -323,7 +332,7 @@ fun UserGuideScreen(
                     onTryCommand = onTryCommand
                 )
                 CommandGroup(
-                    heading = "v5.0 Mark-85 Actions",
+                    heading = "v5.0 Mr.Amit Actions",
                     commands = listOf(
                         "selfie lo",
                         "next song",
@@ -456,7 +465,7 @@ fun UserGuideScreen(
                     )
 
                     TipBlock(
-                        title = if (isHinglish) "Mark-85 Floating Command HUD" else "Mark-85 Floating Command HUD",
+                        title = if (isHinglish) "Mr.Amit Floating Command HUD" else "Mr.Amit Floating Command HUD",
                         body = if (isHinglish) {
                             "Floating Orb edge par magnetically snap hota hai. 'HUD' chip dabayein — bina app khole Speak, Auto-Listen, Mute, Kill, Torch, Vol+/-, Play/Pause, Next Song, Back, Scroll ↓ aur Open App milenge!"
                         } else {

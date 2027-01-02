@@ -19,6 +19,34 @@ object CustomInstructionFormatter {
     const val MAX_RULES = 25
     const val MAX_RULE_CHARS = 240
 
+    const val LOCKED_RULE_ADDRESS_ID = "locked_builtin_address_amit"
+    const val LOCKED_RULE_PERSONA_ID = "locked_builtin_persona_rules"
+
+    private const val LOCKED_RULE_ADDRESS_TEXT =
+        "Mujhe alag-alag samay par apne anusaar 'Boss', 'Sir', ya 'Mr. Amit' (बॉस / सर / मिस्टर अमित) kahkar sambodhit karo — har baar ek hi shabd mat dohrao, samay aur baat ke anusaar naturally badalte raho."
+    private const val LOCKED_RULE_PERSONA_TEXT =
+        "Hamesha Iron Man J.A.R.V.I.S. style me shant, smart female voice me baat karo aur mere sabhi saved instructions wa Linked Personal Apps ke rules ko strictly follow karo (banking/UPI/payment suraksha ke saath)."
+
+    val LOCKED_BUILTIN_RULES: List<CustomInstructionItem> = listOf(
+        CustomInstructionItem(
+            id = LOCKED_RULE_ADDRESS_ID,
+            text = LOCKED_RULE_ADDRESS_TEXT,
+            enabled = true,
+            locked = true
+        ),
+        CustomInstructionItem(
+            id = LOCKED_RULE_PERSONA_ID,
+            text = LOCKED_RULE_PERSONA_TEXT,
+            enabled = true,
+            locked = true
+        )
+    )
+
+    private val LOCKED_IDS = setOf(LOCKED_RULE_ADDRESS_ID, LOCKED_RULE_PERSONA_ID)
+
+    private val HONORIFICS_HI = listOf("बॉस", "सर", "मिस्टर अमित")
+    private val HONORIFICS_EN = listOf("Boss", "Sir", "Mr. Amit")
+
     private val ACTION_OVERRIDE_KEYWORDS = setOf(
         "open", "kholo", "khol", "use", "spotify", "youtube", "music", "gaana", "song",
         "whatsapp", "call", "chrome", "browser", "maps", "alarm", "timer", "volume",
@@ -52,6 +80,33 @@ object CustomInstructionFormatter {
         Regex("मुझे\\s+(?:हमेशा\\s+)?['\"]?([\\p{L}\\p{M}0-9]{2,20}(?:\\s+(?:जी|सर|भाई))?)['\"]?\\s*(?:बोल|कह|बुला)", RegexOption.IGNORE_CASE)
     )
 
+    fun isLockedId(id: String): Boolean = id in LOCKED_IDS
+
+    /**
+     * Guarantees both permanently locked built-in rules sit at the top (enabled=true, locked=true),
+     * followed by unique unlocked user rules capped at [MAX_RULES].
+     */
+    fun ensureLockedRules(stored: List<CustomInstructionItem>): List<CustomInstructionItem> {
+        val seenTexts = LOCKED_BUILTIN_RULES.map { sanitizeRuleText(it.text).lowercase() }.toMutableSet()
+        val userRules = mutableListOf<CustomInstructionItem>()
+        for (item in stored) {
+            if (isLockedId(item.id)) continue
+            val cleanText = sanitizeRuleText(item.text)
+            if (item.id.isBlank() || cleanText.isEmpty()) continue
+            val key = cleanText.lowercase()
+            if (seenTexts.add(key)) {
+                userRules.add(
+                    item.copy(
+                        text = cleanText,
+                        locked = false
+                    )
+                )
+            }
+            if (LOCKED_BUILTIN_RULES.size + userRules.size >= MAX_RULES) break
+        }
+        return LOCKED_BUILTIN_RULES + userRules
+    }
+
     fun sanitizeRuleText(raw: String): String {
         return raw
             .replace(Regex("[\\r\\n\\t]+"), " ")
@@ -65,10 +120,9 @@ object CustomInstructionFormatter {
         instructions: List<CustomInstructionItem>,
         enabled: Boolean
     ): String {
-        if (!enabled) return ""
         val activeRules = instructions
             .asSequence()
-            .filter { it.enabled }
+            .filter { it.locked || (enabled && it.enabled) }
             .map { sanitizeRuleText(it.text) }
             .filter { it.isNotEmpty() }
             .take(MAX_RULES)
@@ -94,19 +148,22 @@ object CustomInstructionFormatter {
 
     fun formatTurnReminder(
         instructions: List<CustomInstructionItem>,
-        enabled: Boolean
+        enabled: Boolean,
+        suggestedHonorific: String? = null
     ): String {
-        if (!enabled) return ""
         val activeRules = instructions
             .asSequence()
-            .filter { it.enabled }
+            .filter { it.locked || (enabled && it.enabled) }
             .map { sanitizeRuleText(it.text) }
             .filter { it.isNotEmpty() }
             .take(12)
             .toList()
         if (activeRules.isEmpty()) return ""
         val joined = activeRules.mapIndexed { idx, r -> "${idx + 1}. $r" }.joinToString(" | ")
-        return "[OBEY USER SAVED RULES STRICTLY: $joined]"
+        val addrHint = suggestedHonorific?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { " | Address user in THIS reply as: $it (vary naturally between Boss / Sir / Mr. Amit across replies)" }
+            .orEmpty()
+        return "[OBEY USER SAVED RULES STRICTLY: $joined$addrHint]"
     }
 
     fun extractPreferredLanguage(
@@ -115,7 +172,7 @@ object CustomInstructionFormatter {
     ): PreferredSpeechLanguage? {
         if (!enabled) return null
         val combined = instructions
-            .filter { it.enabled }
+            .filter { !it.locked && it.enabled }
             .joinToString(" ") { sanitizeRuleText(it.text).lowercase() }
         if (combined.isBlank()) return null
 
@@ -145,9 +202,53 @@ object CustomInstructionFormatter {
     }
 
     /**
-     * Checks whether active Custom Instructions could change how a deterministic local command
-     * executes or speaks. Routes conditional, trigger, behavioral, app-override, and non-trivial
-     * saved rules to Gemini so saved instructions are ALWAYS respected.
+     * Picks the honorific for the current reply:
+     * 1. An explicit unlocked user single-name instruction overrides rotation.
+     * 2. Otherwise, if the locked Boss/Sir/Mr. Amit rule (or multi-choice rule) is active,
+     *    rotates naturally across बॉस / सर / मिस्टर अमित (or Boss / Sir / Mr. Amit).
+     */
+    fun pickDynamicHonorific(
+        instructions: List<CustomInstructionItem>,
+        enabled: Boolean,
+        localeTag: String,
+        turnCounter: Int,
+        hourOfDay: Int = 12
+    ): String? {
+        val customSingle = extractPreferredAddressName(instructions, enabled)
+        if (!customSingle.isNullOrBlank()) return customSingle
+
+        val activeTexts = instructions
+            .filter { it.locked || (enabled && it.enabled) }
+        if (activeTexts.isEmpty()) return null
+
+        val hasLockedOrMultiChoice = activeTexts.any { item ->
+            if (item.id == LOCKED_RULE_ADDRESS_ID) return@any true
+            val lower = item.text.lowercase()
+            val hits = listOf(
+                lower.contains("boss") || lower.contains("बॉस"),
+                lower.contains("sir") || lower.contains("सर"),
+                lower.contains("mr. amit") || lower.contains("mr amit") || lower.contains("amit") || lower.contains("अमित")
+            ).count { it }
+            hits >= 2
+        }
+        if (!hasLockedOrMultiChoice) return null
+
+        val prefLang = extractPreferredLanguage(instructions, enabled)
+        val useHindi = when (prefLang) {
+            PreferredSpeechLanguage.ENGLISH -> false
+            PreferredSpeechLanguage.HINDI_DEVANAGARI,
+            PreferredSpeechLanguage.HINGLISH -> true
+            null -> localeTag.trim().lowercase().startsWith("hi")
+        }
+        val pool = if (useHindi) HONORIFICS_HI else HONORIFICS_EN
+        val slot = (turnCounter.coerceAtLeast(0) + (hourOfDay.coerceIn(0, 23) / 4)) % pool.size
+        return pool[slot]
+    }
+
+    /**
+     * Checks whether active UNLOCKED Custom Instructions could change how a deterministic local command
+     * executes or speaks. Built-in locked rules are ignored here because local fast-path already obeys
+     * them (female J.A.R.V.I.S. persona + dynamic Boss/Sir/Mr. Amit honorific + Linked Apps).
      */
     fun ruleMayAffectCommand(
         instructions: List<CustomInstructionItem>,
@@ -157,7 +258,7 @@ object CustomInstructionFormatter {
     ): Boolean {
         if (!enabled) return false
         val activeRules = instructions
-            .filter { it.enabled }
+            .filter { !it.locked && !isLockedId(it.id) && it.enabled }
             .map { sanitizeRuleText(it.text).lowercase() }
             .filter { it.isNotEmpty() }
         if (activeRules.isEmpty()) return false
@@ -206,11 +307,14 @@ object CustomInstructionFormatter {
     }
 
     private fun isPureSimpleNameOrLanguageRule(ruleLower: String): Boolean {
+        val hasActionOrBehavior = ACTION_OVERRIDE_KEYWORDS.any { it != "hamesha" && ruleLower.contains(it) } ||
+            CONDITIONAL_OR_BEHAVIOR_KEYWORDS.any { ruleLower.contains(it) }
+        if (hasActionOrBehavior) return false
         return SIMPLE_ADDRESS_OR_LANG_MARKERS.any { marker -> ruleLower.contains(marker) }
     }
 
     /**
-     * Extracts preferred user address title (e.g., "Boss", "Amit ji", "अमित जी")
+     * Extracts preferred user address title from unlocked custom rules (e.g., "Boss", "Amit ji", "अमित जी")
      * so even local fast-path and fallback replies honor the user's saved greeting.
      */
     fun extractPreferredAddressName(
@@ -220,8 +324,17 @@ object CustomInstructionFormatter {
         if (!enabled) return null
         val rejected = setOf("hamesha", "always", "sirf", "only", "short", "simple", "polite", "hindi", "english", "hinglish")
         for (item in instructions) {
-            if (!item.enabled) continue
+            if (item.locked || isLockedId(item.id) || !item.enabled) continue
             val text = sanitizeRuleText(item.text)
+            // Skip multi-choice rules ("Boss, Sir ya Mr. Amit") so pickDynamicHonorific handles rotation.
+            val lower = text.lowercase()
+            val choiceCount = listOf(
+                lower.contains("boss") || lower.contains("बॉस"),
+                lower.contains("sir") || lower.contains("सर"),
+                lower.contains("amit") || lower.contains("अमित")
+            ).count { it }
+            if (choiceCount >= 2) continue
+
             for (regex in ADDRESS_PATTERNS) {
                 val candidate = regex.find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
                 val firstWord = candidate.substringBefore(' ').lowercase()

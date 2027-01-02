@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
@@ -100,6 +102,8 @@ fun SettingsScreen(
     onOpenInstructions: () -> Unit,
     onOpenOperatingManual: () -> Unit,
     onToggleOperatingManual: (Boolean) -> Unit,
+    onOpenLinkedApps: () -> Unit = {},
+    onOpenOrbCustomizer: () -> Unit = {},
     onOpenVoiceSecurity: () -> Unit,
     onSaveSettings: (apiKey: String, modelName: String, confirmAll: Boolean) -> Unit,
     onClearApiKey: () -> Unit,
@@ -164,7 +168,7 @@ fun SettingsScreen(
                 },
                 title = {
                     Text(
-                        text = "Settings · v9.6.0",
+                        text = "Settings · v9.7.0",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (isStark) colors.primary else colors.onSurface
                     )
@@ -409,7 +413,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Iron Man Stark HUD Theme (Mark-85)",
+                                text = "Iron Man Stark HUD Theme (Mr.Amit)",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface
@@ -425,6 +429,54 @@ fun SettingsScreen(
                             checked = uiState.starkHudTheme,
                             onCheckedChange = onToggleStarkHudTheme
                         )
+                    }
+
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenLinkedApps,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Linked Apps (${uiState.linkedApps.count { it.enabled }})",
+                                fontSize = 11.5.sp,
+                                color = colors.primary,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOrbCustomizer,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Orb HUD",
+                                fontSize = 11.5.sp,
+                                color = colors.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     OutlinedButton(

@@ -38,6 +38,8 @@ import com.jarvislite.app.security.BiometricAuthHelper
 import com.jarvislite.app.ui.screens.AppLockScreen
 import com.jarvislite.app.ui.screens.HomeScreen
 import com.jarvislite.app.ui.screens.InstructionsScreen
+import com.jarvislite.app.ui.screens.LinkedAppsScreen
+import com.jarvislite.app.ui.screens.OrbCustomizerScreen
 import com.jarvislite.app.ui.screens.SettingsScreen
 import com.jarvislite.app.ui.screens.UserGuideScreen
 import com.jarvislite.app.ui.screens.VoiceSecurityScreen
@@ -49,13 +51,24 @@ private enum class AppRoute {
     SETTINGS,
     GUIDE,
     INSTRUCTIONS,
-    VOICE_SECURITY
+    VOICE_SECURITY,
+    LINKED_APPS,
+    ORB_CUSTOMIZER
 }
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingIntentRoute by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingIntentRoute = intent.getStringExtra(EXTRA_OPEN_ROUTE)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingIntentRoute = intent?.getStringExtra(EXTRA_OPEN_ROUTE)
 
         setContent {
             val assistantViewModel: AssistantViewModel = viewModel()
@@ -79,6 +92,19 @@ class MainActivity : ComponentActivity() {
                 var instructionsInitialTab by rememberSaveable { mutableStateOf(0) }
                 var pendingAutoStartOverlay by rememberSaveable { mutableStateOf(false) }
                 var suppressNextAutoLock by remember { mutableStateOf(false) }
+
+                androidx.compose.runtime.LaunchedEffect(pendingIntentRoute) {
+                    when (pendingIntentRoute) {
+                        ROUTE_LINKED_APPS -> {
+                            currentRoute = AppRoute.LINKED_APPS
+                            pendingIntentRoute = null
+                        }
+                        ROUTE_ORB_CUSTOMIZER -> {
+                            currentRoute = AppRoute.ORB_CUSTOMIZER
+                            pendingIntentRoute = null
+                        }
+                    }
+                }
 
                 val triggerBiometricUnlock: () -> Unit = {
                     BiometricAuthHelper.authenticate(
@@ -370,6 +396,37 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppRoute.LINKED_APPS -> {
+                            LinkedAppsScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onLoadInstalledApps = { assistantViewModel.loadInstalledAppsForLinking() },
+                                onLinkApp = { pkg, name, alias, readInfo, control, notes, pinned ->
+                                    assistantViewModel.linkPersonalApp(pkg, name, alias, readInfo, control, notes, pinned)
+                                },
+                                onUpdateLinkedApp = { assistantViewModel.updateLinkedApp(it) },
+                                onUnlinkApp = { assistantViewModel.unlinkPersonalApp(it) },
+                                onOpenLinkedApp = { assistantViewModel.openLinkedApp(it) },
+                                onReadLinkedAppInfo = { assistantViewModel.readLinkedAppInfo(it) }
+                            )
+                        }
+
+                        AppRoute.ORB_CUSTOMIZER -> {
+                            OrbCustomizerScreen(
+                                uiState = uiState,
+                                onNavigateBack = { currentRoute = AppRoute.HOME },
+                                onOpacityChange = { assistantViewModel.updateOrbHudOpacity(it) },
+                                onToggleBuiltIn = { assistantViewModel.toggleOrbHudBuiltIn(it) },
+                                onToggleShowLegend = { assistantViewModel.setOrbHudShowLegend(it) },
+                                onToggleShowTaskChip = { assistantViewModel.setOrbHudShowTaskChip(it) },
+                                onAddCustomButton = { label, command, pkg, isTask ->
+                                    assistantViewModel.addOrbCustomButton(label, command, pkg, isTask)
+                                },
+                                onRemoveCustomButton = { assistantViewModel.removeOrbCustomButton(it) },
+                                onResetDefaults = { assistantViewModel.resetOrbHudConfig() }
+                            )
+                        }
+
                         AppRoute.SETTINGS -> {
                             SettingsScreen(
                                 uiState = uiState,
@@ -384,6 +441,8 @@ class MainActivity : ComponentActivity() {
                                     currentRoute = AppRoute.INSTRUCTIONS
                                 },
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
+                                onOpenLinkedApps = { currentRoute = AppRoute.LINKED_APPS },
+                                onOpenOrbCustomizer = { currentRoute = AppRoute.ORB_CUSTOMIZER },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onSaveSettings = { key, model, confirmAll ->
                                     assistantViewModel.saveSettings(key, model, confirmAll)
@@ -431,6 +490,8 @@ class MainActivity : ComponentActivity() {
                                     currentRoute = AppRoute.INSTRUCTIONS
                                 },
                                 onToggleOperatingManual = { assistantViewModel.setOperatingManualEnabled(it) },
+                                onOpenLinkedApps = { currentRoute = AppRoute.LINKED_APPS },
+                                onOpenOrbCustomizer = { currentRoute = AppRoute.ORB_CUSTOMIZER },
                                 onOpenVoiceSecurity = { currentRoute = AppRoute.VOICE_SECURITY },
                                 onLockNow = { assistantViewModel.lockAppNow() },
                                 onToggleOverlay = requestOverlayToggle,
@@ -483,7 +544,9 @@ class MainActivity : ComponentActivity() {
                                 onDismissPendingAction = { assistantViewModel.dismissPendingAction() },
                                 onStartGuidedTask = { assistantViewModel.startGuidedTask(it) },
                                 onDismissTaskPlan = { assistantViewModel.dismissActiveTaskPlan() },
-                                onRerunTaskPlan = { assistantViewModel.rerunTaskPlan(it) }
+                                onRerunTaskPlan = { assistantViewModel.rerunTaskPlan(it) },
+                                onRetryFailedTaskStep = { assistantViewModel.retryFailedTaskStep() },
+                                onSkipFailedTaskStep = { assistantViewModel.skipFailedTaskStep() }
                             )
                         }
                     }
@@ -598,5 +661,11 @@ class MainActivity : ComponentActivity() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { startActivity(intent) }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ROUTE = "extra_open_route"
+        const val ROUTE_LINKED_APPS = "linked_apps"
+        const val ROUTE_ORB_CUSTOMIZER = "orb_customizer"
     }
 }

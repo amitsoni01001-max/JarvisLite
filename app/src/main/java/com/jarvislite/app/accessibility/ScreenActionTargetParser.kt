@@ -34,6 +34,7 @@ sealed class ParsedScreenTarget {
     data object OpenRecents : ParsedScreenTarget()
     data object OpenNotifications : ParsedScreenTarget()
     data object OpenQuickSettings : ParsedScreenTarget()
+    data class ReadScreen(val question: String = "") : ParsedScreenTarget()
     data class Unsupported(val raw: String) : ParsedScreenTarget()
 }
 
@@ -54,6 +55,11 @@ object ScreenActionTargetParser {
             "open_recents", "recents" -> return ParsedScreenTarget.OpenRecents
             "open_notifications", "notifications" -> return ParsedScreenTarget.OpenNotifications
             "open_quick_settings", "quick_settings" -> return ParsedScreenTarget.OpenQuickSettings
+            "read_screen" -> return ParsedScreenTarget.ReadScreen("")
+        }
+
+        if (lower.startsWith("read_screen:")) {
+            return ParsedScreenTarget.ReadScreen(raw.substringAfter(':').trim())
         }
 
         if (lower.startsWith("tap_xy:")) {
@@ -151,7 +157,8 @@ object ScreenActionTargetParser {
             ParsedScreenTarget.GoHome,
             ParsedScreenTarget.OpenRecents,
             ParsedScreenTarget.OpenNotifications,
-            ParsedScreenTarget.OpenQuickSettings -> true
+            ParsedScreenTarget.OpenQuickSettings,
+            is ParsedScreenTarget.ReadScreen -> true
             else -> false
         }
     }

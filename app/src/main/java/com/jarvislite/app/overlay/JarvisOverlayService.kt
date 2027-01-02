@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -26,6 +27,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -43,6 +45,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -52,9 +55,12 @@ import com.jarvislite.app.accessibility.MyControlAccessibilityService
 import com.jarvislite.app.capture.ScreenCaptureUtils
 import com.jarvislite.app.core.AssistantUiState
 import com.jarvislite.app.core.JarvisEngine
-import com.jarvislite.app.model.JarvisVisualPhase
 import com.jarvislite.app.model.ActiveTaskPlan
+import com.jarvislite.app.model.JarvisVisualPhase
+import com.jarvislite.app.model.LinkedAppItem
 import com.jarvislite.app.model.LogLevel
+import com.jarvislite.app.model.OrbHudButtonId
+import com.jarvislite.app.model.OrbHudConfig
 import com.jarvislite.app.model.TaskRunStatus
 import com.jarvislite.app.model.TaskStepStatus
 import com.jarvislite.app.model.TapVisualEvent
@@ -70,12 +76,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Lightweight WindowManager Floating Jarvis Orb & Expandable Command HUD service.
+ * Lightweight WindowManager Floating Jarvis Orb & Translucent Sci-Fi Command HUD service.
  *
- * v6.0 (Mark-85 Live Screen Cast):
- * - Cyan holographic Stark Tap Reticle flashes wherever Accessibility taps on screen.
- * - Live Cast toggle, Scan Screen, Swipes, Recents, and auto-collapse before capture.
- * - Dynamic persistent notification with Speak, Cast ON/OFF, and Stop Orb actions.
+ * v9.7 (J.A.R.V.I.S. · Mr.Amit Edition):
+ * - Photo-matched translucent cyan-glass chamfered HUD frame with side rails, vents, and reticles.
+ * - Live Orb HUD Customizer (transparency, show/hide/remove built-in buttons, custom & linked-app buttons).
+ * - Voice Task, Type Task launcher, and Retry/Skip Floating Step Tracker right over any app.
  */
 class JarvisOverlayService : Service() {
 
@@ -89,19 +95,23 @@ class JarvisOverlayService : Service() {
     private var orbColumn: LinearLayout? = null
     private var orbView: JarvisMiniOrbView? = null
     private var hudToggleChip: TextView? = null
+    private var taskOrbChip: TextView? = null
     private var cancelCmdChip: TextView? = null
     private var stopRecChip: TextView? = null
     private var statusPill: TextView? = null
     private var hudPanel: LinearLayout? = null
     private var hudBadge: TextView? = null
     private var hudTranscript: TextView? = null
+    private var hudButtonsContainer: LinearLayout? = null
+    private var hudLegendRow: LinearLayout? = null
     private var btnSpeak: TextView? = null
     private var btnCast: TextView? = null
     private var btnAuto: TextView? = null
     private var btnCancelCmdHud: TextView? = null
     private var btnShotHud: TextView? = null
     private var btnRecHud: TextView? = null
-    private var btnHeaderMute: TextView? = null
+    private var btnHeaderMute: CyanWaveformIconView? = null
+    private var lastHudConfigRenderKey: String = ""
     private var confirmCard: LinearLayout? = null
     private var confirmTitle: TextView? = null
     private var confirmDetail: TextView? = null
@@ -112,6 +122,8 @@ class JarvisOverlayService : Service() {
     private var taskCardChevron: TextView? = null
     private var taskCardProgressFill: View? = null
     private var taskCardStepsBox: LinearLayout? = null
+    private var taskCardRetryBtn: TextView? = null
+    private var taskCardSkipBtn: TextView? = null
     private var taskCardActionBtn: TextView? = null
     private var taskCardExpanded: Boolean = true
     private var lastTaskCardKey: String = ""
@@ -486,6 +498,30 @@ class JarvisOverlayService : Service() {
                 toggleHudExpanded()
             }
         }
+        val taskChip = TextView(this).apply {
+            text = "✦ TASK"
+            gravity = Gravity.CENTER
+            textSize = 8.5f
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F3CE7A"))
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(215, 10, 34, 48),
+                strokeColor = Color.parseColor("#F3CE7A"),
+                chamferPx = dp(5).toFloat()
+            )
+            elevation = dp(4).toFloat()
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                launchOrbTaskInput()
+            }
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                engine.startVoiceGuidedTask()
+                true
+            }
+        }
         val stopCmdChip = TextView(this).apply {
             text = "✕ STOP"
             gravity = Gravity.CENTER
@@ -528,6 +564,7 @@ class JarvisOverlayService : Service() {
             }
         }
         stopRecChip = recStopChip
+        taskOrbChip = taskChip
         orbHolder.addView(orb, LinearLayout.LayoutParams(orbSize, orbSize))
         orbHolder.addView(
             hudChip,
@@ -535,6 +572,13 @@ class JarvisOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 dp(19)
             ).apply { topMargin = dp(2) }
+        )
+        orbHolder.addView(
+            taskChip,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(19)
+            ).apply { topMargin = dp(3) }
         )
         orbHolder.addView(
             stopCmdChip,
@@ -557,7 +601,7 @@ class JarvisOverlayService : Service() {
         ).apply { bottomMargin = dp(6) }
 
         val panelParams = LinearLayout.LayoutParams(
-            dp(268),
+            dp(294),
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(6) }
 
@@ -761,49 +805,80 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    private fun launchOrbTaskInput() {
+        if (hudExpanded) toggleHudExpanded()
+        val intent = Intent(this, OrbTaskInputActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun openMainAppRoute(route: String?) {
+        val launch = Intent(this@JarvisOverlayService, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (!route.isNullOrBlank()) {
+                putExtra(MainActivity.EXTRA_OPEN_ROUTE, route)
+            }
+        }
+        runCatching { startActivity(launch) }
+        if (hudExpanded) toggleHudExpanded()
+    }
+
     private fun buildHudPanel(): LinearLayout {
+        val initialCfg = engine.state.value.orbHudConfig
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F5020814"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#4CEEFF"))
-            }
-            elevation = dp(10).toFloat()
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = SciFiHudFrameDrawable(
+                bgAlpha = initialCfg.computePanelBgAlpha(),
+                density = resources.displayMetrics.density,
+                drawCornerReticles = true
+            )
+            elevation = dp(12).toFloat()
         }
 
-        // Header row
+        // Header row: J.A.R.V.I.S. · Mr.Amit | pill badge | spacer | ⚙ | waveform mute | ✕
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleTv = TextView(this).apply {
-            text = "J.A.R.V.I.S. · MK-85"
+            text = "J.A.R.V.I.S. · Mr.Amit"
             textSize = 10.5f
             typeface = Typeface.MONOSPACE
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#F3CE7A"))
-            letterSpacing = 0.08f
+            setTextColor(Color.parseColor("#E8FDFF"))
+            letterSpacing = 0.04f
+            maxLines = 1
         }
         val badgeTv = TextView(this).apply {
             text = "READY"
-            textSize = 8.5f
+            textSize = 8.0f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#2BF0B8"))
             setPadding(dp(6), dp(2), dp(6), dp(2))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2210B981"))
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.parseColor("#442BF0B8"))
-            }
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(180, 6, 48, 44),
+                strokeColor = Color.parseColor("#2BF0B8"),
+                chamferPx = dp(4).toFloat()
+            )
         }
         val spacer = View(this)
-        val muteIconTv = TextView(this).apply {
-            text = "🔊"
-            textSize = 12.5f
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+        val gearTv = TextView(this).apply {
+            text = "⚙"
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#7CEFFF"))
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            contentDescription = "Customize Orb HUD"
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                openMainAppRoute(MainActivity.ROUTE_ORB_CUSTOMIZER)
+            }
+        }
+        val muteIcon = CyanWaveformIconView(this).apply {
+            contentDescription = "Mute or unmute voice"
+            isMuted = engine.state.value.isMuted
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 engine.toggleMute()
@@ -811,10 +886,10 @@ class JarvisOverlayService : Service() {
         }
         val closeTv = TextView(this).apply {
             text = "✕"
-            textSize = 14f
+            textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#7FBCD4"))
-            setPadding(dp(6), dp(2), dp(4), dp(2))
+            setTextColor(Color.parseColor("#8CF7FF"))
+            setPadding(dp(6), dp(1), dp(2), dp(1))
             setOnClickListener { toggleHudExpanded() }
         }
         header.addView(titleTv)
@@ -823,67 +898,53 @@ class JarvisOverlayService : Service() {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dp(6) }
+            ).apply { leftMargin = dp(5) }
         )
         header.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
-        header.addView(muteIconTv)
+        header.addView(gearTv)
+        header.addView(
+            muteIcon,
+            LinearLayout.LayoutParams(dp(22), dp(18)).apply { leftMargin = dp(2); rightMargin = dp(2) }
+        )
         header.addView(closeTv)
         card.addView(header)
 
-        // Live transcript / reply box
+        // Translucent cyan-glass live transcript / status inset box
         val transcriptTv = TextView(this).apply {
-            text = "Tap Speak or Scan to control this screen."
-            textSize = 11f
-            setTextColor(Color.parseColor("#E8FAFF"))
-            maxLines = 4
+            text = "Tap Speak, Task, or Scan to control this screen."
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#ECFDFF"))
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(9), dp(7), dp(9), dp(7))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#061526"))
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#155C7A"))
-            }
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(170, 5, 38, 48),
+                strokeColor = Color.parseColor("#42E9FF"),
+                chamferPx = dp(6).toFloat()
+            )
         }
         card.addView(
             transcriptTv,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8); bottomMargin = dp(8) }
+            ).apply { topMargin = dp(7); bottomMargin = dp(7) }
         )
 
-        // Primary 4-button row: Speak | Cast | Auto | KILL
-        val primaryRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val speakBtn = makeHudButton("Speak", "#04334C", "#4CEEFF") {
-            if (hudExpanded) toggleHudExpanded()
-            engine.toggleVoiceListening()
-        }
-        val castBtn = makeHudButton("Cast", "#0B192E", "#0E4F73") {
-            engine.setScreenCastEnabled(!engine.state.value.screenCastEnabled)
-        }
-        val autoBtn = makeHudButton("Auto", "#0B192E", "#0E4F73") {
-            engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
-        }
-        val killBtn = makeHudButton("KILL", "#991B1B", "#FCA5A5") {
-            engine.triggerEmergencyKillSwitch()
-        }
-        primaryRow.addView(speakBtn, weightParams(endMargin = 4))
-        primaryRow.addView(castBtn, weightParams(endMargin = 4))
-        primaryRow.addView(autoBtn, weightParams(endMargin = 4))
-        primaryRow.addView(killBtn, weightParams(endMargin = 0))
-        card.addView(primaryRow)
-
+        // Cancel command banner (shown only when busy & enabled)
         val cancelCmdBtn = TextView(this).apply {
-            text = "✕ Cancel Current Command (Keep Cast & Orb ON)"
+            text = "✕ Cancel Current Command"
             gravity = Gravity.CENTER
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#FFE4E6"))
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(6), dp(5), dp(6), dp(5))
             visibility = View.GONE
-            background = makeRoundedBg("#3B0D14", "#FF6B6B", 10)
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(200, 90, 16, 26),
+                strokeColor = Color.parseColor("#FF5C6C"),
+                chamferPx = dp(6).toFloat()
+            )
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 engine.cancelCurrentCommand()
@@ -894,129 +955,76 @@ class JarvisOverlayService : Service() {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
+            ).apply { bottomMargin = dp(6) }
         )
 
-        // Quick Actions Row 1: Scan | Torch | Vol + | Vol -
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // Scrollable customizable buttons container
+        val buttonsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        row1.addView(
-            makeHudChip("Scan") {
-                if (hudExpanded) toggleHudExpanded()
-                engine.runQuickCommand("screen par kya dikh raha hai")
-            },
-            weightParams(endMargin = 4)
-        )
-        row1.addView(makeHudChip("Torch") { engine.runQuickCommand("torch toggle") }, weightParams(endMargin = 4))
-        row1.addView(makeHudChip("Vol +") { engine.runQuickCommand("volume up") }, weightParams(endMargin = 4))
-        row1.addView(makeHudChip("Vol -") { engine.runQuickCommand("volume down") }, weightParams(endMargin = 0))
-        card.addView(
-            row1,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(7) }
-        )
-
-        // Quick Actions Row 2: Back | Home | Recents | Scroll ↓
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        row2.addView(makeHudChip("Back") { engine.runQuickCommand("go back") }, weightParams(endMargin = 4))
-        row2.addView(makeHudChip("Home") { engine.runQuickCommand("go home") }, weightParams(endMargin = 4))
-        row2.addView(makeHudChip("Recents") { engine.runQuickCommand("recents kholo") }, weightParams(endMargin = 4))
-        row2.addView(makeHudChip("Scroll ↓") { engine.runQuickCommand("scroll down") }, weightParams(endMargin = 0))
-        card.addView(
-            row2,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(5) }
-        )
-
-        // Quick Actions Row 3: Swipe ← | Swipe → | Play/‖ | Open App
-        val row3 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        row3.addView(makeHudChip("Swipe ←") { engine.runQuickCommand("swipe left") }, weightParams(endMargin = 4))
-        row3.addView(makeHudChip("Swipe →") { engine.runQuickCommand("swipe right") }, weightParams(endMargin = 4))
-        row3.addView(makeHudChip("Play/‖") { engine.runQuickCommand("play pause") }, weightParams(endMargin = 4))
-        row3.addView(
-            makeHudChip("Open App") {
-                val launch = Intent(this@JarvisOverlayService, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                }
-                runCatching { startActivity(launch) }
-                toggleHudExpanded()
-            },
-            weightParams(endMargin = 0)
-        )
-        card.addView(
-            row3,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(5) }
-        )
-
-        // Capture Row: Screenshot (auto-collapses HUD first) | Screen Rec / Stop REC
-        val captureRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val shotBtn = makeHudButton("Screenshot", "#061E33", "#4CEEFF") {
-            if (hudExpanded) toggleHudExpanded()
-            mainHandler.removeCallbacks(hideStatusRunnable)
-            statusPill?.visibility = View.GONE
-            mainHandler.postDelayed({
-                engine.triggerVoiceScreenshot()
-            }, 260L)
-        }
-        val recBtn = makeHudButton("Screen Rec", "#1D0E26", "#C084FC") {
-            val starting = !engine.state.value.isScreenRecording
-            if (starting && hudExpanded) toggleHudExpanded()
-            engine.toggleScreenRecording()
-        }
-        captureRow.addView(shotBtn, weightParams(endMargin = 4))
-        captureRow.addView(recBtn, weightParams(endMargin = 0))
-        card.addView(
-            captureRow,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-        )
-
-        // Compact live orb color legend
-        val legendTv = TextView(this).apply {
-            text = "🟢 Listen  🟠 Think  🟣 Output  🔴 Stop"
-            gravity = Gravity.CENTER
-            textSize = 9.0f
-            setTextColor(Color.parseColor("#94C7DC"))
-            setPadding(0, dp(7), 0, dp(1))
+        val buttonsScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(
+                buttonsContainer,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
         card.addView(
-            legendTv,
+            buttonsScroll,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
 
-        // Hide Orb link
+        // Colored circular dot status legend (matching reference HUD photo)
+        val legendRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        legendRow.addView(makeLegendDotItem("#10F088", "Listen"))
+        legendRow.addView(makeLegendDotItem("#FF9F1C", "Think"))
+        legendRow.addView(makeLegendDotItem("#C084FC", "Output"))
+        legendRow.addView(makeLegendDotItem("#FF3B4E", "Stop"))
+        card.addView(
+            legendRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        // Centered chamfered Hide Floating Orb button (flanked by bottom-corner reticles)
+        val hideBtnWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, dp(1))
+        }
         val hideBtn = TextView(this).apply {
             text = "Hide Floating Orb"
             gravity = Gravity.CENTER
-            textSize = 10.5f
-            setTextColor(Color.parseColor("#7FBCD4"))
-            setPadding(0, dp(8), 0, dp(2))
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E8FDFF"))
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(185, 8, 52, 54),
+                strokeColor = Color.parseColor("#3BF2D8"),
+                chamferPx = dp(6).toFloat()
+            )
             setOnClickListener {
                 engine.logUiMessage(LogLevel.INFO, "Floating Jarvis Orb hidden from HUD.")
                 stopSelf()
             }
         }
+        hideBtnWrap.addView(hideBtn)
         card.addView(
-            hideBtn,
+            hideBtnWrap,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1025,48 +1033,241 @@ class JarvisOverlayService : Service() {
 
         hudBadge = badgeTv
         hudTranscript = transcriptTv
-        btnSpeak = speakBtn
-        btnCast = castBtn
-        btnAuto = autoBtn
+        hudButtonsContainer = buttonsContainer
+        hudLegendRow = legendRow
         btnCancelCmdHud = cancelCmdBtn
-        btnShotHud = shotBtn
-        btnRecHud = recBtn
-        btnHeaderMute = muteIconTv
+        btnHeaderMute = muteIcon
+        rebuildHudButtons(initialCfg, engine.state.value.linkedApps)
         return card
     }
 
-    private fun makeHudButton(
+    private fun makeLegendDotItem(hexColor: String, label: String): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), 0, dp(5), 0)
+            val dot = View(this@JarvisOverlayService).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(hexColor))
+                }
+            }
+            val tv = TextView(this@JarvisOverlayService).apply {
+                text = label
+                textSize = 8.8f
+                setTextColor(Color.parseColor("#B6E7F2"))
+                setPadding(dp(4), 0, 0, 0)
+            }
+            addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)))
+            addView(tv)
+        }
+    }
+
+    private fun rebuildHudButtons(config: OrbHudConfig, linkedApps: List<LinkedAppItem>) {
+        val container = hudButtonsContainer ?: return
+        container.removeAllViews()
+        btnSpeak = null
+        btnCast = null
+        btnAuto = null
+        btnShotHud = null
+        btnRecHud = null
+
+        val btnAlpha = config.computeButtonBgAlpha()
+        val tealFill = Color.argb(btnAlpha, 6, 56, 52)
+        val tealStroke = Color.parseColor("#2BF5CE")
+        val killFill = Color.argb((btnAlpha + 12).coerceIn(0, 255), 96, 15, 28)
+        val killStroke = Color.parseColor("#FF4255")
+        val taskFill = Color.argb(btnAlpha, 12, 42, 64)
+        val taskStroke = Color.parseColor("#F3CE7A")
+
+        fun addRow(views: List<View>, topMarginDp: Int = 5) {
+            if (views.isEmpty()) return
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            views.forEachIndexed { idx, v ->
+                val endM = if (idx < views.lastIndex) 4 else 0
+                row.addView(v, weightParams(endMargin = endM))
+            }
+            container.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(topMarginDp) }
+            )
+        }
+
+        // 1. Primary Row (Speak | Cast | Auto | KILL)
+        val primaryViews = listOf(
+            OrbHudButtonId.SPEAK,
+            OrbHudButtonId.CAST,
+            OrbHudButtonId.AUTO,
+            OrbHudButtonId.KILL
+        ).filter { config.isBuiltInEnabled(it) }.map { id ->
+            when (id) {
+                OrbHudButtonId.SPEAK -> makeChamferedBtn("Speak", tealFill, tealStroke, "#ECFFF8", 10.0f) {
+                    if (hudExpanded) toggleHudExpanded()
+                    engine.toggleVoiceListening()
+                }.also { btnSpeak = it }
+                OrbHudButtonId.CAST -> makeChamferedBtn("Cast", tealFill, tealStroke, "#ECFFF8", 10.0f) {
+                    engine.setScreenCastEnabled(!engine.state.value.screenCastEnabled)
+                }.also { btnCast = it }
+                OrbHudButtonId.AUTO -> makeChamferedBtn("Auto", tealFill, tealStroke, "#ECFFF8", 10.0f) {
+                    engine.toggleHandsFreeMode(!engine.state.value.handsFreeMode)
+                }.also { btnAuto = it }
+                else -> makeChamferedBtn("KILL", killFill, killStroke, "#FFE4E8", 10.0f) {
+                    engine.triggerEmergencyKillSwitch()
+                }
+            }
+        }
+        addRow(primaryViews, topMarginDp = 0)
+
+        // 2. Tasks & Linked Apps Row (wide chamfered gold-cyan buttons)
+        val taskAppViews = listOf(
+            OrbHudButtonId.VOICE_TASK,
+            OrbHudButtonId.TYPE_TASK,
+            OrbHudButtonId.LINKED_APPS
+        ).filter { config.isBuiltInEnabled(it) }.map { id ->
+            when (id) {
+                OrbHudButtonId.VOICE_TASK -> makeChamferedBtn("✦ Voice Task", taskFill, taskStroke, "#FFF3CD", 9.6f) {
+                    if (hudExpanded) toggleHudExpanded()
+                    engine.startVoiceGuidedTask()
+                }
+                OrbHudButtonId.TYPE_TASK -> makeChamferedBtn("✦ Type Task", taskFill, taskStroke, "#FFF3CD", 9.6f) {
+                    launchOrbTaskInput()
+                }
+                else -> makeChamferedBtn("Linked Apps", taskFill, Color.parseColor("#4CEEFF"), "#D8FAFF", 9.6f) {
+                    openMainAppRoute(MainActivity.ROUTE_LINKED_APPS)
+                }
+            }
+        }
+        taskAppViews.chunked(2).forEach { chunk -> addRow(chunk, topMarginDp = 5) }
+
+        // 3. Utility Controls & Navigation (4 per row)
+        val utilityIds = listOf(
+            OrbHudButtonId.SCAN,
+            OrbHudButtonId.TORCH,
+            OrbHudButtonId.VOL_UP,
+            OrbHudButtonId.VOL_DOWN,
+            OrbHudButtonId.BACK,
+            OrbHudButtonId.HOME,
+            OrbHudButtonId.RECENTS,
+            OrbHudButtonId.SCROLL_DOWN,
+            OrbHudButtonId.SWIPE_LEFT,
+            OrbHudButtonId.SWIPE_RIGHT,
+            OrbHudButtonId.PLAY_PAUSE,
+            OrbHudButtonId.OPEN_APP
+        ).filter { config.isBuiltInEnabled(it) }
+        val utilityViews = utilityIds.map { id ->
+            makeChamferedBtn(id.defaultLabel, tealFill, tealStroke, "#B5FFF0", 9.0f) {
+                when (id) {
+                    OrbHudButtonId.SCAN -> {
+                        if (hudExpanded) toggleHudExpanded()
+                        engine.runQuickCommand("screen par kya dikh raha hai")
+                    }
+                    OrbHudButtonId.TORCH -> engine.runQuickCommand("torch toggle")
+                    OrbHudButtonId.VOL_UP -> engine.runQuickCommand("volume up")
+                    OrbHudButtonId.VOL_DOWN -> engine.runQuickCommand("volume down")
+                    OrbHudButtonId.BACK -> engine.runQuickCommand("go back")
+                    OrbHudButtonId.HOME -> engine.runQuickCommand("go home")
+                    OrbHudButtonId.RECENTS -> engine.runQuickCommand("recents kholo")
+                    OrbHudButtonId.SCROLL_DOWN -> engine.runQuickCommand("scroll down")
+                    OrbHudButtonId.SWIPE_LEFT -> engine.runQuickCommand("swipe left")
+                    OrbHudButtonId.SWIPE_RIGHT -> engine.runQuickCommand("swipe right")
+                    OrbHudButtonId.PLAY_PAUSE -> engine.runQuickCommand("play pause")
+                    OrbHudButtonId.OPEN_APP -> openMainAppRoute(null)
+                    else -> Unit
+                }
+            }
+        }
+        utilityViews.chunked(4).forEach { chunk -> addRow(chunk, topMarginDp = 5) }
+
+        // 4. Capture Row (Screenshot | Screen Rec)
+        val captureViews = listOf(
+            OrbHudButtonId.SCREENSHOT,
+            OrbHudButtonId.SCREEN_REC
+        ).filter { config.isBuiltInEnabled(it) }.map { id ->
+            when (id) {
+                OrbHudButtonId.SCREENSHOT -> makeChamferedBtn("Screenshot", tealFill, tealStroke, "#ECFFF8", 9.6f) {
+                    if (hudExpanded) toggleHudExpanded()
+                    mainHandler.removeCallbacks(hideStatusRunnable)
+                    statusPill?.visibility = View.GONE
+                    mainHandler.postDelayed({
+                        engine.triggerVoiceScreenshot()
+                    }, 260L)
+                }.also { btnShotHud = it }
+                else -> makeChamferedBtn("Screen Rec", tealFill, Color.parseColor("#C084FC"), "#F3E8FF", 9.6f) {
+                    val starting = !engine.state.value.isScreenRecording
+                    if (starting && hudExpanded) toggleHudExpanded()
+                    engine.toggleScreenRecording()
+                }.also { btnRecHud = it }
+            }
+        }
+        addRow(captureViews, topMarginDp = 5)
+
+        // 5. Custom Shortcut Buttons + Pinned Personal Linked Apps (2 per row)
+        val customViews = mutableListOf<View>()
+        val existingPkgs = mutableSetOf<String>()
+        config.customButtons.forEach { btn ->
+            if (btn.linkedPackage.isNotBlank()) existingPkgs.add(btn.linkedPackage.lowercase())
+            val label = if (btn.isTaskMode) "✦ ${btn.label}" else btn.label
+            customViews.add(
+                makeChamferedBtn(label, taskFill, if (btn.isTaskMode) taskStroke else Color.parseColor("#4CEEFF"), "#E8FDFF", 9.2f) {
+                    if (hudExpanded) toggleHudExpanded()
+                    when {
+                        btn.isTaskMode && btn.command.isNotBlank() -> engine.startGuidedTask(btn.command)
+                        btn.command.isNotBlank() -> engine.runQuickCommand(btn.command)
+                        btn.linkedPackage.isNotBlank() -> engine.openLinkedApp(btn.linkedPackage)
+                    }
+                }
+            )
+        }
+        linkedApps.filter { it.enabled && it.pinnedToOrb && it.packageName.lowercase() !in existingPkgs }.take(6).forEach { app ->
+            val v = makeChamferedBtn("⊕ ${app.displayLabel}", Color.argb(btnAlpha, 6, 44, 58), Color.parseColor("#4CEEFF"), "#D8FAFF", 9.2f) {
+                if (hudExpanded) toggleHudExpanded()
+                engine.openLinkedApp(app.packageName)
+            }
+            v.setOnLongClickListener {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                if (hudExpanded) toggleHudExpanded()
+                engine.readLinkedAppInfo(app.packageName)
+                true
+            }
+            customViews.add(v)
+        }
+        customViews.chunked(2).forEach { chunk -> addRow(chunk, topMarginDp = 5) }
+
+        hudLegendRow?.visibility = if (config.showLegend) View.VISIBLE else View.GONE
+        hudPanel?.background = SciFiHudFrameDrawable(
+            bgAlpha = config.computePanelBgAlpha(),
+            density = resources.displayMetrics.density,
+            drawCornerReticles = true
+        )
+    }
+
+    private fun makeChamferedBtn(
         label: String,
-        bgHex: String,
-        strokeHex: String,
+        fillColor: Int,
+        strokeColor: Int,
+        textColorHex: String,
+        textSizeSp: Float,
         onClick: () -> Unit
     ): TextView {
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            textSize = 10.5f
+            textSize = textSizeSp
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            setPadding(dp(4), dp(7), dp(4), dp(7))
-            background = makeRoundedBg(bgHex, strokeHex, 10)
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                onClick()
-            }
-        }
-    }
-
-    private fun makeHudChip(label: String, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            textSize = 9.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#7CF0FF"))
-            setPadding(dp(2), dp(6), dp(2), dp(6))
+            setTextColor(Color.parseColor(textColorHex))
+            setPadding(dp(3), dp(6), dp(3), dp(6))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            background = makeRoundedBg("#061526", "#155C7A", 8)
+            background = ChamferedHudButtonDrawable(
+                fillColor = fillColor,
+                strokeColor = strokeColor,
+                chamferPx = dp(6).toFloat()
+            )
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -1093,15 +1294,16 @@ class JarvisOverlayService : Service() {
     }
 
     private fun buildFloatingTaskCard(): LinearLayout {
+        val cfg = engine.state.value.orbHudConfig
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(11), dp(9), dp(11), dp(9))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F2091220"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#7C4CEEFF"))
-            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = SciFiHudFrameDrawable(
+                bgAlpha = cfg.computePanelBgAlpha(),
+                density = resources.displayMetrics.density,
+                drawCornerReticles = false
+            )
             elevation = dp(10).toFloat()
         }
 
@@ -1179,12 +1381,46 @@ class JarvisOverlayService : Service() {
         val footerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            setPadding(0, dp(5), 0, 0)
+            setPadding(0, dp(6), 0, 0)
+        }
+        val retryBtn = TextView(this).apply {
+            text = "↻ Retry"
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            visibility = View.GONE
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(200, 6, 62, 54),
+                strokeColor = Color.parseColor("#2BF5CE"),
+                chamferPx = dp(5).toFloat()
+            )
+            setTextColor(Color.parseColor("#DCFFF7"))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.retryFailedTaskStep()
+            }
+        }
+        val skipBtn = TextView(this).apply {
+            text = "Skip ▸"
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            visibility = View.GONE
+            background = ChamferedHudButtonDrawable(
+                fillColor = Color.argb(195, 16, 40, 62),
+                strokeColor = Color.parseColor("#F3CE7A"),
+                chamferPx = dp(5).toFloat()
+            )
+            setTextColor(Color.parseColor("#FFF0C2"))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.skipFailedTaskStep()
+            }
         }
         val actionBtn = TextView(this).apply {
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(3), dp(8), dp(3))
+            setPadding(dp(9), dp(4), dp(9), dp(4))
             background = makeRoundedBg("#1B0D18", "#FF6B6B", 8)
             setTextColor(Color.parseColor("#FFE4E6"))
             setOnClickListener {
@@ -1200,6 +1436,20 @@ class JarvisOverlayService : Service() {
                 }
             }
         }
+        footerRow.addView(
+            retryBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(5) }
+        )
+        footerRow.addView(
+            skipBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(5) }
+        )
         footerRow.addView(actionBtn)
         card.addView(footerRow)
 
@@ -1209,6 +1459,8 @@ class JarvisOverlayService : Service() {
         taskCardChevron = chevTv
         taskCardProgressFill = fill
         taskCardStepsBox = stepsBox
+        taskCardRetryBtn = retryBtn
+        taskCardSkipBtn = skipBtn
         taskCardActionBtn = actionBtn
         return card
     }
@@ -1240,18 +1492,20 @@ class JarvisOverlayService : Service() {
             else -> phasePair.accentArgb.toInt()
         }
 
-        val renderKey = "${plan.id}|${plan.status}|${plan.completedCount}|${plan.totalCount}|${plan.activeStep?.index}|${plan.activeStep?.status}|$taskCardExpanded|${state.showCancelCommandButton}"
+        val activeDetail = plan.activeStep?.detail.orEmpty()
+        val renderKey = "${plan.id}|${plan.status}|${plan.completedCount}|${plan.totalCount}|${plan.activeStep?.index}|${plan.activeStep?.status}|$activeDetail|$taskCardExpanded|${state.showCancelCommandButton}|${state.canRetryFailedTask}|${state.canSkipFailedTask}|${state.orbHudConfig.opacityPercent}"
         if (renderKey != lastTaskCardKey) {
             lastTaskCardKey = renderKey
-            card.background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F2091220"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), withAlphaArgb(accentArgb, 185))
-            }
+            card.background = SciFiHudFrameDrawable(
+                bgAlpha = state.orbHudConfig.computePanelBgAlpha(),
+                density = resources.displayMetrics.density,
+                drawCornerReticles = false
+            )
             taskCardTitle?.text = "✦ ${plan.title}"
             taskCardBadge?.text = when (plan.status) {
                 TaskRunStatus.PLANNING -> "PLAN"
                 TaskRunStatus.COMPLETED -> "✓ ${plan.totalCount}/${plan.totalCount}"
+                TaskRunStatus.FAILED -> "RETRY"
                 else -> "${plan.completedCount}/${plan.totalCount}"
             }
             taskCardBadge?.setTextColor(accentArgb)
@@ -1280,7 +1534,9 @@ class JarvisOverlayService : Service() {
                     steps
                 } else {
                     val activeIdx = steps.indexOfFirst {
-                        it.status == TaskStepStatus.RUNNING || it.status == TaskStepStatus.AWAITING_CONFIRMATION
+                        it.status == TaskStepStatus.RUNNING ||
+                            it.status == TaskStepStatus.AWAITING_CONFIRMATION ||
+                            it.status == TaskStepStatus.FAILED
                     }.takeIf { it >= 0 } ?: (steps.size - 1)
                     val start = (activeIdx - 1).coerceIn(0, (steps.size - 4).coerceAtLeast(0))
                     steps.subList(start, (start + 4).coerceAtMost(steps.size))
@@ -1307,11 +1563,32 @@ class JarvisOverlayService : Service() {
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                         setTextColor(rowColor)
-                        setPadding(0, dp(2), 0, dp(2))
+                        setPadding(0, dp(2), 0, dp(1))
                     }
                     box.addView(tv)
+                    if ((step.status == TaskStepStatus.RUNNING || step.status == TaskStepStatus.FAILED) &&
+                        step.detail.isNotBlank()
+                    ) {
+                        val detailTv = TextView(this).apply {
+                            text = "     ${step.detail}"
+                            textSize = 8.8f
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                            setTextColor(
+                                if (step.status == TaskStepStatus.FAILED) Color.parseColor("#FECACA")
+                                else Color.parseColor("#7CEEFF")
+                            )
+                            setPadding(0, 0, 0, dp(2))
+                        }
+                        box.addView(detailTv)
+                    }
                 }
             }
+
+            val showRetry = plan.status == TaskRunStatus.FAILED && state.canRetryFailedTask
+            val showSkip = showRetry && state.canSkipFailedTask
+            taskCardRetryBtn?.visibility = if (showRetry) View.VISIBLE else View.GONE
+            taskCardSkipBtn?.visibility = if (showSkip) View.VISIBLE else View.GONE
 
             val actionBtn = taskCardActionBtn
             if (actionBtn != null) {
@@ -1330,12 +1607,13 @@ class JarvisOverlayService : Service() {
         }
 
         card.visibility = View.VISIBLE
-        if (!plan.isActive) {
+        // Keep failed task card visible until user taps Retry / Skip / Band Karein.
+        if (!plan.isActive && plan.status != TaskRunStatus.FAILED) {
             val finishKey = "${plan.id}:${plan.status}"
             if (finishKey != lastAutoHideTaskKey) {
                 lastAutoHideTaskKey = finishKey
                 mainHandler.removeCallbacks(hideTaskCardRunnable)
-                mainHandler.postDelayed(hideTaskCardRunnable, 5000L)
+                mainHandler.postDelayed(hideTaskCardRunnable, 5500L)
             }
         } else {
             mainHandler.removeCallbacks(hideTaskCardRunnable)
@@ -1541,6 +1819,7 @@ class JarvisOverlayService : Service() {
         val commandBusy = state.isListening || state.isProcessing || state.isSpeaking || state.pendingConfirmation != null || state.totalStepsCount > 1
         val showCancel = commandBusy && state.showCancelCommandButton
         cancelCmdChip?.visibility = if (showCancel) View.VISIBLE else View.GONE
+        taskOrbChip?.visibility = if (state.orbHudConfig.showTaskChipOnOrb && !hudExpanded) View.VISIBLE else View.GONE
         btnCancelCmdHud?.visibility = if (showCancel) View.VISIBLE else View.GONE
         if (state.isScreenRecording) {
             stopRecChip?.text = "■ REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
@@ -1571,6 +1850,18 @@ class JarvisOverlayService : Service() {
 
         // Expanded HUD live updates
         if (hudExpanded) {
+            val cfgKey = buildString {
+                append(state.orbHudConfig.opacityPercent).append('|')
+                append(state.orbHudConfig.showLegend).append('|')
+                append(state.orbHudConfig.enabledBuiltIns.joinToString(",") { it.id }).append('|')
+                append(state.orbHudConfig.customButtons.joinToString(";") { "${it.id}:${it.label}:${it.command}:${it.linkedPackage}:${it.isTaskMode}" }).append('|')
+                append(state.linkedApps.filter { it.enabled && it.pinnedToOrb }.joinToString(",") { "${it.packageName}:${it.displayLabel}" })
+            }
+            if (cfgKey != lastHudConfigRenderKey) {
+                lastHudConfigRenderKey = cfgKey
+                rebuildHudButtons(state.orbHudConfig, state.linkedApps)
+            }
+
             val badgeLabel = when {
                 state.sensitiveAppActive -> "SHIELD"
                 state.isScreenRecording -> "● REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
@@ -1586,8 +1877,14 @@ class JarvisOverlayService : Service() {
                 else -> "READY"
             }
             hudBadge?.text = badgeLabel
+            val badgeStroke = if (state.isScreenRecording) Color.parseColor("#FF4255") else coreArgb
             hudBadge?.setTextColor(if (state.isScreenRecording) Color.parseColor("#FCA5A5") else coreArgb)
-            btnHeaderMute?.text = if (state.isMuted) "🔇" else "🔊"
+            hudBadge?.background = ChamferedHudButtonDrawable(
+                fillColor = withAlphaArgb(darkTintBg(badgeStroke), 200),
+                strokeColor = badgeStroke,
+                chamferPx = dp(4).toFloat()
+            )
+            btnHeaderMute?.isMuted = state.isMuted
 
             hudTranscript?.text = when {
                 isMultiStepActive ->
@@ -1613,37 +1910,41 @@ class JarvisOverlayService : Service() {
                 state.latestAssistantReply.isNotBlank() ->
                     "J.A.R.V.I.S.: ${state.latestAssistantReply}"
                 state.isWakeWordStandbyActive ->
-                    "Say 'Jarvis' or tap Speak."
-                else -> "Tap Speak or Scan to control this screen."
+                    "Say 'Jarvis', tap Speak, or launch a Task."
+                else -> "Tap Speak, Task, or Scan to control this screen."
             }
 
+            val btnAlpha = state.orbHudConfig.computeButtonBgAlpha()
+            val tealFill = Color.argb(btnAlpha, 6, 56, 52)
+            val tealStroke = Color.parseColor("#2BF5CE")
+
             btnSpeak?.text = if (state.isListening) "Stop" else "Speak"
-            btnSpeak?.background = makeRoundedBg(
-                if (state.isListening) "#064E3B" else "#04334C",
-                if (state.isListening) "#10F088" else "#4CEEFF",
-                10
+            btnSpeak?.background = ChamferedHudButtonDrawable(
+                fillColor = if (state.isListening) Color.argb((btnAlpha + 16).coerceIn(0, 255), 8, 92, 68) else tealFill,
+                strokeColor = if (state.isListening) Color.parseColor("#10F088") else tealStroke,
+                chamferPx = dp(6).toFloat()
             )
             btnCast?.text = if (state.screenCastEnabled) "Cast ON" else "Cast"
-            btnCast?.background = makeRoundedBg(
-                if (state.screenCastEnabled) "#09253B" else "#061526",
-                if (state.screenCastEnabled) "#F3CE7A" else "#155C7A",
-                10
+            btnCast?.background = ChamferedHudButtonDrawable(
+                fillColor = if (state.screenCastEnabled) Color.argb((btnAlpha + 12).coerceIn(0, 255), 14, 52, 74) else tealFill,
+                strokeColor = if (state.screenCastEnabled) Color.parseColor("#F3CE7A") else tealStroke,
+                chamferPx = dp(6).toFloat()
             )
             btnAuto?.text = if (state.handsFreeMode) "Auto ON" else "Auto"
-            btnAuto?.background = makeRoundedBg(
-                if (state.handsFreeMode) "#063D34" else "#061526",
-                if (state.handsFreeMode) "#10F088" else "#155C7A",
-                10
+            btnAuto?.background = ChamferedHudButtonDrawable(
+                fillColor = if (state.handsFreeMode) Color.argb((btnAlpha + 14).coerceIn(0, 255), 8, 86, 68) else tealFill,
+                strokeColor = if (state.handsFreeMode) Color.parseColor("#10F088") else tealStroke,
+                chamferPx = dp(6).toFloat()
             )
             btnRecHud?.text = if (state.isScreenRecording) {
                 "■ Stop REC ${ScreenCaptureUtils.formatDuration(state.screenRecordingDurationSec)}"
             } else {
                 "Screen Rec"
             }
-            btnRecHud?.background = makeRoundedBg(
-                if (state.isScreenRecording) "#4A0A12" else "#1D0E26",
-                if (state.isScreenRecording) "#FF3B30" else "#C084FC",
-                10
+            btnRecHud?.background = ChamferedHudButtonDrawable(
+                fillColor = if (state.isScreenRecording) Color.argb((btnAlpha + 16).coerceIn(0, 255), 96, 15, 28) else tealFill,
+                strokeColor = if (state.isScreenRecording) Color.parseColor("#FF3B30") else Color.parseColor("#C084FC"),
+                chamferPx = dp(6).toFloat()
             )
             return
         }
@@ -2365,6 +2666,264 @@ class JarvisOverlayService : Service() {
             val dotR = (4.2f - progress * 1.4f) * density
             dotPaint.alpha = (fade * 255f).toInt().coerceIn(0, 255)
             canvas.drawCircle(cx, cy, dotR.coerceAtLeast(1f * density), dotPaint)
+        }
+    }
+
+    /**
+     * Photo-matched translucent cyan-glass octagonal sci-fi HUD frame with:
+     * - 45° chamfered corners, outer neon cyan bloom, bright border, inner hairline
+     * - Thick left/right glowing vertical rails with diagonal vent hash marks
+     * - Optional bottom-left & bottom-right targeting crosshair reticles (⊕)
+     */
+    private class SciFiHudFrameDrawable(
+        private val bgAlpha: Int,
+        private val density: Float,
+        private val drawCornerReticles: Boolean = true
+    ) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(bgAlpha.coerceIn(90, 245), 4, 24, 34)
+        }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4.5f * density
+            color = Color.argb(74, 0, 229, 255)
+            strokeJoin = Paint.Join.MITER
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * density
+            color = Color.parseColor("#E652F5FF")
+            strokeJoin = Paint.Join.MITER
+        }
+        private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f * density
+            color = Color.argb(95, 44, 230, 255)
+        }
+        private val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.0f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#A6F9FF")
+        }
+        private val railGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6.5f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(75, 0, 229, 255)
+        }
+        private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.15f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(190, 96, 246, 255)
+        }
+        private val outerPath = Path()
+        private val innerPath = Path()
+
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat()
+            val h = bounds.height().toFloat()
+            if (w <= 2f || h <= 2f) return
+
+            val pad = 3.2f * density
+            val cut = (15f * density).coerceAtMost(minOf(w, h) * 0.16f)
+            buildOctagon(outerPath, pad, pad, w - pad, h - pad, cut)
+            val inset = pad + 3.5f * density
+            buildOctagon(innerPath, inset, inset, w - inset, h - inset, (cut - 2.5f * density).coerceAtLeast(3f * density))
+
+            canvas.drawPath(outerPath, fillPaint)
+            canvas.drawPath(outerPath, glowPaint)
+            canvas.drawPath(outerPath, borderPaint)
+            canvas.drawPath(innerPath, innerPaint)
+
+            // Side vertical glowing energy rails + diagonal vent ticks
+            val railTop = h * 0.24f
+            val railBottom = h * 0.72f
+            if (railBottom > railTop + 8f * density) {
+                val lx = pad
+                val rx = w - pad
+                canvas.drawLine(lx, railTop, lx, railBottom, railGlowPaint)
+                canvas.drawLine(lx, railTop, lx, railBottom, railPaint)
+                canvas.drawLine(rx, railTop, rx, railBottom, railGlowPaint)
+                canvas.drawLine(rx, railTop, rx, railBottom, railPaint)
+
+                // 4 diagonal hash marks above & below each rail
+                for (i in 1..4) {
+                    val off = i * 4.5f * density
+                    if (railTop - off > cut + pad) {
+                        canvas.drawLine(lx + 1f * density, railTop - off, lx + 5.5f * density, railTop - off + 2.5f * density, tickPaint)
+                        canvas.drawLine(rx - 1f * density, railTop - off, rx - 5.5f * density, railTop - off + 2.5f * density, tickPaint)
+                    }
+                    if (railBottom + off < h - cut - pad) {
+                        canvas.drawLine(lx + 1f * density, railBottom + off, lx + 5.5f * density, railBottom + off - 2.5f * density, tickPaint)
+                        canvas.drawLine(rx - 1f * density, railBottom + off, rx - 5.5f * density, railBottom + off - 2.5f * density, tickPaint)
+                    }
+                }
+            }
+
+            // Subtle top & bottom bridge notch accents
+            val bridgeHalf = (w * 0.16f).coerceAtLeast(16f * density)
+            val cx = w * 0.5f
+            canvas.drawLine(cx - bridgeHalf, pad, cx + bridgeHalf, pad, railPaint)
+            canvas.drawLine(cx - bridgeHalf * 0.85f, h - pad, cx + bridgeHalf * 0.85f, h - pad, tickPaint)
+
+            if (drawCornerReticles && w > 80f * density && h > 80f * density) {
+                val retR = 7.5f * density
+                val ry = h - pad - 15f * density
+                drawReticle(canvas, pad + 20f * density, ry, retR)
+                drawReticle(canvas, w - pad - 20f * density, ry, retR)
+            }
+        }
+
+        private fun drawReticle(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+            val safeR = r.coerceAtLeast(2f)
+            canvas.drawCircle(cx, cy, safeR, tickPaint)
+            canvas.drawCircle(cx, cy, (safeR * 0.36f).coerceAtLeast(1f), borderPaint)
+            val ext = safeR + 3.2f * density
+            canvas.drawLine(cx - ext, cy, cx - safeR * 0.6f, cy, tickPaint)
+            canvas.drawLine(cx + safeR * 0.6f, cy, cx + ext, cy, tickPaint)
+            canvas.drawLine(cx, cy - ext, cx, cy - safeR * 0.6f, tickPaint)
+            canvas.drawLine(cx, cy + safeR * 0.6f, cx, cy + ext, tickPaint)
+        }
+
+        private fun buildOctagon(path: Path, l: Float, t: Float, r: Float, b: Float, cut: Float) {
+            path.reset()
+            path.moveTo(l + cut, t)
+            path.lineTo(r - cut, t)
+            path.lineTo(r, t + cut)
+            path.lineTo(r, b - cut)
+            path.lineTo(r - cut, b)
+            path.lineTo(l + cut, b)
+            path.lineTo(l, b - cut)
+            path.lineTo(l, t + cut)
+            path.close()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha.coerceIn(0, 255)
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * 45° chamfered octagonal translucent button matching the emerald-teal sci-fi HUD photo.
+     */
+    private class ChamferedHudButtonDrawable(
+        fillColor: Int,
+        strokeColor: Int,
+        private val chamferPx: Float
+    ) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = fillColor
+        }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f
+            color = Color.argb(64, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor))
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+            color = strokeColor
+        }
+        private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f
+            color = Color.argb(72, 232, 255, 255)
+        }
+        private val path = Path()
+
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat()
+            val h = bounds.height().toFloat()
+            if (w <= 2f || h <= 2f) return
+            val pad = 1.8f
+            val cut = chamferPx.coerceIn(2f, minOf(w, h) * 0.34f)
+            path.reset()
+            path.moveTo(pad + cut, pad)
+            path.lineTo(w - pad - cut, pad)
+            path.lineTo(w - pad, pad + cut)
+            path.lineTo(w - pad, h - pad - cut)
+            path.lineTo(w - pad - cut, h - pad)
+            path.lineTo(pad + cut, h - pad)
+            path.lineTo(pad, h - pad - cut)
+            path.lineTo(pad, pad + cut)
+            path.close()
+            canvas.drawPath(path, fillPaint)
+            canvas.drawPath(path, glowPaint)
+            canvas.drawPath(path, strokePaint)
+            canvas.drawLine(pad + cut + 2f, pad + 1.5f, w - pad - cut - 2f, pad + 1.5f, highlightPaint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha.coerceIn(0, 255)
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * Glowing 5-bar cyan audio waveform icon matching the reference HUD header mute toggle.
+     */
+    private class CyanWaveformIconView(context: Context) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#6CF5FF")
+        }
+        private val slashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#FF5263")
+        }
+
+        var isMuted: Boolean = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    barPaint.color = if (value) Color.argb(120, 120, 190, 210) else Color.parseColor("#6CF5FF")
+                    invalidate()
+                }
+            }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 2f || h <= 2f) return
+            val cy = h * 0.5f
+            val heights = floatArrayOf(0.24f, 0.48f, 0.72f, 0.46f, 0.22f)
+            val startX = w * 0.14f
+            val step = (w * 0.72f) / (heights.size - 1)
+            for (i in heights.indices) {
+                val x = startX + i * step
+                val half = h * heights[i] * 0.5f
+                canvas.drawLine(x, cy - half, x, cy + half, barPaint)
+            }
+            if (isMuted) {
+                canvas.drawLine(w * 0.15f, h * 0.84f, w * 0.85f, h * 0.16f, slashPaint)
+            }
         }
     }
 
