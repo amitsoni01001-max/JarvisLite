@@ -1605,11 +1605,11 @@ class JarvisOverlayService : Service() {
         }
     }
 
-    private fun weightParams(endMargin: Int): LinearLayout.LayoutParams {
+    private fun weightParams(endMargin: Int, weight: Float = 1f): LinearLayout.LayoutParams {
         return LinearLayout.LayoutParams(
             0,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            1f
+            weight
         ).apply {
             marginEnd = dp(endMargin)
         }

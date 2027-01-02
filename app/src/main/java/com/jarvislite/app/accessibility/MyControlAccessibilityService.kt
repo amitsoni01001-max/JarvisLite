@@ -1613,7 +1613,7 @@ class MyControlAccessibilityService : AccessibilityService() {
                 contentDesc = event.contentDescription?.toString()?.trim().orEmpty().take(60)
             }
         } finally {
-            recycleSafely(src)
+            if (src != null) recycleSafely(src)
         }
         if (rect.isEmpty && nodeText.isEmpty() && contentDesc.isEmpty() && viewId.isEmpty()) return
         val xNorm = if (!rect.isEmpty) ((rect.exactCenterX() / screenW.coerceAtLeast(1)) * 1000f).toInt().coerceIn(0, 1000) else 500
